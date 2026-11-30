@@ -1,8 +1,8 @@
 //! Searching a feed's own site for releases that have scrolled out of its RSS.
 //!
 //! A feed lists only its newest items. When Kisetsu or the feed was down for a while, the episodes
-//! released meanwhile can be gone from it. For feeds on nyaa and SubsPlease the site's search finds
-//! them again.
+//! released meanwhile can be gone from it. For feeds on nyaa, SubsPlease, TokyoTosho and Torznab
+//! indexers (nekoBT, Jackett, Prowlarr) the site's search finds them again.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -264,6 +264,9 @@ fn parse_dump(text: &str) -> Option<(Checked, HashMap<String, u64>)> {
 pub enum Site {
     Nyaa,
     SubsPlease,
+    TokyoTosho,
+    /// A Torznab search feed (`…/api?t=search`), as nekoBT, Jackett and Prowlarr serve.
+    Torznab,
 }
 
 /// The site a feed is on, when it can be searched.
@@ -276,10 +279,22 @@ pub fn site_of(feed_url: &str) -> Option<Site> {
         .rev()
         .find(|(name, _)| name == "page")
         .is_some_and(|(_, value)| value == "rss");
+    let is_torznab_search = parts.path.ends_with("/api")
+        && query
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "t")
+            .is_some_and(|(_, value)| !value.is_empty() && value != "caps");
     if (host == "nyaa.si" || host == "sukebei.nyaa.si") && page_is_rss {
         Some(Site::Nyaa)
     } else if host.ends_with("subsplease.org") && parts.path.starts_with("/rss") {
         Some(Site::SubsPlease)
+    } else if (host == "tokyotosho.info" || host.ends_with(".tokyotosho.info"))
+        && parts.path == "/rss.php"
+    {
+        Some(Site::TokyoTosho)
+    } else if is_torznab_search {
+        Some(Site::Torznab)
     } else {
         None
     }
@@ -287,11 +302,16 @@ pub fn site_of(feed_url: &str) -> Option<Site> {
 
 /// The feed's own URL with `term` added to its search, keeping user, category and filter.
 pub fn nyaa_search_url(feed_url: &str, term: &str) -> String {
+    with_search_term(feed_url, "q", term)
+}
+
+/// The feed's own URL with `term` added to the search in its `param`, keeping its other filters.
+pub fn with_search_term(feed_url: &str, param: &str, term: &str) -> String {
     let parts = url::split(feed_url);
     let mut pairs = url::parse_qsl(parts.query);
-    match pairs.iter_mut().find(|(name, _)| name == "q") {
+    match pairs.iter_mut().find(|(name, _)| name == param) {
         Some((_, value)) => *value = format!("{value} {term}").trim().to_owned(),
-        None => pairs.push(("q".to_owned(), term.to_owned())),
+        None => pairs.push((param.to_owned(), term.to_owned())),
     }
     let mut rebuilt = String::new();
     if !parts.scheme.is_empty() {
@@ -444,6 +464,14 @@ pub fn search_feed(
                 fetcher.fetch_bytes(&nyaa_search_url(feed_url, term), RequestKind::Search)?;
             parse_feed(&body, None).map(Some)
         }
+        Some(Site::TokyoTosho) => {
+            let address = with_search_term(feed_url, "terms", term);
+            parse_feed(&fetcher.fetch_bytes(&address, RequestKind::Search)?, None).map(Some)
+        }
+        Some(Site::Torznab) => {
+            let address = with_search_term(feed_url, "q", term);
+            parse_feed(&fetcher.fetch_bytes(&address, RequestKind::Search)?, None).map(Some)
+        }
         Some(Site::SubsPlease) => {
             let body = fetcher.fetch_bytes(&subsplease_search_url(term), RequestKind::Search)?;
             let text = String::from_utf8_lossy(&body);
@@ -454,5 +482,54 @@ pub fn search_feed(
             )))
         }
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn torznab_and_tokyotosho_feeds_can_be_searched() {
+        for (feed, site) in [
+            (
+                "https://nekobt.to/api/torznab/api?t=search",
+                Some(Site::Torznab),
+            ),
+            (
+                "http://127.0.0.1:9696/3/api?t=tvsearch&cat=5070&apikey=k",
+                Some(Site::Torznab),
+            ),
+            (
+                "http://localhost:9117/api/v2.0/indexers/nyaasi/results/torznab/api?apikey=k&t=search&q=1080p",
+                Some(Site::Torznab),
+            ),
+            ("https://nekobt.to/api/torznab/api?t=caps", None),
+            ("https://example.test/api", None),
+            (
+                "https://www.tokyotosho.info/rss.php?filter=1",
+                Some(Site::TokyoTosho),
+            ),
+            ("https://www.tokyotosho.info/index.php", None),
+            ("https://nyaa.si/?page=rss&u=Commie", Some(Site::Nyaa)),
+        ] {
+            assert_eq!(site_of(feed), site, "{feed}");
+        }
+    }
+
+    #[test]
+    fn a_search_adds_the_term_to_the_feed_search() {
+        assert_eq!(
+            with_search_term("https://nekobt.to/api/torznab/api?t=search", "q", "Bleach"),
+            "https://nekobt.to/api/torznab/api?t=search&q=Bleach"
+        );
+        assert_eq!(
+            with_search_term(
+                "https://www.tokyotosho.info/rss.php?filter=1&terms=1080p",
+                "terms",
+                "Grand Blue"
+            ),
+            "https://www.tokyotosho.info/rss.php?filter=1&terms=1080p+Grand+Blue"
+        );
     }
 }

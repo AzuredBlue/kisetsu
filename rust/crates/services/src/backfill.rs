@@ -759,7 +759,7 @@ impl SiteSearch<'_> {
     }
 }
 
-/// Runs the searches for one show: sites in turn, each site's requests one after another.
+/// Runs the searches for one show: hosts in turn, each host's requests one after another.
 ///
 /// With `stop_when_found` the feeds are asked one after another by priority instead, and the
 /// lower ones are skipped once what was found covers every missing episode. That saves most
@@ -782,16 +782,18 @@ pub fn search(
     if stop_when_found {
         return run.run(&item.feeds, true, grouping);
     }
-    let mut by_site: Vec<(Option<Site>, Vec<Feed>)> = Vec::new();
+    // Torznab indexers share a kind of site but not a host, so a host that stops answering stops
+    // only its own feeds.
+    let mut by_host: Vec<(String, Vec<Feed>)> = Vec::new();
     for feed in &item.feeds {
-        let site = sites::site_of(&feed.url);
-        match by_site.iter_mut().find(|(known, _)| *known == site) {
+        let host = traffic::host_of(&feed.url);
+        match by_host.iter_mut().find(|(known, _)| *known == host) {
             Some((_, feeds)) => feeds.push(feed.clone()),
-            None => by_site.push((site, vec![feed.clone()])),
+            None => by_host.push((host, vec![feed.clone()])),
         }
     }
     let mut merged = Searched::default();
-    for (_, group) in &by_site {
+    for (_, group) in &by_host {
         let result = run.run(group, false, grouping);
         for (feed_id, articles) in &result.articles {
             merged.add(*feed_id, articles);
