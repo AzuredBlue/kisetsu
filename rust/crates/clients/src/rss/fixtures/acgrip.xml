@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torrent="http://xmlns.ezrss.it/0.1/" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>ACG.RIP</title>
+    <description></description>
+    <link>https://acg.rip/.xml</link>
+    <ttl>1800</ttl>
+    <item>
+      <title>[ANi]  魔法少女育成計畫 restart - 09 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]</title>
+      <description></description>
+      <pubDate>Mon, 30 Nov 2026 10:10:48 -0800</pubDate>
+      <link>https://acg.rip/t/368925</link>
+      <guid>https://acg.rip/t/368925</guid>
+      <enclosure url="https://acg.rip/t/368925.torrent" type="application/x-bittorrent"/>
+      <torrent:contentLength>380390400</torrent:contentLength>
+      <media:content url="https://acg.rip/t/368925.torrent" fileSize="380390400"/>
+    </item>
+    <item>
+      <title>[黒ネズミたち] 魔法少女育成計畫 restart / Mahou Shoujo Ikusei Keikaku: Restart - 09 (Baha 1920x1080 AVC AAC MP4)</title>
+      <description></description>
+      <pubDate>Mon, 30 Nov 2026 10:10:47 -0800</pubDate>
+      <link>https://acg.rip/t/368924</link>
+      <guid>https://acg.rip/t/368924</guid>
+      <enclosure url="https://acg.rip/t/368924.torrent" type="application/x-bittorrent"/>
+      <torrent:contentLength>380348416</torrent:contentLength>
+      <media:content url="https://acg.rip/t/368924.torrent" fileSize="380348416"/>
+    </item>
+</channel>
+</rss>

@@ -1,4 +1,7 @@
-//! Parsing RSS feeds, as nyaa and SubsPlease write them: items, dates, info hashes and magnet links.
+//! Parsing torrent feeds: items, dates, info hashes and magnet links.
+//!
+//! Reads RSS 2.0 as nyaa, SubsPlease, TokyoTosho and Torznab indexers (nekoBT, Jackett, Prowlarr)
+//! write it, and Atom.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
@@ -257,24 +260,36 @@ fn zone_offset(zone: &str) -> Option<Option<Offset>> {
     Some(Offset::from_seconds(seconds).ok())
 }
 
-/// The items of an RSS 2.0 body, as nyaa and SubsPlease write them. See [`parse_date`] for `wall_zone`.
+/// The items of an RSS 2.0 or Atom body. See [`parse_date`] for `wall_zone`, which applies to RSS.
 pub fn parse_feed(
     body: &[u8],
     wall_zone: Option<&TimeZone>,
 ) -> Result<Vec<FeedArticle>, FeedFetchError> {
     let root = read_document(body)?;
-    let root_name = &root.name;
-    if !root_name.eq_ignore_ascii_case("rss") {
+    if root.name.eq_ignore_ascii_case("rss") {
+        Ok(rss_items(&root, wall_zone))
+    } else if root.name == "feed" {
+        Ok(atom_entries(&root))
+    } else {
         // An error page or another format would read as a feed with no items, and the feed as healthy.
-        return Err(FeedFetchError::NotRss(root_name.clone()));
+        Err(FeedFetchError::NotRss(root.name.clone()))
     }
+}
+
+fn rss_items(root: &Element, wall_zone: Option<&TimeZone>) -> Vec<FeedArticle> {
     let mut articles = Vec::new();
     for item in root.descendants("item") {
         let mut fields: HashMap<&str, &str> = HashMap::new();
         let mut enclosure: Option<&str> = None;
+        let mut indexer_hash: Option<&str> = None;
         for child in &item.children {
             if child.name == "enclosure" {
-                enclosure = child.url.as_deref();
+                enclosure = child.attribute("url");
+            } else if child.name == "attr" {
+                // Torznab and Newznab indexers list the hash as `<torznab:attr name="infohash" value="…"/>`.
+                if child.attribute("name") == Some("infohash") {
+                    indexer_hash = indexer_hash.or(child.attribute("value"));
+                }
             } else {
                 fields
                     .entry(child.name.as_str())
@@ -302,17 +317,17 @@ pub fn parse_feed(
         let info_hash = fields
             .get("infoHash")
             .and_then(|value| normalize_info_hash(value))
+            .or_else(|| magnet_hash(torrent_url))
+            .or_else(|| normalize_info_hash(guid))
+            .or_else(|| indexer_hash.and_then(normalize_info_hash))
             .or_else(|| {
-                torrent_url
-                    .starts_with("magnet:")
-                    .then(|| magnet_parts(torrent_url).0)
-                    .flatten()
-                    .and_then(|hash| normalize_info_hash(&hash))
-            })
-            .or_else(|| normalize_info_hash(guid));
+                fields
+                    .get("description")
+                    .and_then(|text| single_magnet_hash(text))
+            });
         articles.push(FeedArticle {
             guid: guid.to_owned(),
-            title: title.to_owned(),
+            title: without_site_tags(title).to_owned(),
             torrent_url: torrent_url.to_owned(),
             published_at: fields
                 .get("pubDate")
@@ -320,21 +335,125 @@ pub fn parse_feed(
             info_hash,
         });
     }
-    Ok(articles)
+    articles
 }
 
-/// An element with the text before its first child, and the `url` attribute it may carry.
+/// The entries of an Atom feed. The torrent is the link marked as an enclosure, a torrent or a
+/// magnet, otherwise the entry's first link.
+fn atom_entries(root: &Element) -> Vec<FeedArticle> {
+    let mut articles = Vec::new();
+    for entry in root.descendants("entry") {
+        let links: Vec<&Element> = entry
+            .children
+            .iter()
+            .filter(|child| child.name == "link")
+            .filter(|link| link.attribute("href").is_some_and(|href| !href.is_empty()))
+            .collect();
+        let torrent = links
+            .iter()
+            .find(|link| {
+                link.attribute("rel") == Some("enclosure")
+                    || link
+                        .attribute("type")
+                        .is_some_and(|kind| kind.contains("bittorrent"))
+                    || link
+                        .attribute("href")
+                        .is_some_and(|href| href.starts_with("magnet:"))
+            })
+            .or(links.first());
+        let title = entry.child_text("title").filter(|title| !title.is_empty());
+        let (Some(title), Some(torrent_url)) =
+            (title, torrent.and_then(|link| link.attribute("href")))
+        else {
+            continue;
+        };
+        let guid = entry
+            .child_text("id")
+            .filter(|id| !id.is_empty())
+            .unwrap_or(torrent_url);
+        let published_at = entry
+            .child_text("published")
+            .or_else(|| entry.child_text("updated"))
+            .and_then(|date| date.parse::<Timestamp>().ok());
+        articles.push(FeedArticle {
+            guid: guid.to_owned(),
+            title: without_site_tags(title).to_owned(),
+            torrent_url: torrent_url.to_owned(),
+            published_at,
+            info_hash: magnet_hash(torrent_url).or_else(|| normalize_info_hash(guid)),
+        });
+    }
+    articles
+}
+
+/// The info hash of a magnet link; `None` for any other address.
+fn magnet_hash(url: &str) -> Option<String> {
+    url.starts_with("magnet:")
+        .then(|| magnet_parts(url).0)
+        .flatten()
+        .and_then(|hash| normalize_info_hash(&hash))
+}
+
+/// The hash of the magnet links in an item's description, when they all name the same torrent.
+///
+/// TokyoTosho and AnimeTosho put the magnet only there. A description naming several torrents
+/// gives none, since a wrong hash would make the download be looked for under the wrong torrent.
+fn single_magnet_hash(description: &str) -> Option<String> {
+    let mut found: Option<String> = None;
+    for (at, _) in description.match_indices("magnet:?") {
+        let link = description[at..]
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+            .next()
+            .unwrap_or_default();
+        let hash = magnet_hash(link)?;
+        match &found {
+            Some(known) if *known != hash => return None,
+            _ => found = Some(hash),
+        }
+    }
+    found
+}
+
+/// The title without the `{Tags:…}` block nekoBT appends, which describes the release in codes
+/// such as `V9` that would read as its version.
+fn without_site_tags(title: &str) -> &str {
+    let trimmed = title.trim_end();
+    match trimmed.rfind("{Tags:") {
+        Some(at) if trimmed.ends_with('}') && !trimmed[at..trimmed.len() - 1].contains('}') => {
+            trimmed[..at].trim_end()
+        }
+        _ => title,
+    }
+}
+
+/// An element with the text before its first child and, for the elements that carry links, its
+/// attributes by local name.
 #[derive(Debug, Default)]
 struct Element {
     name: String,
     raw_name: String,
     text: String,
-    url: Option<String>,
+    attributes: Vec<(String, String)>,
     children: Vec<Element>,
     text_done: bool,
 }
 
 impl Element {
+    fn attribute(&self, key: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The trimmed text of the first child named `name`.
+    fn child_text(&self, name: &str) -> Option<&str> {
+        self.children
+            .iter()
+            .find(|child| child.name == name)
+            .map(|child| child.text.trim())
+    }
+
     /// Every element below this one named `name` without a namespace prefix, in document order.
     fn descendants(&self, name: &str) -> Vec<&Element> {
         let mut found = Vec::new();
@@ -358,15 +477,16 @@ fn element_of(start: &BytesStart<'_>) -> Result<Element, FeedFetchError> {
         raw_name: start.name().into_inner().to_owned(),
         ..Element::default()
     };
-    if element.name == "enclosure" {
+    if matches!(element.name.as_str(), "enclosure" | "link" | "attr") {
         for attribute in start.attributes() {
             let attribute = attribute.map_err(invalid_xml)?;
-            if attribute.key.as_ref() == "url" {
-                let value = attribute
-                    .normalized_value(XmlVersion::Implicit1_0)
-                    .map_err(invalid_xml)?;
-                element.url = Some(value.into_owned());
-            }
+            let value = attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map_err(invalid_xml)?;
+            element.attributes.push((
+                attribute.key.local_name().into_inner().to_owned(),
+                value.into_owned(),
+            ));
         }
     }
     Ok(element)
@@ -512,3 +632,6 @@ impl<K: Hash + Eq> Default for Backoff<K> {
         Self::new(SignedDuration::from_mins(1), SignedDuration::from_mins(30))
     }
 }
+
+#[cfg(test)]
+mod tests;
