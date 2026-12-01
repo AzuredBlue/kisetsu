@@ -24,7 +24,7 @@
   --line: 48 51 58; --line-soft: 35 38 45; --line-hover: 66 69 77; --line-strong: 110 113 122; --line-field: 73 77 89;
 
   /* Text. --text-4 is the same as --text-3: two greys that close read as one. */
-  --text: 238 240 246; --text-2: 197 199 205; --text-3: 166 167 173; --text-4: 166 167 173; --text-btn: 213 215 221; --text-seg: 169 171 176;
+  --text: 238 240 246; --text-2: 197 199 205; --text-3: 166 167 173; --text-4: 166 167 173; --text-btn: 213 215 221;
 
   /* Meaning: done, attention, problem, information, finished. Each has a -fg for text on its own tinted fill. */
   --ok: 97 218 146; --warn: 255 189 88; --bad: 255 136 142; --info: 100 193 255; --done: 196 163 255;
@@ -52,7 +52,7 @@
   --bg: 240 242 249; --sunken: 226 228 235; --chrome: 234 237 243; --surface: 252 253 255; --field: 253 253 255;
   --raised: 231 233 240; --raised2: 220 222 229;
   --line: 208 210 216; --line-soft: 221 223 230; --line-hover: 181 183 189; --line-strong: 120 122 128; --line-field: 159 161 170;
-  --text: 26 26 29; --text-2: 60 61 64; --text-3: 81 82 85; --text-4: 81 82 85; --text-btn: 45 46 48; --text-seg: 76 77 80;
+  --text: 26 26 29; --text-2: 60 61 64; --text-3: 81 82 85; --text-4: 81 82 85; --text-btn: 45 46 48;
   --ok: 0 99 54; --warn: 119 79 0; --bad: 151 24 47; --info: 0 88 132; --done: 96 59 147;
   --ok-fg: 0 80 43; --warn-fg: 91 59 0; --bad-fg: 120 25 39; --info-fg: 0 71 108; --done-fg: 76 49 116;
   /* A raised fill alone barely shows on a pale page, so buttons sit one step darker. */

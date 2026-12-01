@@ -29,18 +29,18 @@ const NEUTRAL_L = {
   dark: {
     sunken: 0.155, bg: 0.178, field: 0.165, chrome: 0.195, surface: 0.212, raised: 0.262, raised2: 0.300,
     lineSoft: 0.268, line: 0.320, lineHover: 0.390, lineStrong: 0.550, lineField: 0.420,
-    text: 0.955, text2: 0.830, text3: 0.730, textBtn: 0.880, textSeg: 0.740, btn: 0.262, btnHover: 0.300,
+    text: 0.955, text2: 0.830, text3: 0.730, textBtn: 0.880, btn: 0.262, btnHover: 0.300,
   },
   light: {
     sunken: 0.920, bg: 0.962, field: 0.995, chrome: 0.945, surface: 0.993, raised: 0.935, raised2: 0.900,
     lineSoft: 0.905, line: 0.865, lineHover: 0.780, lineStrong: 0.580, lineField: 0.710,
-    text: 0.220, text2: 0.360, text3: 0.440, textBtn: 0.300, textSeg: 0.420, btn: 0.900, btnHover: 0.865,
+    text: 0.220, text2: 0.360, text3: 0.440, textBtn: 0.300, btn: 0.900, btnHover: 0.865,
   },
 };
 const NEUTRAL_VARS = {
   sunken: ['--sunken'], bg: ['--bg'], field: ['--field'], chrome: ['--chrome'], surface: ['--surface'], raised: ['--raised'],
   raised2: ['--raised2'], lineSoft: ['--line-soft'], line: ['--line'], lineHover: ['--line-hover'], lineStrong: ['--line-strong'],
-  lineField: ['--line-field'], text: ['--text'], text2: ['--text-2'], text3: ['--text-3', '--text-4'], textBtn: ['--text-btn'], textSeg: ['--text-seg'],
+  lineField: ['--line-field'], text: ['--text'], text2: ['--text-2'], text3: ['--text-3', '--text-4'], textBtn: ['--text-btn'],
   btn: ['--btn'], btnHover: ['--btn-h'],
 };
 
