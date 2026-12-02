@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -857,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-clients"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "image",
  "jiff",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-db"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "jiff",
  "kisetsu-domain",
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-domain"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fancy-regex",
  "jiff",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-engine"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fs4",
  "jiff",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-services"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "jiff",
  "kisetsu-clients",
@@ -933,7 +933,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-web"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "gethostname",
  "jiff",
