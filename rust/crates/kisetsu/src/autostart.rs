@@ -1,7 +1,28 @@
 //! Starting with Windows: an entry in the user's `Run` registry key. Other platforms have none.
 
+use std::sync::Arc;
+
+use kisetsu_web::AutostartControl;
+
 #[cfg(windows)]
-pub use imp::LoginEntry;
+pub use imp::switch;
+
+/// The login entry that starts this program again as it was started now, where there is one.
+#[cfg(windows)]
+pub fn for_this_run() -> Option<Arc<dyn AutostartControl>> {
+    match imp::LoginEntry::for_this_run() {
+        Ok(entry) => Some(Arc::new(entry)),
+        Err(error) => {
+            tracing::warn!("Cannot offer starting with Windows: {error}");
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn for_this_run() -> Option<Arc<dyn AutostartControl>> {
+    None
+}
 
 #[cfg(windows)]
 mod imp {
@@ -10,6 +31,7 @@ mod imp {
     use std::{env, io};
 
     use kisetsu_web::AutostartControl;
+    use tracing::warn;
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 
@@ -46,7 +68,6 @@ mod imp {
     }
 
     impl LoginEntry {
-        /// The entry that starts this program again as it was started now.
         pub fn for_this_run() -> io::Result<Self> {
             let arguments: Vec<OsString> = env::args_os().skip(1).collect();
             Ok(Self::in_keys(
@@ -133,6 +154,14 @@ mod imp {
         }
     }
 
+    /// Makes the choice the tray menu asks for; returns whether it is on afterwards.
+    pub fn switch(autostart: &dyn AutostartControl, wanted: bool) -> bool {
+        if let Err(error) = autostart.set(wanted) {
+            warn!("Cannot change Start with Windows: {error}");
+        }
+        autostart.enabled().unwrap_or(false)
+    }
+
     #[cfg(test)]
     mod tests {
         use winreg::enums::RegType;
@@ -207,6 +236,18 @@ mod imp {
             entry.set(false).unwrap();
             assert!(!entry.enabled().unwrap());
             assert_eq!(scratch.command(), None);
+        }
+
+        #[test]
+        fn the_tray_menu_shows_what_windows_does_after_a_choice() {
+            let scratch = Scratch::new("tray");
+            let entry = scratch.entry(PROGRAM, &[]);
+            assert!(switch(&entry, true));
+            assert!(entry.enabled().unwrap());
+            assert!(!switch(&entry, false));
+            assert!(!entry.enabled().unwrap());
+            scratch.approve(3);
+            assert!(!switch(&entry, true));
         }
 
         #[test]

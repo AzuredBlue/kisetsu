@@ -23,6 +23,7 @@ use kisetsu_web::{
 };
 use tracing::{info, warn};
 
+use crate::autostart;
 use crate::cli::Args;
 use crate::config;
 use crate::tray::TrayHandle;
@@ -159,6 +160,11 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     }
     scheduler.start();
 
+    let autostart = if sandbox {
+        None
+    } else {
+        autostart::for_this_run()
+    };
     let tray = Arc::new(TrayHandle::new(
         args.tray_available(),
         &args.host,
@@ -166,6 +172,7 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
         sandbox,
         &engine,
         &tray_stop,
+        autostart.clone(),
     ));
     let mut runtime = Runtime::new(
         Arc::clone(&engine),
@@ -176,12 +183,8 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
         sandbox,
     );
     runtime.tray = Arc::clone(&tray) as Arc<dyn TrayControl>;
-    #[cfg(windows)]
-    if !sandbox {
-        match crate::autostart::LoginEntry::for_this_run() {
-            Ok(entry) => runtime.autostart = Arc::new(entry),
-            Err(error) => warn!("Cannot offer starting with Windows: {error}"),
-        }
+    if let Some(autostart) = autostart {
+        runtime.autostart = autostart;
     }
     if let Some(updater) = &updater {
         runtime.updates = Arc::clone(updater) as Arc<dyn UpdateControl>;

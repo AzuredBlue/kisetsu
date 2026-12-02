@@ -32,6 +32,7 @@ fn apply(runtime: &Runtime, enabled: bool) -> Result<Value, ApiError> {
         .autostart
         .set(enabled)
         .map_err(|error| refused(&error))?;
+    runtime.engine.bus().publish(["autostart"]);
     view(runtime)
 }
 

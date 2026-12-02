@@ -1,12 +1,12 @@
 //! The notification-area icon: open the UI, pause all downloads, quit. On Windows it is a
-//! shell icon; on Linux a StatusNotifierItem, which KDE Plasma shows natively. Other platforms
+//! shell icon whose menu also has Start with Windows; on Linux a StatusNotifierItem, which KDE Plasma shows natively. Other platforms
 //! run without one.
 
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kisetsu_engine::runner::Engine;
-use kisetsu_web::TrayControl;
+use kisetsu_web::{AutostartControl, TrayControl};
 
 /// The program's icon file, which also holds the tray's images.
 #[cfg(any(test, target_os = "linux"))]
@@ -76,9 +76,10 @@ mod imp {
     use std::thread::JoinHandle;
 
     use kisetsu_engine::runner::Engine;
+    use kisetsu_web::AutostartControl;
     use tracing::{info, warn};
-    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-    use tray_icon::{Icon, TrayIconBuilder};
+    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
+    use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -138,11 +139,12 @@ mod imp {
             tooltip: &'static str,
             engine: Arc<Engine>,
             stop: Sender<()>,
+            autostart: Option<Arc<dyn AutostartControl>>,
         ) -> Option<Self> {
             let (ready, started) = mpsc::channel();
             let thread = std::thread::Builder::new()
                 .name("tray".to_owned())
-                .spawn(move || pump(&url, tooltip, &engine, &stop, &ready))
+                .spawn(move || pump(&url, tooltip, &engine, &stop, autostart.as_deref(), &ready))
                 .ok()?;
             match started.recv() {
                 Ok(Some(thread_id)) => Some(Self { thread_id, thread }),
@@ -167,14 +169,22 @@ mod imp {
         tooltip: &str,
         engine: &Engine,
         stop: &Sender<()>,
+        autostart: Option<&dyn AutostartControl>,
         ready: &Sender<Option<u32>>,
     ) {
         let menu = Menu::new();
         let open = MenuItem::new("Open Kisetsu", true, None);
         let pause = MenuItem::new("Pause all downloads", true, None);
+        let startup = autostart.map(|autostart| {
+            let on = autostart.enabled().unwrap_or(false);
+            let item = CheckMenuItem::new("Start with Windows", true, on, None);
+            (autostart, item)
+        });
         let quit = MenuItem::new("Quit", true, None);
         let built = menu
-            .append_items(&[&open, &pause, &quit])
+            .append_items(&[&open, &pause])
+            .and_then(|()| startup.iter().try_for_each(|(_, item)| menu.append(item)))
+            .and_then(|()| menu.append(&quit))
             .ok()
             .zip(icon())
             .and_then(|((), icon)| {
@@ -202,6 +212,13 @@ mod imp {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            // The tick is read again when the pointer reaches the icon, before its menu opens: it
+            // can be changed in Settings and Task Manager too.
+            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                if let (TrayIconEvent::Enter { .. }, Some((autostart, item))) = (event, &startup) {
+                    item.set_checked(autostart.enabled().unwrap_or(false));
+                }
+            }
             while let Ok(event) = MenuEvent::receiver().try_recv() {
                 if event.id == *open.id() {
                     open_in_browser(url);
@@ -209,6 +226,12 @@ mod imp {
                     super::pause_all(engine);
                 } else if event.id == *quit.id() {
                     let _ = stop.send(());
+                } else if let Some((autostart, item)) =
+                    startup.as_ref().filter(|(_, item)| event.id == *item.id())
+                {
+                    // The click has already flipped the tick; it stays only if Windows agrees.
+                    item.set_checked(crate::autostart::switch(*autostart, item.is_checked()));
+                    engine.bus().publish(["autostart"]);
                 }
             }
         }
@@ -222,6 +245,7 @@ mod imp {
     use std::sync::mpsc::Sender;
 
     use kisetsu_engine::runner::Engine;
+    use kisetsu_web::AutostartControl;
     use ksni::blocking::{Handle, TrayMethods};
     use ksni::menu::StandardItem;
     use tracing::warn;
@@ -310,6 +334,7 @@ mod imp {
             tooltip: &'static str,
             engine: Arc<Engine>,
             stop: Sender<()>,
+            _autostart: Option<Arc<dyn AutostartControl>>,
         ) -> Option<Self> {
             // The service wants each pixel as alpha, red, green, blue.
             let icons = icon_images(ICON)
@@ -361,6 +386,7 @@ pub fn start(
     sandbox: bool,
     engine: &Arc<Engine>,
     stop: &Sender<()>,
+    autostart: Option<Arc<dyn AutostartControl>>,
 ) -> Option<Tray> {
     let tooltip = if sandbox {
         "Kisetsu (sandbox)"
@@ -372,6 +398,7 @@ pub fn start(
         tooltip,
         Arc::clone(engine),
         stop.clone(),
+        autostart,
     )
 }
 
@@ -391,6 +418,7 @@ pub fn start(
     _sandbox: bool,
     _engine: &Arc<Engine>,
     _stop: &Sender<()>,
+    _autostart: Option<Arc<dyn AutostartControl>>,
 ) -> Option<Tray> {
     None
 }
@@ -427,6 +455,7 @@ pub struct TrayHandle {
     sandbox: bool,
     engine: Arc<Engine>,
     stop: Sender<()>,
+    autostart: Option<Arc<dyn AutostartControl>>,
     shown: Mutex<Shown>,
 }
 
@@ -438,6 +467,7 @@ impl TrayHandle {
         sandbox: bool,
         engine: &Arc<Engine>,
         stop: &Sender<()>,
+        autostart: Option<Arc<dyn AutostartControl>>,
     ) -> Self {
         Self {
             available,
@@ -446,6 +476,7 @@ impl TrayHandle {
             sandbox,
             engine: Arc::clone(engine),
             stop: stop.clone(),
+            autostart,
             shown: Mutex::new(Shown::default()),
         }
     }
@@ -466,6 +497,7 @@ impl TrayHandle {
                     self.sandbox,
                     &self.engine,
                     &self.stop,
+                    self.autostart.clone(),
                 );
             }
             Step::Stop => {
