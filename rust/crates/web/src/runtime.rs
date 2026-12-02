@@ -1,6 +1,7 @@
 //! What a request handler reaches the engine through.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,6 +54,31 @@ impl TrayControl for NoTray {
     fn set_visible(&self, _visible: bool) {}
 }
 
+/// Starting with Windows, as far as the web layer may ask about it.
+pub trait AutostartControl: Send + Sync {
+    /// Whether this run can be started at login at all.
+    fn available(&self) -> bool;
+    fn enabled(&self) -> io::Result<bool>;
+    fn set(&self, enabled: bool) -> io::Result<()>;
+}
+
+/// The control of a run that cannot be started at login.
+struct NoAutostart;
+
+impl AutostartControl for NoAutostart {
+    fn available(&self) -> bool {
+        false
+    }
+
+    fn enabled(&self) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn set(&self, _enabled: bool) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// A newer release, as far as the web layer may ask about it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpdateStatus {
@@ -94,6 +120,7 @@ pub struct Runtime {
     pub sandbox: bool,
     pub probe: Probe,
     pub tray: Arc<dyn TrayControl>,
+    pub autostart: Arc<dyn AutostartControl>,
     pub updates: Arc<dyn UpdateControl>,
 }
 
@@ -137,6 +164,7 @@ impl Runtime {
             sandbox,
             probe: Box::new(probe_qbit),
             tray: Arc::new(NoTray),
+            autostart: Arc::new(NoAutostart),
             updates: Arc::new(NoUpdates),
         }
     }

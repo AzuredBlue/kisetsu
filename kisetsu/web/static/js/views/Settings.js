@@ -1,7 +1,7 @@
 import { html, useEffect, useMemo, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
-import { settings as settingsData, tray as trayData, update as updateData } from '../data.js';
+import { autostart as autostartData, settings as settingsData, tray as trayData, update as updateData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
 import { exportBackup, restoreBackup } from '../components/Backup.js';
 import { Seg, SaveBar, SetRow, Swatches } from '../components/Controls.js';
@@ -61,6 +61,7 @@ async function applyNow(patch, undo) {
 export function Settings() {
   const { data, error, reload } = useResource(settingsData);
   const { data: trayState, reload: reloadTray } = useResource(trayData);
+  const { data: autostartState, reload: reloadAutostart } = useResource(autostartData);
   const { data: updateState } = useResource(updateData);
   const [updating, setUpdating] = useState(false);
   const theme = useTheme();
@@ -105,6 +106,10 @@ export function Settings() {
   const setTray = async (visible) => {
     try { await apiFetch('/api/tray', { method: 'PUT', json: { visible } }); } catch (err) { /* shown by apiFetch */ }
     reloadTray();
+  };
+  const setAutostart = async (enabled) => {
+    try { await apiFetch('/api/autostart', { method: 'PUT', json: { enabled } }); } catch (err) { /* shown by apiFetch */ }
+    reloadAutostart();
   };
   const setMinResolution = async (value) => { if (await applyNow({ min_resolution: value })) reload(); };
   const setDeleteWatched = async (on) => {
@@ -227,6 +232,7 @@ export function Settings() {
             <${SetRow} name="Colour"><${Swatches} value=${accent.color} onPick=${(color) => setAccent(color.toLowerCase(), accent.tint)} onPreview=${(color) => applyUserAccent(color.toLowerCase(), accent.tint, { persist: false })} /><//>
             <${SetRow} name="Colour tint" hint="How much of the colour goes into backgrounds and panels."><${Seg} label="Colour tint" value=${accent.tint} onChange=${(tint) => setAccent(accent.color, tint)} options=${[['off', 'Off'], ['subtle', 'Subtle'], ['full', 'Full']]} /><//>
             ${trayState ? html`<${SetRow} name="Tray icon" hint=${trayState.available ? 'The icon in the notification area: open Kisetsu, pause all, quit.' : 'Not available in this run (Windows only, and not with --no-tray).'}><div inert=${!trayState.available} style=${trayState.available ? undefined : 'opacity:.55'}><${Seg} label="Tray icon" value=${trayState.visible} onChange=${setTray} options=${[[true, 'On'], [false, 'Off']]} /></div><//>` : null}
+            ${autostartState && autostartState.available ? html`<${SetRow} name="Start with Windows" hint="Adds Kisetsu, with the options it was started with, to the Startup apps in Task Manager."><${Seg} label="Start with Windows" value=${autostartState.enabled} onChange=${setAutostart} options=${[[true, 'On'], [false, 'Off']]} /><//>` : null}
           </div>
         </section>
       </div>

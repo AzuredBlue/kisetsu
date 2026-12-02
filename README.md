@@ -86,4 +86,4 @@ Kisetsu fetches your RSS feeds itself (every 15 minutes by default, adjustable u
 - **Missed episodes**: an aired episode that never showed up in the feeds is marked as missed. It stays eligible: if a release turns up later, or **Search older** on the show finds one, it is downloaded.
 - **Look early for new shows (h)** (Settings, Advanced): for a show's first episodes, how long before AniList's air time Kisetsu starts looking for a release (default 6).
 
-It is recommended to run this script at startup. On Windows, create a shortcut in the Startup folder; on Linux, use a systemd service.
+It is recommended to run Kisetsu at startup. On Windows, turn on **Start with Windows** under **Settings**; on Linux, use a systemd service.

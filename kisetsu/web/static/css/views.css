@@ -437,6 +437,8 @@ section + section { margin-top: .5rem; }
 }
 /* A number box is short: its hint sits beside it instead of below. */
 @container (min-width: 26.01rem) {
+  /* A name of two lines leaves the hint where it is. */
+  .form-grid .set-row:has(.set-text .field-hint):not(:has(.set-ctl.num)) .set-name { grid-row: 1 / span 2; }
   .form-grid .set-row:has(.set-ctl.num) {
     grid-template-columns: 7.5rem 3.75rem minmax(0, 1fr);
     & .set-text .field-hint { grid-column: 3; grid-row: 1; align-self: center; }

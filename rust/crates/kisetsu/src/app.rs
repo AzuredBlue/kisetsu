@@ -176,6 +176,13 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
         sandbox,
     );
     runtime.tray = Arc::clone(&tray) as Arc<dyn TrayControl>;
+    #[cfg(windows)]
+    if !sandbox {
+        match crate::autostart::LoginEntry::for_this_run() {
+            Ok(entry) => runtime.autostart = Arc::new(entry),
+            Err(error) => warn!("Cannot offer starting with Windows: {error}"),
+        }
+    }
     if let Some(updater) = &updater {
         runtime.updates = Arc::clone(updater) as Arc<dyn UpdateControl>;
     }

@@ -1,6 +1,7 @@
 //! The routes, in the order they are tried.
 
 mod add;
+mod autostart;
 mod backup;
 mod feeds;
 mod settings;
@@ -101,6 +102,8 @@ pub(crate) const ROUTES: &[Route] = &[
     route("POST", "/api/setup/review", setup::decide),
     route("POST", "/api/setup/review/later", setup::later),
     route("GET", "/api/status", status::get),
+    route("GET", "/api/autostart", autostart::get),
+    route("PUT", "/api/autostart", autostart::set),
     route("GET", "/api/tray", tray::get),
     route("PUT", "/api/tray", tray::set),
     route("GET", "/api/update", update::get),
