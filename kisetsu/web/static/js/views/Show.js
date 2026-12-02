@@ -212,8 +212,10 @@ export function Show({ route }) {
         </div>
       </section>
       <aside class="show-side" aria-label="Show settings">
-        <div class="card side-card">
+        <div class="pane-head">
           <${Seg} label="Settings" value=${sideTab} onChange=${setSideTab} options=${[['feed', 'Feed'], ['download', 'Download']]} />
+        </div>
+        <div class="card side-card">
           ${sideTab === 'feed' ? html`
             <div>
               <label for="show-feed-id" class="field-label">Feed</label>
@@ -237,7 +239,7 @@ export function Show({ route }) {
             </div>` : html`
             <div>
               <label for="show-save-path" class="field-label">Save path</label>
-              <textarea id="show-save-path" class="field mono path-field" rows="2" spellcheck="false" ...${form.bind('save_folder')} placeholder=${`~/Anime/${data.title}`}></textarea>
+              <textarea id="show-save-path" class="field path-field" rows="3" spellcheck="false" ...${form.bind('save_folder')} placeholder=${`~/Anime/${data.title}`}></textarea>
             </div>
             <div class="pair">
               <div>

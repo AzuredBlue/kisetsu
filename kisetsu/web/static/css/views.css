@@ -178,8 +178,6 @@
   &:hover { background: rgb(var(--raised)); color: rgb(var(--text)); } &:active { transform: scale(.95); } &:disabled { opacity: .5; pointer-events: none; }
 }
 .side-card { display: grid; gap: .75rem; padding: 1rem; }
-/* The tab control heads the card it switches. */
-.side-card > .seg { display: flex; & > button { flex: 1; justify-content: center; } }
 /* The name a release was matched by, beside its label, wrapping onto more lines when long; it is selected whole for copying. */
 .matched-as { display: flex; align-items: baseline; gap: .75rem; min-width: 0; & .field-label { flex: none; margin: 0; } & .field-hint { margin: 0; } & .matched-name { min-width: 0; overflow-wrap: break-word; color: rgb(var(--text-2)); } & .mono { user-select: all; } }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
@@ -578,8 +576,7 @@ section + section { margin-top: .5rem; }
 .feed-state { display: inline-flex; align-items: center; gap: .25rem; margin-left: .25rem; color: rgb(var(--text-3)); &.locked { color: rgb(var(--text-2)); } }
 .feed-reset { margin-top: .5rem; }
 /* The side panel scrolls; its last card keeps a margin above the page's bottom edge. */
-/* The card starts level with the episode card, below that pane's own heading row. */
-@media (min-width: 1024px) { .show-side { padding-top: 2.5rem; padding-bottom: .25rem; } }
+@media (min-width: 1024px) { .show-side { padding-bottom: .25rem; } }
 .pane-head .tabular { white-space: nowrap; }
 /* In light theme a button's fill is close to the banner's pale fade; an edge keeps it visible. */
 :root[data-theme="light"] .show-head .btn { border-color: rgb(var(--line-field) / .7); }
@@ -588,7 +585,8 @@ section + section { margin-top: .5rem; }
   .list-card .list-row { flex-wrap: wrap; row-gap: 0; & .release-name { order: 3; flex-basis: 100%; } & .row-end { margin-left: auto; } }
 }
 @media (max-width: 639px) { .pane-head { flex-wrap: wrap; row-gap: .5rem; } }
-textarea.path-field { min-height: 0; resize: none; overflow-wrap: anywhere; line-height: 1.4; }
+/* The save path grows with its text, so a long one is never cut off. */
+textarea.path-field { field-sizing: content; min-height: 2.25rem; resize: none; overflow-wrap: anywhere; line-height: 1.4; }
 
 /* A narrow list puts the air line under the title, so the title keeps the row's width. */
 @container (max-width: 519px) {
