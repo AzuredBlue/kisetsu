@@ -11,10 +11,11 @@ use kisetsu_db::schema::{
     FeedItem, FeedState, Show,
 };
 use kisetsu_domain::matcher::{Matcher, decide, most_plainly_named};
+use kisetsu_domain::numbering::SeasonFacts;
 use kisetsu_domain::parsing::{
     ParsedRelease, names_something_else, parse_release_title, release_key,
 };
-use kisetsu_domain::schedule::{PUBLISHED_BEFORE_AIR_SLACK, air_horizon, latest_aired};
+use kisetsu_domain::schedule::{PUBLISHED_BEFORE_AIR_SLACK, published_before_air};
 use tracing::debug;
 
 use crate::context::{Context, Unnamed};
@@ -23,6 +24,7 @@ use crate::error::Result;
 use crate::events::{self, Subject};
 use crate::facts::facts_for;
 use crate::feeds::{self, Evidence};
+use crate::grab::{self, ShowState};
 use crate::{ingest, library, tags};
 
 /// The refused torrents remembered at most; the memory is dropped once it grows past this.
@@ -260,11 +262,108 @@ fn hash_owners(
         .collect())
 }
 
-/// A followed show's episodes, with how far it has aired.
-struct ShowState {
-    episodes: Vec<Episode>,
-    newest_aired: Option<i64>,
-    first_air: Option<Timestamp>,
+/// A pending torrent that belongs to a followed show.
+struct Claim<'a> {
+    torrent: &'a Torrent,
+    parsed: ParsedRelease,
+    raw: i64,
+    /// The show, by position.
+    at: usize,
+    /// The one feed that carries the release, and its item.
+    carrier: Option<(Feed, FeedItem)>,
+    /// The offset saved for the carrying feed.
+    saved: Option<i64>,
+}
+
+/// The offsets under which the torrent's number is an episode that has aired, and the torrent was
+/// neither added nor published before that episode could have aired.
+fn fitting_offsets(ctx: &Context<'_>, state: &ShowState, claim: &Claim<'_>) -> BTreeSet<i64> {
+    let tolerance = ctx.tolerance_hours();
+    let published = claim
+        .carrier
+        .as_ref()
+        .and_then(|(_, item)| item.published_at);
+    let first = (claim.raw - state.target_count).max(0);
+    (first..claim.raw)
+        .filter(|&offset| {
+            let facts = SeasonFacts {
+                offset: Some(offset),
+                latest_aired: state.newest_aired,
+                target_count: state.target_count,
+                air_times: &state.air_times,
+                tolerance_hours: tolerance,
+                now: ctx.now,
+            };
+            let Some(episode) = facts
+                .map_episode(claim.raw, None, None)
+                .local
+                .and_then(|number| state.episode(number))
+            else {
+                return false;
+            };
+            let reference = episode.air_at.or(state.first_air);
+            !added_before_air(claim.torrent.added_on, reference, tolerance)
+                && !published_before_air(published, reference, tolerance)
+        })
+        .collect()
+}
+
+/// The offset each claim is numbered by when no saved offset says, by claim position.
+///
+/// The claims of one show and release group (or, without a group, one feed) are numbered alike.
+/// Each claim says which offsets it fits; one that fits none is a leftover and does not vote. An
+/// offset is inferred only when they agree on exactly one, above zero and from at least two
+/// claims, and only the claims that fit it take it. A claim with a saved offset votes for it.
+fn inferred_offsets(
+    ctx: &Context<'_>,
+    claims: &[Claim<'_>],
+    states: &HashMap<usize, ShowState>,
+) -> HashMap<usize, i64> {
+    let mut groups: HashMap<(usize, String), Vec<usize>> = HashMap::new();
+    for (index, claim) in claims.iter().enumerate() {
+        let source = match (&claim.parsed.release_group, &claim.carrier) {
+            (Some(group), _) => group.to_lowercase(),
+            (None, Some((feed, _))) => format!("feed {:?}", feed.id),
+            (None, None) => continue,
+        };
+        groups.entry((claim.at, source)).or_default().push(index);
+    }
+    let mut inferred = HashMap::new();
+    for ((at, _), members) in groups {
+        let Some(state) = states.get(&at) else {
+            continue;
+        };
+        let fits: Vec<(usize, BTreeSet<i64>)> = members
+            .into_iter()
+            .map(|index| {
+                let claim = &claims[index];
+                let offsets = match claim.saved {
+                    Some(saved) => BTreeSet::from([saved]),
+                    None => fitting_offsets(ctx, state, claim),
+                };
+                (index, offsets)
+            })
+            .filter(|(_, offsets)| !offsets.is_empty())
+            .collect();
+        let mut agreed = fits.iter().map(|(_, offsets)| offsets);
+        let Some(first) = agreed.next() else {
+            continue;
+        };
+        let common = agreed.fold(first.clone(), |common, offsets| {
+            common.intersection(offsets).copied().collect()
+        });
+        let Some(offset) = common.first().copied().filter(|&offset| offset > 0) else {
+            continue;
+        };
+        if common.len() == 1 && fits.len() >= 2 {
+            inferred.extend(
+                fits.iter()
+                    .filter(|(index, _)| claims[*index].saved.is_none())
+                    .map(|(index, _)| (*index, offset)),
+            );
+        }
+    }
+    inferred
 }
 
 /// Fills gaps with the torrents already in qBittorrent; a tracked release is never overwritten.
@@ -317,7 +416,7 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
     let carried = hash_owners(ctx, &hashes, &ids)?;
     let tagged_shows = tags::owners(ctx)?;
     let retired_tags: HashSet<String> = tags::retired(ctx)?.into_iter().collect();
-    let mut states: HashMap<usize, ShowState> = HashMap::new();
+    let mut claims: Vec<Claim<'_>> = Vec::new();
     for torrent in pending {
         let parsed = parse_release_title(&torrent.name);
         let Some(raw) = parsed.episode else {
@@ -364,30 +463,48 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
                 continue;
             }
         }
-        let show_id = shows[at].id.unwrap_or_default();
-        let state = match states.entry(at) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(vacant) => {
-                let Some(facts) = facts.iter().find(|facts| facts.id == show_id) else {
-                    continue;
-                };
-                let episodes =
-                    Episode::select(ctx.conn, "WHERE show_id = ? ORDER BY id", [show_id])?;
-                let horizon = air_horizon(facts, ctx.now, ctx.tolerance_hours());
-                let first_air = episodes.iter().filter_map(|episode| episode.air_at).min();
-                vacant.insert(ShowState {
-                    episodes,
-                    newest_aired: latest_aired(facts, horizon),
-                    first_air,
-                })
+        let carrier = carriers(ctx, &shows[at], &torrent.name, &torrent.hash)?;
+        let saved = match &carrier {
+            Some((feed, _)) => offset_of(ctx, &shows[at], feed)?,
+            None => None,
+        };
+        claims.push(Claim {
+            torrent,
+            parsed,
+            raw,
+            at,
+            carrier,
+            saved,
+        });
+    }
+    let mut states: HashMap<usize, ShowState> = HashMap::new();
+    for claim in &claims {
+        if let Entry::Vacant(vacant) = states.entry(claim.at) {
+            let show = &shows[claim.at];
+            if let Some(facts) = facts.iter().find(|facts| Some(facts.id) == show.id) {
+                vacant.insert(grab::show_state(ctx, show, facts)?);
             }
+        }
+    }
+    let inferred = inferred_offsets(ctx, &claims, &states);
+    for (position, claim) in claims.iter().enumerate() {
+        let Claim {
+            torrent,
+            parsed,
+            raw,
+            at,
+            ..
+        } = claim;
+        let (raw, at) = (*raw, *at);
+        let Some(state) = states.get_mut(&at) else {
+            continue;
         };
         // A feed that numbers episodes from the series' start (week 52 of a long run) is mapped
-        // by its known offset.
-        let offset = match carriers(ctx, &shows[at], &torrent.name, &torrent.hash)? {
-            Some((feed, _)) => offset_of(ctx, &shows[at], &feed)?,
-            None => 0,
-        };
+        // by its saved offset, else by the one its releases' dates prove.
+        let offset = claim
+            .saved
+            .or_else(|| inferred.get(&position).copied())
+            .unwrap_or(0);
         let Some(index) = state
             .episodes
             .iter()
@@ -415,7 +532,7 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
             &mut shows[at],
             &mut state.episodes[index],
             torrent,
-            &parsed,
+            parsed,
             raw,
         )?;
         known.insert(torrent.hash.clone());
@@ -440,13 +557,13 @@ fn named_show(matchers: &[(usize, &Matcher)], parsed: &ParsedRelease) -> Option<
         .and_then(|(at, _)| usize::try_from(*at).ok())
 }
 
-fn offset_of(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<i64> {
+fn offset_of(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Option<i64>> {
     let row = EpisodeOffset::find(
         ctx.conn,
         "WHERE show_id = ? AND feed_id = ?",
         (show.id, feed.id),
     )?;
-    Ok(row.map_or(0, |row| row.offset))
+    Ok(row.map(|row| row.offset))
 }
 
 /// Whether the episode has no tracked torrent: only gaps are filled.
@@ -675,4 +792,415 @@ pub fn reattribute(ctx: &mut Context<'_>) -> Result<usize> {
         done += 1;
     }
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::ToSpan;
+    use kisetsu_db::rusqlite::Connection;
+    use kisetsu_db::schema::{FeedItemMatch, OffsetSource, ScheduleState, Settings};
+    use kisetsu_db::store;
+    use kisetsu_domain::enums::EpisodeStatus;
+
+    use super::*;
+    use crate::context::Caches;
+    use crate::fakes::{FakeClock, FakeQbit, Seed};
+
+    const NOW: &str = "2026-12-02T12:00:00Z";
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    /// One followed show with its weekly episodes, one feed, and the torrents qBittorrent holds.
+    struct World {
+        conn: Connection,
+        qbit: FakeQbit,
+        caches: Caches,
+        now: Timestamp,
+        show_id: i64,
+        feed: Feed,
+        made: u64,
+    }
+
+    impl World {
+        fn new(title: &str, total: i64, first_air: &str, feed_name: &str) -> Self {
+            let conn = store::open_in_memory().unwrap();
+            let now = at(NOW);
+            let mut settings = Settings::find(&conn, "WHERE id = 1", []).unwrap().unwrap();
+            "Seasonal".clone_into(&mut settings.default_category);
+            settings.update(&conn).unwrap();
+            let mut feed = Feed {
+                id: None,
+                name: feed_name.to_owned(),
+                url: "https://feed.test/rss".to_owned(),
+                priority: 1,
+                qbit_path: None,
+                last_fetch_at: Some(now),
+                last_ok_at: Some(now),
+                failing_since: None,
+                last_error: None,
+            };
+            feed.id = Some(feed.insert(&conn).unwrap());
+            let show = Show {
+                id: None,
+                anilist_id: 1,
+                title_romaji: None,
+                title_english: Some(title.to_owned()),
+                aliases_json: format!("[{title:?}]"),
+                custom_aliases_json: "[]".to_owned(),
+                cover_image: None,
+                cover_color: None,
+                banner_image: None,
+                accent_hues: None,
+                accent_src: None,
+                cover_edge: None,
+                cover_edge_src: None,
+                season_name: None,
+                season_year: None,
+                total_episodes: Some(total),
+                anilist_status: None,
+                list_status: None,
+                next_airing_episode: None,
+                next_airing_at: None,
+                schedule_synced_at: None,
+                feed_id: None,
+                feed_state: FeedState::None,
+                candidate_since: None,
+                learned_name: None,
+                learned_group: None,
+                save_folder: String::new(),
+                category: None,
+                seed_ratio: None,
+                qbit_tag: None,
+                paused: false,
+                paused_by: None,
+                completed: false,
+                last_backfill_at: None,
+                watched: None,
+                watched_applied: None,
+            };
+            let show_id = show.insert(&conn).unwrap();
+            let first = at(first_air);
+            for number in 1..=total {
+                let air_at = first.checked_add((7 * 24 * (number - 1)).hours()).unwrap();
+                Episode {
+                    id: None,
+                    show_id,
+                    number,
+                    air_at: Some(air_at),
+                    schedule_state: if air_at <= now {
+                        ScheduleState::Aired
+                    } else {
+                        ScheduleState::Scheduled
+                    },
+                    status: EpisodeStatus::Wanted,
+                    current_download_id: None,
+                    retry_after: None,
+                    last_error: None,
+                    attempts: 0,
+                }
+                .insert(&conn)
+                .unwrap();
+            }
+            Self {
+                conn,
+                qbit: FakeQbit::new(FakeClock::new(now)),
+                caches: Caches::default(),
+                now,
+                show_id,
+                feed,
+                made: 0,
+            }
+        }
+
+        /// A torrent qBittorrent added at `added`; with `published` the feed carries it by hash.
+        fn torrent(&mut self, name: &str, added: &str, published: Option<&str>) -> String {
+            self.made += 1;
+            let hash = format!("{:040x}", self.made);
+            let seeded = self.qbit.seed(Seed {
+                category: "Seasonal".to_owned(),
+                url: Some(format!("https://tracker.test/{hash}.torrent")),
+                ..Seed::new(name, "/anime")
+            });
+            assert_eq!(seeded.hash, hash);
+            if let Some(torrent) = self.qbit.truth.get_mut(&hash) {
+                torrent.added_on = Some(at(added));
+            }
+            if let Some(published) = published {
+                let parsed = parse_release_title(name);
+                let mut item = FeedItem {
+                    id: None,
+                    feed_id: self.feed.id.unwrap(),
+                    guid: hash.clone(),
+                    info_hash: Some(hash.clone()),
+                    title: name.to_owned(),
+                    torrent_url: Some(format!("https://tracker.test/{hash}.torrent")),
+                    published_at: Some(at(published)),
+                    first_seen_at: self.now,
+                    episode_raw: parsed.episode,
+                    version: 1,
+                    release_group: parsed.release_group,
+                    parsed_title: Some(parsed.title),
+                };
+                item.id = Some(item.insert(&self.conn).unwrap());
+                FeedItemMatch {
+                    item_id: item.id.unwrap(),
+                    show_id: self.show_id,
+                }
+                .insert(&self.conn)
+                .unwrap();
+            }
+            hash
+        }
+
+        fn save_offset(&self, offset: i64) {
+            EpisodeOffset {
+                id: None,
+                show_id: self.show_id,
+                feed_id: self.feed.id.unwrap(),
+                offset,
+                source: OffsetSource::Manual,
+                evidence_count: 1,
+                first_evidence_at: Some(self.now),
+                last_evidence_at: Some(self.now),
+            }
+            .insert(&self.conn)
+            .unwrap();
+        }
+
+        fn adopt(&mut self) -> AdoptResult {
+            let mut ctx = Context::new(&self.conn, self.now, &mut self.caches)
+                .unwrap()
+                .with_qbit(&mut self.qbit);
+            ctx.qbit().unwrap().sync(true).unwrap();
+            adopt_existing(&mut ctx).unwrap()
+        }
+
+        /// What each adopted download holds: (the number in its name, the episode it filled),
+        /// sorted.
+        fn adopted(&self) -> Vec<(i64, i64)> {
+            let mut found: Vec<(i64, i64)> = Download::select(&self.conn, "ORDER BY id", [])
+                .unwrap()
+                .into_iter()
+                .map(|dl| {
+                    let episode = Episode::find(&self.conn, "WHERE id = ?", [dl.episode_id])
+                        .unwrap()
+                        .unwrap();
+                    (dl.source_episode.unwrap(), episode.number)
+                })
+                .collect();
+            found.sort_unstable();
+            found
+        }
+
+        fn downloads_of(&self, hash: &str) -> usize {
+            Download::select(&self.conn, "WHERE info_hash = ?", [hash])
+                .unwrap()
+                .len()
+        }
+
+        fn show(&self) -> Show {
+            Show::find(&self.conn, "WHERE id = ?", [self.show_id])
+                .unwrap()
+                .unwrap()
+        }
+    }
+
+    fn jojo() -> World {
+        World::new(
+            "JoJo's Bizarre Adventure",
+            11,
+            "2026-09-25T08:00:00Z",
+            "Varyg [DUAL]",
+        )
+    }
+
+    fn jojo_name(number: i64) -> String {
+        format!(
+            "JoJos.Bizarre.Adventure.S06E{number:02}.Tusk.Part.1.1080p.NF.WEB-DL.DUAL.AAC2.0.H.264-VARYG.mkv"
+        )
+    }
+
+    /// The torrents qBittorrent holds for JoJo: S06E02 is episode 1 on AniList.
+    const JOJO_ADDED: [(i64, &str); 10] = [
+        (2, "2026-10-22T19:13:00Z"),
+        (3, "2026-10-22T19:13:00Z"),
+        (4, "2026-10-22T19:13:00Z"),
+        (5, "2026-10-22T19:13:00Z"),
+        (6, "2026-10-23T10:34:00Z"),
+        (7, "2026-10-30T10:09:00Z"),
+        (8, "2026-11-06T08:10:00Z"),
+        (9, "2026-11-13T12:07:00Z"),
+        (10, "2026-11-20T08:10:00Z"),
+        (11, "2026-11-27T08:10:00Z"),
+    ];
+
+    fn jojo_with_torrents() -> World {
+        let mut world = jojo();
+        for (number, added) in JOJO_ADDED {
+            world.torrent(&jojo_name(number), added, Some(added));
+        }
+        world
+    }
+
+    #[test]
+    fn a_feed_numbering_one_ahead_is_adopted_by_what_the_dates_prove() {
+        let mut world = jojo_with_torrents();
+        let result = world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (2..=11).map(|raw| (raw, raw - 1)).collect::<Vec<_>>()
+        );
+        assert_eq!(result.imported, 10);
+        assert_eq!(world.show().feed_state, FeedState::Locked);
+    }
+
+    #[test]
+    fn torrents_before_any_feed_item_is_stored_are_numbered_by_when_qbit_added_them() {
+        let mut world = jojo();
+        for (number, added) in JOJO_ADDED {
+            world.torrent(&jojo_name(number), added, None);
+        }
+        world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (2..=11).map(|raw| (raw, raw - 1)).collect::<Vec<_>>()
+        );
+        assert_eq!(world.show().feed_state, FeedState::None);
+    }
+
+    #[test]
+    fn a_saved_offset_wins_over_what_the_dates_prove() {
+        let mut world = jojo_with_torrents();
+        world.save_offset(0);
+        let result = world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (2..=5).map(|raw| (raw, raw)).collect::<Vec<_>>()
+        );
+        assert_eq!((result.imported, result.refused), (4, 6));
+    }
+
+    fn apothecary_name(number: i64) -> String {
+        let version = if number == 49 { "v2" } else { "" };
+        format!("[SubsPlease] Kusuriya no Hitorigoto - {number}{version} (1080p) [F14E89B9].mkv")
+    }
+
+    /// The torrents for Apothecary, where 49 is episode 1; only 57 is in the feed.
+    fn apothecary_with_torrents() -> World {
+        let mut world = World::new(
+            "Kusuriya no Hitorigoto",
+            12,
+            "2026-10-02T14:00:00Z",
+            "SubsPlease RSS",
+        );
+        let added = [
+            (49, "2026-10-22T19:13:00Z"),
+            (50, "2026-10-22T19:13:00Z"),
+            (51, "2026-10-22T19:13:00Z"),
+            (52, "2026-10-23T15:58:00Z"),
+            (53, "2026-11-02T17:36:00Z"),
+            (54, "2026-11-06T15:35:00Z"),
+            (55, "2026-11-13T15:05:00Z"),
+            (56, "2026-11-20T15:59:00Z"),
+        ];
+        for (number, added) in added {
+            world.torrent(&apothecary_name(number), added, None);
+        }
+        world.torrent(
+            &apothecary_name(57),
+            "2026-11-29T17:23:00Z",
+            Some("2026-11-27T14:30:00Z"),
+        );
+        world
+    }
+
+    #[test]
+    fn torrents_no_feed_carries_take_the_numbering_their_release_group_proves() {
+        let mut world = apothecary_with_torrents();
+        let result = world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (49..=57).map(|raw| (raw, raw - 48)).collect::<Vec<_>>()
+        );
+        assert_eq!(result.imported, 9);
+        let credited: Vec<Option<i64>> = Download::select(&world.conn, "ORDER BY id", [])
+            .unwrap()
+            .into_iter()
+            .map(|dl| dl.feed_id)
+            .collect();
+        assert_eq!(credited.iter().flatten().count(), 1);
+    }
+
+    #[test]
+    fn an_earlier_seasons_torrents_of_the_same_group_are_still_refused() {
+        let mut world = apothecary_with_torrents();
+        let old: Vec<String> = (1..=3)
+            .map(|number| {
+                let name = format!(
+                    "[SubsPlease] Kusuriya no Hitorigoto - {number:02} (1080p) [AAAA000{number}].mkv"
+                );
+                world.torrent(&name, "2025-04-20T10:00:00Z", None)
+            })
+            .collect();
+        world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (49..=57).map(|raw| (raw, raw - 48)).collect::<Vec<_>>()
+        );
+        for hash in old {
+            assert_eq!(world.downloads_of(&hash), 0);
+        }
+    }
+
+    fn frieren() -> World {
+        World::new("Sousou no Frieren", 12, "2026-09-25T08:00:00Z", "Top")
+    }
+
+    fn frieren_name(number: i64) -> String {
+        format!("[Grp] Sousou no Frieren - {number:02} (1080p).mkv")
+    }
+
+    #[test]
+    fn a_show_numbered_like_anilist_is_adopted_as_numbered_even_when_added_late() {
+        let mut world = frieren();
+        for number in 3..=8 {
+            world.torrent(&frieren_name(number), "2026-11-30T10:00:00Z", None);
+        }
+        world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (3..=8).map(|raw| (raw, raw)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn releases_posted_hours_before_air_time_are_not_an_offset() {
+        let mut world = frieren();
+        // Each posted six hours before AniList's air time of the episode it is.
+        for (number, added) in [
+            (2, "2026-10-02T02:00:00Z"),
+            (3, "2026-10-09T02:00:00Z"),
+            (4, "2026-10-16T02:00:00Z"),
+        ] {
+            world.torrent(&frieren_name(number), added, Some(added));
+        }
+        world.adopt();
+        assert_eq!(
+            world.adopted(),
+            (2..=4).map(|raw| (raw, raw)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn evidence_that_disagrees_adopts_nothing_new() {
+        let mut world = frieren();
+        // Both were added as the first episode aired: 9 would need an offset of 8, 10 one of 9.
+        for number in [9, 10] {
+            world.torrent(&frieren_name(number), "2026-09-25T09:00:00Z", None);
+        }
+        let result = world.adopt();
+        assert_eq!((result.imported, result.refused), (0, 2));
+    }
 }
