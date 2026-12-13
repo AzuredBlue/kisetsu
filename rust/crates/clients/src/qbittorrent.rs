@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde::Deserialize;
-use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::{Map, Value};
+use serde::de::{self, DeserializeOwned, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::Value;
 use std::fmt;
 use thiserror::Error;
 
@@ -109,55 +109,71 @@ impl Torrent {
     }
 
     /// Takes over the fields an answer names.
-    fn merge(&mut self, raw: &Map<String, Value>) {
-        let text = |key: &str, into: &mut String| {
-            if let Some(value) = raw.get(key) {
-                value.as_str().unwrap_or_default().clone_into(into);
+    fn merge(&mut self, fields: TorrentFields) {
+        fn take<T>(value: Option<T>, into: &mut T) {
+            if let Some(value) = value {
+                *into = value;
             }
-        };
-        let number = |key: &str| raw.get(key).map(|value| value.as_f64().unwrap_or(0.0));
-        text("name", &mut self.name);
-        text("state", &mut self.state);
+        }
+        take(fields.name, &mut self.name);
+        take(fields.state, &mut self.state);
         if self.state.is_empty() {
             self.state = "unknown".to_owned();
         }
-        text("save_path", &mut self.save_path);
-        text("content_path", &mut self.content_path);
-        text("category", &mut self.category);
-        if let Some(progress) = number("progress") {
-            self.progress = progress;
-        }
-        if let Some(left) = number("amount_left") {
-            self.amount_left = left as i64;
-        }
-        if let Some(size) = number("size") {
-            self.size = size as i64;
-        }
-        if let Some(tags) = raw.get("tags") {
+        take(fields.progress, &mut self.progress);
+        take(fields.amount_left, &mut self.amount_left);
+        take(fields.size, &mut self.size);
+        take(fields.save_path, &mut self.save_path);
+        take(fields.content_path, &mut self.content_path);
+        take(fields.category, &mut self.category);
+        if let Some(tags) = fields.tags {
             self.tags = tags
-                .as_str()
-                .unwrap_or_default()
-                .split(",")
+                .split(',')
                 .map(str::trim)
                 .filter(|tag| !tag.is_empty())
                 .map(str::to_owned)
                 .collect();
         }
-        for (key, into) in [
-            ("added_on", &mut self.added_on),
-            ("completion_on", &mut self.completion_on),
-            ("last_activity", &mut self.last_activity),
-        ] {
-            if let Some(value) = raw.get(key) {
-                *into = timestamp(Some(value));
-            }
-        }
+        take(fields.added_on.map(timestamp), &mut self.added_on);
+        take(fields.completion_on.map(timestamp), &mut self.completion_on);
+        take(fields.last_activity.map(timestamp), &mut self.last_activity);
     }
 }
 
-fn timestamp(value: Option<&Value>) -> Option<Timestamp> {
-    let seconds = value?.as_f64().filter(|seconds| *seconds > 0.0)?;
-    Timestamp::from_microsecond((seconds * 1e6).round() as i64).ok()
+/// The time qBittorrent gives in seconds, where 0 and below mean never.
+fn timestamp(seconds: i64) -> Option<Timestamp> {
+    (seconds > 0)
+        .then(|| Timestamp::from_second(seconds).ok())
+        .flatten()
+}
+
+/// The fields of a torrent an answer names. An incremental answer names only the changed ones.
+#[derive(Deserialize)]
+struct TorrentFields {
+    name: Option<String>,
+    state: Option<String>,
+    progress: Option<f64>,
+    amount_left: Option<i64>,
+    size: Option<i64>,
+    save_path: Option<String>,
+    content_path: Option<String>,
+    category: Option<String>,
+    tags: Option<String>,
+    added_on: Option<i64>,
+    completion_on: Option<i64>,
+    last_activity: Option<i64>,
+}
+
+/// A `sync/maindata` answer.
+#[derive(Deserialize)]
+struct MainData {
+    rid: Option<i64>,
+    #[serde(default)]
+    full_update: bool,
+    #[serde(default)]
+    torrents: BTreeMap<String, TorrentFields>,
+    #[serde(default)]
+    torrents_removed: Vec<String>,
 }
 
 /// What one sync changed.
@@ -204,51 +220,30 @@ impl TorrentView {
     }
 
     /// Merges one `sync/maindata` answer.
-    pub fn apply(&mut self, data: &Value) -> SyncResult {
-        self.rid = data
-            .get("rid")
-            .and_then(Value::as_f64)
-            .map_or(self.rid, |rid| rid as i64);
-        let empty = Map::new();
-        let incoming = data
-            .get("torrents")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
-        let full = data
-            .get("full_update")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    fn apply(&mut self, data: MainData) -> SyncResult {
+        self.rid = data.rid.unwrap_or(self.rid);
+        let full = data.full_update;
         let mut removed: BTreeSet<String> = data
-            .get("torrents_removed")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_lowercase)
+            .torrents_removed
+            .iter()
+            .map(|hash| hash.to_lowercase())
             .collect();
+        let mut known = if full {
+            std::mem::take(&mut self.torrents)
+        } else {
+            BTreeMap::new()
+        };
         let mut changed = BTreeSet::new();
-        if full {
-            let present: BTreeSet<String> =
-                incoming.keys().map(|hash| hash.to_lowercase()).collect();
-            removed.extend(
-                self.torrents
-                    .keys()
-                    .filter(|hash| !present.contains(*hash))
-                    .cloned(),
-            );
-            self.torrents.clear();
-        }
-        for (info_hash, fields) in incoming {
+        for (info_hash, fields) in data.torrents {
             let key = info_hash.to_lowercase();
-            let entry = self
-                .torrents
+            known.remove(&key);
+            self.torrents
                 .entry(key.clone())
-                .or_insert_with(|| Torrent::unknown(&key));
-            if let Some(fields) = fields.as_object() {
-                entry.merge(fields);
-            }
+                .or_insert_with(|| Torrent::unknown(&key))
+                .merge(fields);
             changed.insert(key);
         }
+        removed.extend(known.into_keys());
         for key in &removed {
             self.torrents.remove(key);
         }
@@ -787,7 +782,7 @@ impl QbitClient {
         ))
     }
 
-    fn json(&mut self, request: &Request) -> QbitResult<Value> {
+    fn json<T: DeserializeOwned>(&mut self, request: &Request) -> QbitResult<T> {
         let body = self.send(false, request)?;
         serde_json::from_str(&body).map_err(|error| {
             QbitError::Other(format!("qBittorrent sent an unreadable answer: {error}"))
@@ -861,7 +856,7 @@ impl Qbit for QbitClient {
         }
         let request = Request::get("sync/maindata").query("rid", self.view.rid().to_string());
         let data = self.json(&request)?;
-        Ok(self.view.apply(&data))
+        Ok(self.view.apply(data))
     }
 
     fn torrents(&self) -> &BTreeMap<String, Torrent> {
@@ -873,14 +868,14 @@ impl Qbit for QbitClient {
     }
 
     fn files(&mut self, info_hash: &str) -> QbitResult<Vec<String>> {
-        let files = self.json(&Request::get("torrents/files").query("hash", info_hash))?;
-        Ok(files
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| file.get("name").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect())
+        #[derive(Deserialize)]
+        struct File {
+            name: String,
+        }
+
+        let files: Vec<File> =
+            self.json(&Request::get("torrents/files").query("hash", info_hash))?;
+        Ok(files.into_iter().map(|file| file.name).collect())
     }
 
     fn add_torrent(&mut self, add: &AddTorrent) -> QbitResult<()> {
@@ -996,14 +991,7 @@ impl Qbit for QbitClient {
     }
 
     fn tags(&mut self) -> QbitResult<Vec<String>> {
-        let tags = self.json(&Request::get("torrents/tags"))?;
-        Ok(tags
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect())
+        self.json(&Request::get("torrents/tags"))
     }
 
     fn delete_tags(&mut self, tags: &[String]) -> QbitResult<()> {
@@ -1206,6 +1194,75 @@ mod tests {
                 .any(|line| line.starts_with("POST /api/v2/auth/login")
                     && line.ends_with("username=u&password=p"))
         );
+    }
+
+    fn answer(view: &mut TorrentView, body: &str) -> SyncResult {
+        view.apply(serde_json::from_str(body).unwrap())
+    }
+
+    #[test]
+    fn an_incremental_answer_changes_only_the_fields_it_names() {
+        let mut view = TorrentView::default();
+        answer(
+            &mut view,
+            r#"{"rid":1,"full_update":true,"server_state":{"dl_info_speed":0},"torrents":{"ABC":{"name":"Show - 01","state":"downloading","progress":0.5,"amount_left":10,"size":20,"save_path":"D:\\Anime","content_path":"D:\\Anime\\Show - 01.mkv","category":"anime","tags":"a, b","added_on":1700000000,"completion_on":-1,"last_activity":0,"ratio":1.5}}}"#,
+        );
+        let before = view.torrents()["abc"].clone();
+        assert_eq!(before.save_path, r"D:\Anime");
+        assert_eq!(before.tags.len(), 2);
+        assert_eq!(before.added_on, Timestamp::from_second(1_700_000_000).ok());
+        assert_eq!((before.completion_on, before.last_activity), (None, None));
+
+        let result = answer(
+            &mut view,
+            r#"{"rid":2,"torrents":{"abc":{"progress":1,"amount_left":0,"tags":"","completion_on":1700000100}}}"#,
+        );
+        assert!(!result.full && result.changed.contains("abc"));
+        assert_eq!(
+            view.torrents()["abc"],
+            Torrent {
+                progress: 1.0,
+                amount_left: 0,
+                tags: BTreeSet::new(),
+                completion_on: Timestamp::from_second(1_700_000_100).ok(),
+                ..before
+            }
+        );
+
+        assert!(!answer(&mut view, r#"{"rid":3}"#).has_changes());
+        assert_eq!((view.rid(), view.torrents().len()), (3, 1));
+    }
+
+    #[test]
+    fn torrents_leave_the_view_when_removed_or_missing_from_a_full_answer() {
+        let mut view = TorrentView::default();
+        answer(
+            &mut view,
+            r#"{"rid":1,"full_update":true,"torrents":{"A":{"name":"a"},"B":{"name":"b"},"C":{"name":"c"}}}"#,
+        );
+        let result = answer(&mut view, r#"{"rid":2,"torrents_removed":["A"]}"#);
+        assert_eq!(result.removed, BTreeSet::from(["a".to_owned()]));
+        let result = answer(
+            &mut view,
+            r#"{"rid":1,"full_update":true,"torrents":{"C":{"state":"stalledUP"}}}"#,
+        );
+        assert_eq!(result.removed, BTreeSet::from(["b".to_owned()]));
+        assert_eq!(view.torrents().len(), 1);
+        assert_eq!(view.torrents()["c"].name, "", "a full answer starts over");
+    }
+
+    #[test]
+    fn an_unreadable_sync_is_an_error_and_leaves_the_view_alone() {
+        let (url, _) = serve(|key| match key {
+            "POST /api/v2/auth/login" => (200, "Ok.".to_owned()),
+            _ => (200, r#"{"rid":5,"torrents":{"#.to_owned()),
+        });
+        let (mut client, _) = client(&url);
+        assert!(
+            matches!(client.sync(false), Err(QbitError::Other(text)) if text.contains("unreadable answer"))
+        );
+        assert!(!client.synced());
+        assert_eq!(client.view.rid(), 0);
     }
 
     #[test]
