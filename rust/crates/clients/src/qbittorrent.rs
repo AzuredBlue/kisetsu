@@ -1,6 +1,6 @@
 //! The qBittorrent Web API client: torrents, and the feed list of its RSS tree (read only).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -89,39 +89,68 @@ impl Torrent {
         state.starts_with("checking") || state == "moving"
     }
 
-    /// The torrent a hash and qBittorrent's fields make.
-    pub fn from_raw(info_hash: &str, raw: &Map<String, Value>) -> Self {
-        let text = |key: &str| {
-            raw.get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let number = |key: &str| raw.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        let state = text("state");
+    /// A torrent no field is known of yet.
+    fn unknown(info_hash: &str) -> Self {
         Self {
             hash: info_hash.to_lowercase(),
-            name: text("name"),
-            state: if state.is_empty() {
-                "unknown".to_owned()
-            } else {
-                state
-            },
-            progress: number("progress"),
-            amount_left: number("amount_left") as i64,
-            size: number("size") as i64,
-            save_path: text("save_path"),
-            content_path: text("content_path"),
-            category: text("category"),
-            tags: text("tags")
-                .split(',')
+            name: String::new(),
+            state: "unknown".to_owned(),
+            progress: 0.0,
+            amount_left: 0,
+            size: 0,
+            save_path: String::new(),
+            content_path: String::new(),
+            category: String::new(),
+            tags: BTreeSet::new(),
+            added_on: None,
+            completion_on: None,
+            last_activity: None,
+        }
+    }
+
+    /// Takes over the fields an answer names.
+    fn merge(&mut self, raw: &Map<String, Value>) {
+        let text = |key: &str, into: &mut String| {
+            if let Some(value) = raw.get(key) {
+                value.as_str().unwrap_or_default().clone_into(into);
+            }
+        };
+        let number = |key: &str| raw.get(key).map(|value| value.as_f64().unwrap_or(0.0));
+        text("name", &mut self.name);
+        text("state", &mut self.state);
+        if self.state.is_empty() {
+            self.state = "unknown".to_owned();
+        }
+        text("save_path", &mut self.save_path);
+        text("content_path", &mut self.content_path);
+        text("category", &mut self.category);
+        if let Some(progress) = number("progress") {
+            self.progress = progress;
+        }
+        if let Some(left) = number("amount_left") {
+            self.amount_left = left as i64;
+        }
+        if let Some(size) = number("size") {
+            self.size = size as i64;
+        }
+        if let Some(tags) = raw.get("tags") {
+            self.tags = tags
+                .as_str()
+                .unwrap_or_default()
+                .split(",")
                 .map(str::trim)
                 .filter(|tag| !tag.is_empty())
                 .map(str::to_owned)
-                .collect(),
-            added_on: timestamp(raw.get("added_on")),
-            completion_on: timestamp(raw.get("completion_on")),
-            last_activity: timestamp(raw.get("last_activity")),
+                .collect();
+        }
+        for (key, into) in [
+            ("added_on", &mut self.added_on),
+            ("completion_on", &mut self.completion_on),
+            ("last_activity", &mut self.last_activity),
+        ] {
+            if let Some(value) = raw.get(key) {
+                *into = timestamp(Some(value));
+            }
         }
     }
 }
@@ -130,22 +159,6 @@ fn timestamp(value: Option<&Value>) -> Option<Timestamp> {
     let seconds = value?.as_f64().filter(|seconds| *seconds > 0.0)?;
     Timestamp::from_microsecond((seconds * 1e6).round() as i64).ok()
 }
-
-/// The fields of a torrent the client keeps.
-const NEEDED_FIELDS: [&str; 12] = [
-    "name",
-    "state",
-    "progress",
-    "amount_left",
-    "size",
-    "save_path",
-    "content_path",
-    "category",
-    "tags",
-    "added_on",
-    "completion_on",
-    "last_activity",
-];
 
 /// What one sync changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -166,7 +179,6 @@ impl SyncResult {
 #[derive(Debug, Default)]
 pub struct TorrentView {
     rid: i64,
-    raw: HashMap<String, Map<String, Value>>,
     torrents: BTreeMap<String, Torrent>,
     synced: bool,
 }
@@ -219,34 +231,26 @@ impl TorrentView {
             let present: BTreeSet<String> =
                 incoming.keys().map(|hash| hash.to_lowercase()).collect();
             removed.extend(
-                self.raw
+                self.torrents
                     .keys()
                     .filter(|hash| !present.contains(*hash))
                     .cloned(),
             );
-            self.raw.clear();
+            self.torrents.clear();
         }
         for (info_hash, fields) in incoming {
             let key = info_hash.to_lowercase();
-            let entry = self.raw.entry(key.clone()).or_default();
+            let entry = self
+                .torrents
+                .entry(key.clone())
+                .or_insert_with(|| Torrent::unknown(&key));
             if let Some(fields) = fields.as_object() {
-                for name in NEEDED_FIELDS {
-                    if let Some(value) = fields.get(name) {
-                        entry.insert(name.to_owned(), value.clone());
-                    }
-                }
+                entry.merge(fields);
             }
             changed.insert(key);
         }
         for key in &removed {
-            self.raw.remove(key);
             self.torrents.remove(key);
-        }
-        for key in &changed {
-            if let Some(raw) = self.raw.get(key) {
-                self.torrents
-                    .insert(key.clone(), Torrent::from_raw(key, raw));
-            }
         }
         self.synced = true;
         SyncResult {
