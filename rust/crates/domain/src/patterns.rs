@@ -22,7 +22,7 @@ const NAME_SEPARATORS: &str = r"[\s._\-:–—/]+";
 fn is_name_separator(c: char) -> bool {
     c.is_whitespace() || "._-:–—/".contains(c)
 }
-const WORD_START: &str = r"(?<![A-Za-z0-9])";
+const WORD_START: &str = r"(?:^|[^A-Za-z0-9])";
 /// An alias this short (an acronym like "SBR") is only trusted as a whole word.
 const SHORT_ALIAS_CHARS: usize = 4;
 
@@ -102,11 +102,11 @@ pub fn generate_season_variants(alias: &str) -> Vec<String> {
 pub fn name_end_guard(name: &str) -> &'static str {
     let stripped = name.trim();
     if stripped.chars().next_back().is_some_and(is_digit) {
-        return r"(?!\d)";
+        return r"(?:[^0-9０-９]|$)";
     }
     let words: Vec<&str> = stripped.split_whitespace().collect();
     match words.as_slice() {
-        [_, .., last] if roman_to_int(&last.to_uppercase()).is_some() => r"(?![A-Za-z0-9])",
+        [_, .., last] if roman_to_int(&last.to_uppercase()).is_some() => r"(?:[^A-Za-z0-9]|$)",
         _ => "",
     }
 }
@@ -128,7 +128,7 @@ fn short_end_guard(alias: &str) -> &'static str {
     if letters_and_digits <= SHORT_ALIAS_CHARS
         && stripped.chars().next_back().is_some_and(is_letter)
     {
-        r"(?![A-Za-z0-9])"
+        r"(?:[^A-Za-z0-9]|$)"
     } else {
         ""
     }
@@ -153,7 +153,11 @@ pub fn sanitize_regex_token(title: &str) -> String {
 /// name, which keeps the pattern valid for every later episode of the same show.
 pub fn build_release_name_pattern(release_name: &str) -> String {
     let stripped = release_name.trim();
-    sanitize_regex_token(stripped) + name_end_guard(stripped)
+    format!(
+        "({}){}",
+        sanitize_regex_token(stripped),
+        name_end_guard(stripped)
+    )
 }
 
 /// A regex for a series name that matches whichever separators a release uses.
@@ -182,7 +186,7 @@ pub fn build_tolerant_name_pattern(name: &str) -> String {
             safe
         })
         .collect();
-    let mut pattern = escaped.join(NAME_SEPARATORS);
+    let mut pattern = format!("({})", escaped.join(NAME_SEPARATORS));
     if tokens.last().is_some_and(|last| !is_number(last)) {
         pattern.push_str(name_end_guard(&tokens.join(" ")));
     }
@@ -203,8 +207,10 @@ pub fn show_match_patterns(
         return (pattern, None);
     }
     let learned_pattern = build_tolerant_name_pattern(learned);
+    // The aliases take in the character before them, so the learned name does too: where both
+    // start at one place, the learned name is the one found.
     (
-        format!("{learned_pattern}|{pattern}"),
+        format!("(?s:^|.)(?:{learned_pattern})|{pattern}"),
         Some(learned_pattern),
     )
 }
@@ -256,16 +262,18 @@ pub fn build_regex_pattern(aliases: &[impl AsRef<str>], matched_title: Option<&s
     let mut tokens: Vec<String> = Vec::new();
     for alias in &expanded {
         let token = format!(
-            "{WORD_START}{}{}{}",
+            "({}){}",
             sanitize_regex_token(alias),
-            name_end_guard(alias),
-            short_end_guard(alias)
+            match name_end_guard(alias) {
+                "" => short_end_guard(alias),
+                guard => guard,
+            }
         );
         if !tokens.contains(&token) {
             tokens.push(token);
         }
     }
-    format!("({})", tokens.join("|"))
+    format!("{WORD_START}(?:{})", tokens.join("|"))
 }
 
 /// A show's title as a safe, valid, cross-platform folder name.

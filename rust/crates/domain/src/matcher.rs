@@ -388,6 +388,7 @@ fn of_the_named_season<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parsing::parse_release_title;
 
     #[test]
     fn signature_escapes_control_characters_and_keeps_other_text() {
@@ -401,5 +402,61 @@ mod tests {
             "x\"",
         );
         assert_eq!(hash, "b726788fcff0ee89f94b17a6932b9b31d10b2dd3");
+    }
+
+    #[test]
+    fn the_matched_name_is_the_learned_one_wherever_an_alias_starts_too() {
+        let aliases = ["Blue Box".to_owned(), "The Blue Box Story".to_owned()];
+        let matcher = build_matcher(&aliases, Some("Blue Box (TV)"), 0);
+        let name = |title: &str| {
+            let release = parse_release_title(title);
+            let (matched, name) = decide(&matcher, &release, false);
+            (matched, name.into_owned())
+        };
+        for title in [
+            "Blue Box (TV) - 01 [1080p]",
+            "[Group] Blue Box (TV) - 01 [1080p]",
+            "[G]Blue.Box.(TV).-.01.[1080p]",
+        ] {
+            let (matched, found) = name(title);
+            assert!(matched, "{title}");
+            assert!(found.ends_with("(TV)"), "{title}: {found}");
+        }
+        assert_eq!(
+            name("[Group] Blue Box - 01 [1080p]"),
+            (true, "Blue Box".to_owned())
+        );
+        assert_eq!(
+            name("[Group] The Blue Box Story - 01 [1080p]"),
+            (true, "The Blue Box Story".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_learned_name_one_character_into_an_alias_gives_way_to_it() {
+        let matcher = build_matcher(&["A Show Name".to_owned()], Some("Show Name"), 0);
+        let release = parse_release_title("[Group] A Show Name - 01 [1080p]");
+        assert_eq!(decide(&matcher, &release, false).1, "A Show Name");
+    }
+
+    #[test]
+    fn names_end_where_their_season_or_word_does() {
+        let found = |alias: &str, title: &str| {
+            let matcher = build_matcher(&[alias.to_owned()], None, 0);
+            matcher
+                .pattern
+                .regex()
+                .is_some_and(|regex| regex.is_match(title))
+        };
+        assert!(found("Foo 3", "[G] Foo 3 - 01"));
+        assert!(found("Foo Season 3", "[G] Foo S03E01"));
+        assert!(!found("Foo Season 3", "[G] Foo S030E01"));
+        assert!(found("Foo 3", "Foo 3"));
+        assert!(!found("Foo 3", "[G] Foo 30 - 01"));
+        assert!(found("Foo II", "[G] Foo II"));
+        assert!(!found("Foo II", "[G] Foo III - 01"));
+        assert!(found("SBR", "SBR - 01"));
+        assert!(!found("SBR", "[G] SBRX - 01"));
+        assert!(!found("SBR", "[G] XSBR - 01"));
     }
 }

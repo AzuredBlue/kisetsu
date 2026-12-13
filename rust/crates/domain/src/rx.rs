@@ -243,6 +243,24 @@ impl<'h> Match<'h> {
         }
     }
 
+    /// The first numbered group that took part in the match.
+    pub fn first_group(&self) -> Option<&'h str> {
+        match &self.captures {
+            Found::Plain { text, groups } => groups
+                .iter()
+                .skip(1)
+                .flatten()
+                .next()
+                .map(|span| &text[span]),
+            Found::LookAround(captures) => captures
+                .iter()
+                .skip(1)
+                .flatten()
+                .next()
+                .map(|group| group.as_str()),
+        }
+    }
+
     /// A group by name.
     pub fn name(&self, name: &str) -> Option<&'h str> {
         match &self.captures {

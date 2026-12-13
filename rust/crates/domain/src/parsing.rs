@@ -950,7 +950,7 @@ pub fn match_parsed<'a>(
     }
 
     if let Some(found) = pattern.and_then(|regex| regex.find(raw_title)) {
-        let token = found.as_str().trim();
+        let token = found.first_group().unwrap_or_else(|| found.as_str()).trim();
         let name = if token.is_empty() {
             release.title.as_str()
         } else {
