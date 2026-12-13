@@ -156,3 +156,21 @@ fn shutting_down_while_something_is_held_back_sends_nothing_more() {
     assert_eq!(subscription.recv_timeout(SECOND), Err(RecvError::Ended));
     assert_eq!(bus.rev(), 0);
 }
+
+#[test]
+fn with_no_subscribers_a_change_is_counted_and_nothing_is_held_back() {
+    let mut state = State::default();
+    let start = Instant::now();
+    state.publish(names(&["shows"]), BATCH, start);
+    assert_eq!(state.next_due(), None);
+    assert_eq!(state.rev, 1);
+    state.publish(names(&[]), BATCH, start);
+    assert_eq!(state.rev, 1);
+    state.publish_after("requests", SECOND, start);
+    assert_eq!(state.next_due(), None);
+    assert_eq!(state.rev, 2);
+    state.shutdown();
+    state.publish(names(&["logs"]), BATCH, start);
+    state.publish_after("requests", SECOND, start);
+    assert_eq!(state.rev, 2);
+}

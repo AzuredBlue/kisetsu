@@ -107,6 +107,8 @@ impl Drop for Subscription {
 }
 
 /// The bus without its timer: what is held back, and until when.
+///
+/// With no subscribers nothing is held back: a UI that connects fetches everything anyway.
 #[derive(Default)]
 struct State {
     rev: u64,
@@ -125,7 +127,7 @@ impl State {
         if names.is_empty() || self.closed {
             return;
         }
-        if batch.is_zero() {
+        if batch.is_zero() || self.subscribers.is_empty() {
             self.deliver(names.into_iter().collect());
             return;
         }
@@ -137,6 +139,10 @@ impl State {
 
     fn publish_after(&mut self, topic: &str, wait: Duration, now: Instant) {
         if self.closed || self.held.iter().any(|(_, held)| held == topic) {
+            return;
+        }
+        if self.subscribers.is_empty() {
+            self.deliver(vec![topic.to_owned()]);
             return;
         }
         self.held.push((now + wait, topic.to_owned()));
