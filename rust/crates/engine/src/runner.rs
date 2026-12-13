@@ -247,16 +247,18 @@ impl Readers {
     }
 
     /// A slot nobody is using, or else the next one in turn once its user is done.
-    fn acquire(&self) -> MutexGuard<'_, Option<Connection>> {
-        for slot in &self.slots {
+    fn acquire(&self) -> (MutexGuard<'_, Option<Connection>>, bool) {
+        for (index, slot) in self.slots.iter().enumerate() {
             match slot.try_lock() {
-                Ok(free) => return free,
-                Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+                Ok(free) => return (free, index == 0),
+                Err(TryLockError::Poisoned(poisoned)) => {
+                    return (poisoned.into_inner(), index == 0);
+                }
                 Err(TryLockError::WouldBlock) => {}
             }
         }
         let turn = self.next.fetch_add(1, Ordering::Relaxed) % READ_CONNECTIONS;
-        locked(&self.slots[turn])
+        (locked(&self.slots[turn]), turn == 0)
     }
 
     fn close(&self) {
@@ -379,7 +381,7 @@ impl Engine {
         if self.is_stopped() {
             return Err(Error::Stopped);
         }
-        let mut slot = self.readers.acquire();
+        let (mut slot, kept) = self.readers.acquire();
         let conn = match &mut *slot {
             Some(conn) => conn,
             empty => empty.insert(store::connect(&self.readers.path)?),
@@ -395,6 +397,9 @@ impl Engine {
             let mut ctx = Context::new(tx, now, &mut caches)?;
             work(&mut ctx)
         });
+        if !kept {
+            *slot = None;
+        }
         outcome.map_err(Error::Service)
     }
 
