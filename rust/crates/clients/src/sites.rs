@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use jiff::Timestamp;
-use regex::Regex;
+use kisetsu_domain::rx::{Case, Regex};
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::{Value, json};
@@ -38,7 +38,18 @@ static PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| compiled(r"[^\w\s']"));
 /// A pattern written in this file; a typo shows up in every test that searches.
 #[expect(clippy::expect_used, reason = "the patterns are literals of this file")]
 fn compiled(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("pattern literal compiles")
+    Regex::new(pattern, Case::Sensitive).expect("pattern literal compiles")
+}
+
+fn split_segments(title: &str) -> Vec<&str> {
+    let mut last = 0;
+    let mut parts = Vec::new();
+    for found in SEGMENT_SPLIT.find_iter(title) {
+        parts.push(&title[last..found.start()]);
+        last = found.end();
+    }
+    parts.push(&title[last..]);
+    parts
 }
 
 fn clean_segment(segment: &str) -> String {
@@ -62,7 +73,7 @@ pub fn search_terms<'a>(titles: impl IntoIterator<Item = Option<&'a str>>) -> Ve
         .flatten()
         .filter(|title| !title.is_empty())
     {
-        for segment in SEGMENT_SPLIT.split(title) {
+        for segment in split_segments(title) {
             let term = clean_segment(segment);
             let mut words = term.split_whitespace();
             let (first, second) = (words.next(), words.next());
