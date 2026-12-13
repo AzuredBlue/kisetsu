@@ -119,7 +119,7 @@ pub fn magnet_parts(magnet: &str) -> (Option<String>, Option<String>) {
 pub fn feed_wall_zone(feed_url: &str) -> Option<TimeZone> {
     let host = url::hostname(feed_url)?;
     (host == "subsplease.org" || host.ends_with(".subsplease.org"))
-        .then(|| TimeZone::get("America/Los_Angeles").ok())
+        .then(|| TimeZone::posix("PST8PDT,M3.2.0,M11.1.0").ok())
         .flatten()
 }
 
