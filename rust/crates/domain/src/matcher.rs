@@ -7,6 +7,7 @@
 //! name and season that feed has been delivering.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -14,8 +15,9 @@ use std::sync::Arc;
 use sha1_smol::Sha1;
 
 use crate::parsing::{
-    MatchOptions, ParsedRelease, alias_arc_requirement, match_parsed, meaningful_words,
-    normalize_title, prepare_aliases, release_arc_qualifier, release_season, season_conflict,
+    FUZZY_MATCH_THRESHOLD, MatchOptions, ParsedRelease, alias_arc_requirement, is_batch,
+    match_parsed, meaningful_words, normalize_title, normalized_match_score, prepare_aliases,
+    release_arc_qualifier, release_resolution, release_season, season_conflict,
 };
 use crate::patterns::show_match_patterns;
 use crate::rx::{Case, Regex};
@@ -135,16 +137,24 @@ fn other_season(matcher: &Matcher, release: &ParsedRelease) -> bool {
 
 /// Whether the title could be one of the show's releases; the arc marker is not enforced.
 pub fn broad_match(matcher: &Matcher, release: &ParsedRelease) -> bool {
-    if other_season(matcher, release) {
-        return false;
+    broad_filter(release)(matcher)
+}
+
+/// Ingest tries every show against one release. Check its quality and normalize its name
+/// once, and only look for a season conflict when the name actually matches.
+fn broad_filter(release: &ParsedRelease) -> impl Fn(&Matcher) -> bool {
+    let batch = is_batch(&release.raw_title);
+    let resolution = LazyCell::new(|| release_resolution(&release.raw_title));
+    let normalized = LazyCell::new(|| normalize_title(&release.title));
+    move |matcher| {
+        !batch
+            && resolution.is_none_or(|lines| lines >= matcher.min_resolution)
+            // `is_match` uses more scratch memory when workers share these patterns.
+            && (matcher.pattern.regex().and_then(|regex| regex.find(&release.raw_title)).is_some()
+                || normalized_match_score(&normalized, &matcher.prepared).0
+                    >= FUZZY_MATCH_THRESHOLD)
+            && !other_season(matcher, release)
     }
-    let options = MatchOptions {
-        prepared_aliases: Some(&matcher.prepared),
-        ignore_arc_marker: true,
-        min_resolution: matcher.min_resolution,
-        ..MatchOptions::default()
-    };
-    match_parsed(release, &matcher.aliases, matcher.pattern.regex(), &options).0
 }
 
 /// Whether the title is one of the show's releases, with the name it matched (see `match_parsed`).
@@ -292,9 +302,10 @@ pub fn matching_show_ids(
     release: &ParsedRelease,
     only: Option<&[i64]>,
 ) -> Vec<i64> {
+    let matches = broad_filter(release);
     let matched = matchers
         .iter()
-        .filter(|(_, matcher)| broad_match(matcher, release))
+        .filter(|(_, matcher)| matches(matcher))
         .map(|(show_id, matcher)| (*show_id, matcher))
         .collect();
     most_plainly_named(matched, release)
@@ -458,5 +469,82 @@ mod tests {
         assert!(found("SBR", "SBR - 01"));
         assert!(!found("SBR", "[G] SBRX - 01"));
         assert!(!found("SBR", "[G] XSBR - 01"));
+    }
+
+    #[test]
+    fn feed_matches_keep_the_right_season_and_respect_each_resolution() {
+        let shows = [
+            (1, build_matcher(&["Blue Box".to_owned()], None, 720)),
+            (
+                2,
+                build_matcher(&["Blue Box Season 2".to_owned()], None, 1080),
+            ),
+            (3, build_matcher(&["Blue Lock".to_owned()], None, 720)),
+        ];
+        for (title, ids) in [
+            ("[G] Blue Box S02E03v2 [1080p]", vec![2]),
+            ("[G] Blue Box - ０３ [720p]", vec![1]),
+            ("[G] Blue Lock - 03 [1080p]", vec![3]),
+            ("[G] Blue Box - 01 [480p]", vec![]),
+            ("[G] Blue Box [01-18 Fin][4K]", vec![]),
+        ] {
+            let release = parse_release_title(title);
+            assert_eq!(matching_show_ids(&shows, &release, None), ids, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_locked_feed_accepts_its_learned_name_and_season_only() {
+        let learned = Some("Ao no Hako");
+        let matcher = narrow_to_feed(
+            build_matcher(&["Blue Box".to_owned()], learned, 1080),
+            learned,
+            &["[G] Ao no Hako S02E01"],
+        );
+        for (title, accepted) in [
+            ("[G] Ao.no.Hako S０２E０２v２ [1080p]", true),
+            ("[G] Ao no Hako S01E02 [1080p]", false),
+            ("[G] Blue Box S02E02 [1080p]", false),
+        ] {
+            let release = parse_release_title(title);
+            assert!(broad_match(&matcher, &release), "{title}");
+            assert_eq!(decide(&matcher, &release, false).0, accepted, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_split_entry_accepts_either_named_stage_or_an_unmarked_release_on_schedule() {
+        let aliases = ["Racing 2nd & 3rd STAGE".to_owned(), "Racing".to_owned()];
+        let matcher = build_matcher(&aliases, None, 1080);
+        for (title, marked, on_schedule) in [
+            ("Racing 1st Stage - 01", false, false),
+            ("Racing 2nd Stage - 01", true, true),
+            ("Racing ３rd Stage - 01", true, true),
+            ("Racing - 01", false, true),
+        ] {
+            let release = parse_release_title(title);
+            assert!(broad_match(&matcher, &release), "{title}");
+            assert_eq!(decide(&matcher, &release, false).0, marked, "{title}");
+            assert_eq!(
+                decide_dated(&matcher, &release, |_| true).0,
+                on_schedule,
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn full_width_digits_count_the_same_for_parts_versions_and_quality() {
+        let matcher = build_matcher(&["The Last Stage Part 2".to_owned()], None, 1080);
+        let release = parse_release_title("The Last Stage Part ２ - ０３v２ [１０８０p]");
+        assert_eq!(release.episode, Some(3));
+        assert_eq!(release.version, 2);
+        assert!(broad_match(&matcher, &release));
+        assert!(decide(&matcher, &release, false).0);
+        let wrong = parse_release_title("The Last Stage Part １ - ０３ [1080p]");
+        assert!(!decide(&matcher, &wrong, false).0);
+        let low = parse_release_title("The Last Stage Part 2 - 03 [７２０p]");
+        assert!(!broad_match(&matcher, &low));
+        assert!(!decide(&matcher, &low, false).0);
     }
 }

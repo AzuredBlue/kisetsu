@@ -22,6 +22,22 @@ pub(crate) fn is_digit(c: char) -> bool {
     digit_value(c).is_some()
 }
 
+/// Quality tags and arc markers are compared as text, so both widths need one spelling.
+fn ascii_digits(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() || !text.contains(|c| ('０'..='９').contains(&c)) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.chars()
+            .map(|c| {
+                digit_value(c)
+                    .and_then(|n| char::from_digit(n, 10))
+                    .unwrap_or(c)
+            })
+            .collect(),
+    )
+}
+
 /// Whether the text is made of digits only.
 pub(crate) fn is_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_digit)
@@ -171,7 +187,7 @@ regexes! {
     SINGLE_FILE = r"\.(?:mkv|mp4|avi|webm|mov|m4v|ts)$|[\[(](?=[0-9０-９]*[A-Fa-f])[0-9A-Fa-f]{8}[\])]", Insensitive;
     OTHER_FORMAT = r"\b(?:movie|film|gekijouban|ova|oav|oads?|ona|specials?|recaps?)\b", Insensitive;
     SEASON_MARKERS = r"\bS[0-9０-９]{1,2}\b|\bseason\s*[0-9０-９]+\b|\b[0-9０-９]+(?:st|nd|rd|th)\s+season\b", Insensitive;
-    STAGE = r"([0-9０-９]+)\s*(?:st|nd|rd|th)?\s*(?:-\s*[0-9０-９]+\s*(?:st|nd|rd|th)?\s*)?stage", Sensitive;
+    STAGE = r"([0-9０-９]+)\s*(?:st|nd|rd|th)?\s*(?:[-&]\s*[0-9０-９]+\s*(?:st|nd|rd|th)?\s*)?stage", Sensitive;
     DIGITS = r"[0-9０-９]+", Sensitive;
     PART = r"part\s*([0-9０-９]+)", Sensitive;
     SEASON_NUMBER = r"season\s*([0-9０-９]+)", Sensitive;
@@ -187,15 +203,14 @@ regexes! {
 /// An episode range: "S01E01-E12", "(01-12)", "[01 ~ 24]", "01~12", a bare "E1-E12", "01-12" or
 /// "- 1-12" set apart by spaces, or "- 12 + 13". A bare "1-2" is left out: it is part of a title as
 /// often as not ("Ranma 1-2 2024 S03E03").
-static RANGE_REGEXES: LazyLock<[Regex; 7]> =
-    LazyLock::new(|| {
-        [
+static RANGE_REGEXES: LazyLock<[Regex; 7]> = LazyLock::new(|| {
+    [
         (
             r"\bS[0-9０-９]{1,2}E([0-9０-９]{1,4})\s*-\s*E?([0-9０-９]{1,4})\b",
             Case::Insensitive,
         ),
         (
-            r"[\[(]\s*(?:EP?\s*)?([0-9０-９]{1,4})\s*[-~]\s*(?:EP?\s*)?([0-9０-９]{1,4})\s*[\])]",
+            r"[\[(]\s*(?:EP?\s*)?([0-9０-９]{1,4})\s*[-~]\s*(?:EP?\s*)?([0-9０-９]{1,4})(?:\s+Fin)?\s*[\])]",
             Case::Insensitive,
         ),
         (r"\b([0-9０-９]{1,4})\s*~\s*([0-9０-９]{1,4})\b", Case::Sensitive),
@@ -211,7 +226,7 @@ static RANGE_REGEXES: LazyLock<[Regex; 7]> =
         ),
     ]
     .map(|(pattern, flags)| Regex::literal(pattern, flags))
-    });
+});
 
 static SEASON_NAME_PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [
@@ -318,7 +333,7 @@ pub fn normalize_title(title: &str) -> String {
 }
 
 fn is_non_group_tag(text: &str) -> bool {
-    NON_GROUP_TAGS.contains(&text.to_lowercase().as_str())
+    NON_GROUP_TAGS.contains(&ascii_digits(text).to_lowercase().as_str())
 }
 
 /// A CRC in brackets: 8 or 4 hex digits.
@@ -544,18 +559,6 @@ pub fn calculate_match_score(
     if parsed_title.is_empty() || aliases.is_empty() {
         return (0.0, None);
     }
-    let norm_parsed = normalize_title(parsed_title);
-    let tokens: Vec<&str> = norm_parsed
-        .split_whitespace()
-        .filter(|word| !STOPWORDS.contains(word))
-        .collect();
-    if tokens.is_empty() {
-        return (0.0, None);
-    }
-    let named = meaningful_words(&norm_parsed);
-    // One short word is compared whole, so it cannot match a longer name that contains it.
-    let short = matches!(tokens.as_slice(), [only] if only.chars().count() < 5);
-
     let prepared_here;
     let prepared = match prepared_aliases {
         Some(prepared) => prepared,
@@ -564,20 +567,37 @@ pub fn calculate_match_score(
             &prepared_here
         }
     };
+    normalized_match_score(&normalize_title(parsed_title), prepared)
+}
+
+pub(crate) fn normalized_match_score(
+    norm_parsed: &str,
+    prepared: &[(String, String)],
+) -> (f64, Option<String>) {
+    let tokens: Vec<&str> = norm_parsed
+        .split_whitespace()
+        .filter(|word| !STOPWORDS.contains(word))
+        .collect();
+    if tokens.is_empty() {
+        return (0.0, None);
+    }
+    let named = meaningful_words(norm_parsed);
+    // One short word is compared whole, so it cannot match a longer name that contains it.
+    let short = matches!(tokens.as_slice(), [only] if only.chars().count() < 5);
 
     let mut best_score = 0.0;
     let mut best_alias = None;
     for (alias, norm_alias) in prepared {
-        if norm_parsed == *norm_alias {
+        if norm_parsed == norm_alias {
             return (100.0, Some(alias.clone()));
         }
         if named.is_disjoint(&meaningful_words(norm_alias)) {
             continue;
         }
         let score = if short {
-            fuzz::token_sort_ratio(&norm_parsed, norm_alias)
+            fuzz::token_sort_ratio(norm_parsed, norm_alias)
         } else {
-            fuzz::token_set_ratio(&norm_parsed, norm_alias)
+            fuzz::token_set_ratio(norm_parsed, norm_alias)
         };
         if score > best_score {
             best_score = score;
@@ -590,10 +610,11 @@ pub fn calculate_match_score(
 /// The lines a release says it has ("720p" is 720, "4K" is 2160, "1280x720" is 720), or None when
 /// it says nothing.
 pub fn release_resolution(raw_title: &str) -> Option<i64> {
-    if let Some(found) = RESOLUTION.find(raw_title) {
+    let raw_title = ascii_digits(raw_title);
+    if let Some(found) = RESOLUTION.find(&raw_title) {
         return Some(found.group(1).map_or(2160, number));
     }
-    let frame = FRAME_SIZE.find(raw_title)?;
+    let frame = FRAME_SIZE.find(&raw_title)?;
     let width = number(frame.group(1)?);
     let height = number(frame.group(2)?);
     let full_frame = LINES_BY_WIDTH
@@ -792,7 +813,7 @@ pub fn extract_arc_qualifiers(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    let lowered = text.to_lowercase();
+    let lowered = ascii_digits(text).to_lowercase();
     if let Some(stage) = STAGE.find(&lowered) {
         let numbers: Vec<&str> = DIGITS
             .find_iter(stage.as_str())
