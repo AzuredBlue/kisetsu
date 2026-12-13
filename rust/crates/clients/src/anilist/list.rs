@@ -174,8 +174,15 @@ pub(crate) mod iso_utc_option {
 
 // -- AniList's answer --
 
+/// The `data` of an answer to the list query.
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct Collection {
+pub(crate) struct ListAnswer {
+    #[serde(rename = "MediaListCollection")]
+    collection: Option<Collection>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Collection {
     lists: Option<Vec<ListGroup>>,
 }
 
@@ -301,14 +308,15 @@ fn list_entry(
     }
 }
 
-impl Collection {
+impl ListAnswer {
     /// Every show once, in list order, with the user's status and progress for it.
     pub(crate) fn into_entries(self) -> Vec<ListEntry> {
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
         for entry in self
-            .lists
+            .collection
             .into_iter()
+            .flat_map(|collection| collection.lists)
             .flatten()
             .flat_map(|list| list.entries)
             .flatten()
@@ -384,11 +392,24 @@ pub fn select_seasonal(
 // -- the list kept on disk --
 
 /// The list as it is saved, so a restart does not leave the add-show search with nothing.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct SavedList {
+    pub entries: Vec<ListEntry>,
+}
+
+/// When the saved list was fetched, read without its entries.
+#[derive(Debug, Deserialize)]
+pub(crate) struct SavedAt {
     #[serde(with = "iso_utc")]
     pub fetched_at: Timestamp,
-    pub entries: Vec<ListEntry>,
+}
+
+/// The list as it is written to disk.
+#[derive(Debug, Serialize)]
+pub(crate) struct SavedListRef<'a> {
+    #[serde(with = "iso_utc")]
+    pub fetched_at: Timestamp,
+    pub entries: &'a [ListEntry],
 }
 
 mod iso_utc {

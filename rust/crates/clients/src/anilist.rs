@@ -7,12 +7,15 @@ mod list;
 mod transport;
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write as _};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::fetch::{Clock, SystemClock};
@@ -27,7 +30,7 @@ pub use list::{
 };
 pub use transport::{Answer, Transport, TransportError, UreqTransport};
 
-use list::{Collection, SavedList};
+use list::{ListAnswer, SavedAt, SavedList, SavedListRef};
 
 pub const GRAPHQL_URL: &str = "https://graphql.anilist.co";
 pub(crate) const HOST: &str = "graphql.anilist.co";
@@ -121,14 +124,15 @@ pub fn schedule_query(pages: &[(String, usize)]) -> String {
 
 /// What AniList answered to a query: its `data`, and the `errors` that came with it when partial
 /// answers were accepted.
-struct Payload {
-    data: Map<String, Value>,
+#[derive(Deserialize)]
+struct Payload<T> {
+    data: Option<T>,
     errors: Option<Value>,
 }
 
 /// What an answer means for the request.
-enum Verdict {
-    Answered(Payload),
+enum Verdict<T> {
+    Answered(Payload<T>),
     /// The request failed in a way that may pass, for this reason.
     Retry(String),
 }
@@ -191,15 +195,15 @@ impl AniListClient {
     /// Picks up the list kept on disk, so a restart does not leave the add-show search with nothing.
     fn load_saved_list(&self) {
         let Some(path) = &self.cache_path else { return };
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+        let file = match File::open(path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(error) => {
                 tracing::warn!("Ignoring the saved AniList list: {error}");
                 return;
             }
         };
-        match serde_json::from_str::<SavedList>(&text) {
+        match serde_json::from_reader::<_, SavedAt>(BufReader::new(file)) {
             Ok(saved) => {
                 locked(&self.state).listing = Listing {
                     entries: Vec::new(),
@@ -212,26 +216,24 @@ impl AniListClient {
         }
     }
 
-    /// Saves the list to disk and lets go of it in memory; a list that could not be saved is
-    /// kept.
-    fn save_list(&self, listing: &mut Listing) {
-        let (Some(path), Some(fetched_at)) = (&self.cache_path, listing.fetched_at) else {
-            return;
+    /// Saves the list to disk; returns whether it is there.
+    fn save_list(&self, fetched_at: Timestamp, entries: &[ListEntry]) -> bool {
+        let Some(path) = &self.cache_path else {
+            return false;
         };
-        let saved = SavedList {
+        let saved = SavedListRef {
             fetched_at,
-            entries: std::mem::take(&mut listing.entries),
+            entries,
         };
-        let written = serde_json::to_string(&saved)
-            .map_err(|error| error.to_string())
-            .and_then(|text| std::fs::write(path, text).map_err(|error| error.to_string()));
-        match written {
-            Ok(()) => listing.saved = true,
-            Err(error) => {
-                tracing::warn!("Could not save the AniList list: {error}");
-                listing.entries = saved.entries;
-            }
+        let written = File::create(path).and_then(|file| {
+            let mut file = BufWriter::new(file);
+            serde_json::to_writer(&mut file, &saved)?;
+            file.flush()
+        });
+        if let Err(error) = &written {
+            tracing::warn!("Could not save the AniList list: {error}");
         }
+        written.is_ok()
     }
 
     /// The entries of the list saved to disk; none when it cannot be read.
@@ -239,11 +241,9 @@ impl AniListClient {
         let Some(path) = &self.cache_path else {
             return Vec::new();
         };
-        let read = std::fs::read_to_string(path)
-            .map_err(|error| error.to_string())
-            .and_then(|text| {
-                serde_json::from_str::<SavedList>(&text).map_err(|error| error.to_string())
-            });
+        let read = File::open(path)
+            .map_err(serde_json::Error::io)
+            .and_then(|file| serde_json::from_reader::<_, SavedList>(BufReader::new(file)));
         match read {
             Ok(saved) => saved.entries,
             Err(error) => {
@@ -296,7 +296,7 @@ impl AniListClient {
     /// With `allow_partial` an answer that carries both `data` and `errors` returns the usable
     /// part, so one bad alias cannot discard the whole batch. `cost` is how much of the rate limit
     /// the query uses: AniList counts every page asked for under an alias.
-    fn post_query(
+    fn post_query<T: DeserializeOwned>(
         &self,
         query: &str,
         variables: &Value,
@@ -304,7 +304,7 @@ impl AniListClient {
         allow_partial: bool,
         kind: Query,
         cost: usize,
-    ) -> Result<Payload, AniListError> {
+    ) -> Result<Payload<T>, AniListError> {
         let body = json!({"query": query, "variables": variables}).to_string();
         let mut backoff = RETRY_BACKOFF_START;
         let mut problem = String::from("AniList did not answer.");
@@ -343,7 +343,11 @@ impl AniListClient {
 
     /// Judges an answer: its payload, or why the request is to be tried again; an error when asking
     /// again would not help.
-    fn read_answer(&self, answer: &Answer, allow_partial: bool) -> Result<Verdict, AniListError> {
+    fn read_answer<T: DeserializeOwned>(
+        &self,
+        answer: &Answer,
+        allow_partial: bool,
+    ) -> Result<Verdict<T>, AniListError> {
         let headers = answer.rate_headers();
         let now = self.clock.now();
         let body_start = || -> String {
@@ -375,23 +379,25 @@ impl AniListClient {
                 body_start()
             ))),
             _ => {
-                let Ok(Value::Object(mut answered)) = serde_json::from_slice(&answer.body) else {
-                    return Ok(Verdict::Retry(String::from(
-                        "AniList returned an unreadable answer.",
-                    )));
+                let payload = match serde_json::from_slice::<Payload<T>>(&answer.body) {
+                    Ok(payload) => payload,
+                    // Readable, but not what was asked for: asking again gives the same.
+                    Err(error) if error.is_data() => {
+                        governor.note_success();
+                        return Err(AniListError::Unexpected(error.to_string()));
+                    }
+                    Err(_) => {
+                        return Ok(Verdict::Retry(String::from(
+                            "AniList returned an unreadable answer.",
+                        )));
+                    }
                 };
                 governor.note_success();
-                let data = match answered.remove("data") {
-                    Some(Value::Object(data)) => data,
-                    _ => Map::new(),
-                };
-                match answered.remove("errors") {
-                    None => Ok(Verdict::Answered(Payload { data, errors: None })),
-                    Some(errors) if allow_partial => Ok(Verdict::Answered(Payload {
-                        data,
-                        errors: Some(errors),
-                    })),
-                    Some(errors) => Err(AniListError::GraphQl(errors.to_string())),
+                match payload.errors {
+                    Some(errors) if !allow_partial => {
+                        Err(AniListError::GraphQl(errors.to_string()))
+                    }
+                    _ => Ok(Verdict::Answered(payload)),
                 }
             }
         }
@@ -444,7 +450,7 @@ impl AniListClient {
 
     fn fetch_list(&self, username: &str, max_retries: u32) -> Result<Vec<ListEntry>, AniListError> {
         let username = username.trim();
-        let payload = self.post_query(
+        let payload = self.post_query::<ListAnswer>(
             USER_LIST_QUERY,
             &json!({"userName": username}),
             max_retries,
@@ -452,23 +458,17 @@ impl AniListClient {
             Query::UserList,
             1,
         )?;
-        let collection = match payload.data.get("MediaListCollection") {
-            None | Some(Value::Null) => Collection::default(),
-            Some(value) => Collection::deserialize(value)
-                .map_err(|error| AniListError::Unexpected(error.to_string()))?,
-        };
         let now = self.clock.wall();
-        let entries = collection.into_entries();
-        let mut listing = Listing {
-            entries: entries.clone(),
-            saved: false,
+        let entries = payload.data.unwrap_or_default().into_entries();
+        let saved = self.save_list(now, &entries);
+        let mut state = locked(&self.state);
+        state.last_sync_at = Some(now);
+        state.listing = Listing {
+            entries: if saved { Vec::new() } else { entries.clone() },
+            saved,
             fetched_at: Some(now),
             of: Some(username.to_owned()),
         };
-        self.save_list(&mut listing);
-        let mut state = locked(&self.state);
-        state.last_sync_at = Some(now);
-        state.listing = listing;
         Ok(entries)
     }
 
@@ -529,7 +529,7 @@ impl AniListClient {
                 .iter()
                 .map(|&(key, page)| (filters[key].clone(), page))
                 .collect();
-            let payload = match self.post_query(
+            let payload = match self.post_query::<Map<String, Value>>(
                 &schedule_query(&pages),
                 &json!({}),
                 DEFAULT_RETRIES,
@@ -553,7 +553,8 @@ impl AniListClient {
                 }
                 let block = payload
                     .data
-                    .get(&format!("p{i}"))
+                    .as_ref()
+                    .and_then(|data| data.get(&format!("p{i}")))
                     .and_then(|block| Block::deserialize(block).ok());
                 let Some(block) = block else {
                     tracing::warn!(
@@ -827,6 +828,9 @@ mod tests {
         }
     }
 
+    /// Held by every test that asks for a list, as one counts those requests.
+    static ASKING: Mutex<()> = Mutex::new(());
+
     fn row_count() -> u64 {
         traffic::snapshot()
             .rows
@@ -838,6 +842,7 @@ mod tests {
 
     #[test]
     fn every_attempt_is_counted_under_its_kind() {
+        let _asking = locked(&ASKING);
         let before = row_count();
         let client = AniListClient::with_parts(
             Box::new(Always(r#"{"data":{"MediaListCollection":{"lists":[]}}}"#)),
@@ -846,6 +851,60 @@ mod tests {
         );
         assert_eq!(client.fetch_user_list("someone", None), Ok(Vec::new()));
         assert_eq!(row_count(), before + 1);
+    }
+
+    fn client(answer: &'static str, cache_path: Option<PathBuf>) -> AniListClient {
+        AniListClient::with_parts(
+            Box::new(Always(answer)),
+            Arc::<SystemClock>::default(),
+            cache_path,
+        )
+    }
+
+    #[test]
+    fn an_answer_to_the_list_query_is_read_as_what_it_says() {
+        let _asking = locked(&ASKING);
+        let ask = |answer| client(answer, None).fetch_list("someone", 1);
+        for empty in [
+            "{}",
+            r#"{"data":null}"#,
+            r#"{"data":{"MediaListCollection":null}}"#,
+        ] {
+            assert_eq!(ask(empty), Ok(Vec::new()), "{empty}");
+        }
+        assert_eq!(
+            ask(r#"{"data":{"MediaListCollection":null},"errors":[{"message":"no"}]}"#),
+            Err(AniListError::GraphQl(r#"[{"message":"no"}]"#.to_owned()))
+        );
+        assert!(matches!(
+            ask(r#"{"data":{"MediaListCollection":{"lists":7}}}"#),
+            Err(AniListError::Unexpected(_))
+        ));
+        for unreadable in ["<html>", r#"{"data":{"MediaListColl"#, ""] {
+            assert!(
+                matches!(
+                    ask(unreadable),
+                    Err(AniListError::Deferred(deferral)) if deferral.kind == DeferralKind::Unavailable
+                ),
+                "{unreadable}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fetched_list_is_read_back_from_disk_after_a_restart() {
+        let _asking = locked(&ASKING);
+        let path = tempfile_dir("restart").join("list.json");
+        let first = client(
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","progress":2,"media":{"id":5,"title":{"romaji":"Ao no Hako"},"synonyms":["Blue Box"],"status":"RELEASING"}}]}]}}}"#,
+            Some(path.clone()),
+        );
+        let fetched = first.fetch_user_list("someone", None).unwrap();
+        assert_eq!(fetched[0].aliases, ["Ao no Hako", "Blue Box"]);
+        assert_eq!(first.user_list(), fetched);
+        let restarted = client("{}", Some(path));
+        assert_eq!(restarted.user_list(), fetched);
+        assert!(restarted.user_list_at().is_some());
     }
 
     #[test]
