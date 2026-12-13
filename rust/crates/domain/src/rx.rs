@@ -71,7 +71,7 @@ impl Regex {
         // One grammar decides what is a pattern, whichever engine then runs it.
         fancy_regex::Expr::parse_tree(pattern)?;
         let plain = meta::Regex::builder()
-            .configure(meta::Config::new().hybrid(false).dfa(false))
+            .configure(meta::Config::new().hybrid(false).dfa(false).onepass(false))
             .syntax(syntax::Config::new().case_insensitive(insensitive))
             .build(pattern);
         if let Ok(plain) = plain {
