@@ -71,11 +71,9 @@ pub struct DueOptions {
 fn hash_of(terms: &[String], feeds: &[Feed], missing: &[i64]) -> u64 {
     let mut hasher = DefaultHasher::new();
     terms.hash(&mut hasher);
-    feeds
-        .iter()
-        .map(|feed| feed.id)
-        .collect::<Vec<_>>()
-        .hash(&mut hasher);
+    for feed in feeds {
+        (feed.id, &feed.url).hash(&mut hasher);
+    }
     missing.hash(&mut hasher);
     hasher.finish()
 }
@@ -923,7 +921,14 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
     let mut added = 0;
     let matcher = matcher_for(&show, ctx.settings.min_resolution);
     for (feed_id, articles) in &found.articles {
-        let feed = Feed::find(ctx.conn, "WHERE id = ?", [feed_id])?;
+        // An edit or a reused id must not attribute another site's results to this feed.
+        let Some(source) = item.feeds.iter().find(|feed| feed.id == Some(*feed_id)) else {
+            continue;
+        };
+        let Some(feed) = Feed::find(ctx.conn, "WHERE id = ? AND url = ?", (feed_id, &source.url))?
+        else {
+            continue;
+        };
         // Only what this show would match is stored: a stored article is marked known, so a later
         // RSS read would skip it and a followed show it belongs to would never get it. What is
         // kept is matched as any article is, so a title this show and another both match reaches
@@ -936,10 +941,9 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
             })
             .cloned()
             .collect();
-        let Some(feed) = feed.filter(|_| !kept.is_empty()) else {
-            continue;
-        };
-        added += ingest::ingest(ctx, &feed, &kept)?.new;
+        if !kept.is_empty() {
+            added += ingest::ingest(ctx, &feed, &kept)?.new;
+        }
     }
     if added > 0 && show.completed && !outstanding(ctx, &show, false)?.is_empty() {
         // A finished show is not followed, so an episode it never fetched would not be grabbed.
@@ -968,4 +972,82 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
     }
     show.update(ctx.conn)?;
     Ok(added)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Caches;
+    use crate::fakes::{START, anilist_show, article};
+    use crate::feedsync::{FeedRef, apply_fetch};
+    use crate::shows::show_from_entry;
+
+    #[test]
+    fn a_new_feed_address_does_not_inherit_the_old_search_or_read_window() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        show_from_entry(&anilist_show(1, "Frieren"), false)
+            .insert(&conn)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO episodes(show_id, number, air_at, schedule_state, status, attempts)
+             VALUES (1, 1, '2026-09-25 00:00:00', 'AIRED', 'MISSED', 0)",
+        )
+        .unwrap();
+        let mut feed =
+            feeds::add_feed(&mut ctx, "Feed", "https://nyaa.si/?page=rss&f=0", None).unwrap();
+        let automatic = DueOptions::default();
+        let planned = due(&mut ctx, automatic, None).unwrap();
+        apply(&mut ctx, &planned[0], &Searched::default()).unwrap();
+        feeds::edit_feed(&mut ctx, &mut feed, Some("Renamed"), None).unwrap();
+        assert!(due(&mut ctx, automatic, None).unwrap().is_empty());
+        feeds::edit_feed(
+            &mut ctx,
+            &mut feed,
+            None,
+            Some("https://nyaa.si/?page=rss&f=1"),
+        )
+        .unwrap();
+        assert_eq!(due(&mut ctx, automatic, None).unwrap().len(), 1);
+
+        // The feed covered the air date without listing this show. Manual searches still ask it.
+        let oldest = START
+            .checked_sub(SignedDuration::from_hours(10 * 24))
+            .unwrap();
+        let unrelated = article("[Group] Other - 01", Some(oldest), None, None, None);
+        let mut read = [(FeedRef::from(&feed), Ok(vec![unrelated]))];
+        apply_fetch(&mut ctx, &read).unwrap();
+        assert!(due(&mut ctx, automatic, None).unwrap().is_empty());
+        assert_eq!(missing_episodes(&mut ctx, 1, false).unwrap(), [1]);
+        feeds::edit_feed(
+            &mut ctx,
+            &mut feed,
+            None,
+            Some("https://nyaa.si/?page=rss&f=2"),
+        )
+        .unwrap();
+        apply_fetch(&mut ctx, &read).unwrap();
+        assert_eq!(due(&mut ctx, automatic, None).unwrap().len(), 1);
+
+        read[0].0 = FeedRef::from(&feed);
+        apply_fetch(&mut ctx, &read).unwrap();
+        feeds::forget_feed(&mut ctx, &feed).unwrap();
+        let new =
+            feeds::add_feed(&mut ctx, "New", "https://subsplease.org/rss/?r=1080", None).unwrap();
+        assert_eq!(new.id, feed.id);
+        assert_eq!(due(&mut ctx, automatic, None).unwrap().len(), 1);
+
+        // A search started against the original feed can finish after the id was reused.
+        let late = article(
+            "[Group] Frieren - 01 (1080p)",
+            Some(START),
+            None,
+            None,
+            None,
+        );
+        let mut found = Searched::default();
+        found.add(feed.id.unwrap(), &[late]);
+        assert_eq!(apply(&mut ctx, &planned[0], &found).unwrap(), 0);
+    }
 }

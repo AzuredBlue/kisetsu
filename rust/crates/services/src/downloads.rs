@@ -269,6 +269,17 @@ pub fn locate(ctx: &mut Context<'_>, dl: &mut Download) -> Result<Option<Torrent
     Ok(found)
 }
 
+/// Commit a newly learned hash before exposure removes the operation tag. Otherwise a
+/// rollback leaves no way to find the accepted torrent and a retry adds it again.
+fn locate_add(ctx: &mut Context<'_>, dl: &mut Download) -> Result<Option<Torrent>> {
+    let before = dl.info_hash.clone();
+    let torrent = locate(ctx, dl)?;
+    if dl.info_hash != before {
+        ctx.checkpoint()?;
+    }
+    Ok(torrent)
+}
+
 /// The one torrent holding this release name, whatever its tag or category.
 fn by_name(ctx: &mut Context<'_>, title: &str) -> Result<Option<Torrent>> {
     let mut named = ctx
@@ -711,7 +722,7 @@ fn take_up(
     if dl.state != DownloadState::Adding {
         return Ok(());
     }
-    let torrent = if seen { locate(ctx, dl)? } else { None };
+    let torrent = if seen { locate_add(ctx, dl)? } else { None };
     match torrent {
         Some(torrent) => exposed(ctx, show, episode, dl, &torrent),
         None => {
@@ -807,6 +818,7 @@ fn exposed(
 ) -> Result<()> {
     dl.info_hash = Some(torrent.hash.clone());
     dl.last_error = None;
+    dl.next_retry_at = None;
     release_tag(ctx, dl)?;
     if !dl.adopted {
         check_folder(ctx, show, torrent)?;
@@ -1039,13 +1051,19 @@ fn delete_torrent(
     let Some(torrent) = torrent_of(ctx, hash)? else {
         return Ok(());
     };
-    let protected = match keep_files_of.filter(|kept| *kept != hash) {
+    let protected = match keep_files_of {
+        Some(kept) if kept == hash => return Ok(()),
         Some(kept) => torrent_of(ctx, kept)?,
         None => None,
     };
-    let shares = protected.is_some_and(|kept| {
-        !torrent.content_path.is_empty() && torrent.content_path == kept.content_path
-    });
+    let shares = match protected {
+        Some(kept) => {
+            (!torrent.content_path.is_empty()
+                && same_dir(&torrent.content_path, &kept.content_path))
+                || crate::watched::share_files(ctx, &torrent, &kept, &mut HashMap::new())?
+        }
+        None => false,
+    };
     let hashes = [hash.to_owned()];
     let qbit = ctx.qbit()?;
     qbit.pause(&hashes)?;
@@ -1065,7 +1083,18 @@ pub fn cancel_download(
     let Some(mut episode) = episode_of(ctx, dl.episode_id)? else {
         return Ok(false);
     };
-    cancel_for(ctx, show, &mut episode, dl, reason, leave_torrent)
+    let cleanup = if leave_torrent {
+        CancelTorrent::Leave
+    } else {
+        CancelTorrent::Delete
+    };
+    cancel_for(ctx, show, &mut episode, dl, reason, cleanup)
+}
+
+enum CancelTorrent {
+    Leave,
+    Delete,
+    DropBatch,
 }
 
 fn cancel_for(
@@ -1074,17 +1103,22 @@ fn cancel_for(
     episode: &mut Episode,
     dl: &mut Download,
     reason: &str,
-    leave_torrent: bool,
+    cleanup: CancelTorrent,
 ) -> Result<bool> {
-    let old = download_of(ctx, dl.supersedes_id)?;
-    if !leave_torrent {
-        let kept = old.as_ref().and_then(|old| old.info_hash.as_deref());
-        if let Err(error) = delete_torrent(ctx, dl.info_hash.as_deref(), kept) {
-            let error = qbit_error(error)?;
-            dl.last_error = Some(format!("{reason} Cleanup failed: {error}"));
-            save(ctx, dl)?;
-            return Ok(false);
+    let removed = match cleanup {
+        CancelTorrent::Leave => Ok(()),
+        CancelTorrent::Delete => {
+            let old = download_of(ctx, dl.supersedes_id)?;
+            let kept = old.as_ref().and_then(|old| old.info_hash.as_deref());
+            delete_torrent(ctx, dl.info_hash.as_deref(), kept)
         }
+        CancelTorrent::DropBatch => drop_batch_torrent(ctx, dl),
+    };
+    if let Err(error) = removed {
+        let error = qbit_error(error)?;
+        dl.last_error = Some(format!("{reason} Cleanup failed: {error}"));
+        save(ctx, dl)?;
+        return Ok(false);
     }
     cancel(ctx, dl, episode, reason, None)?;
     feeds::unwind_unproven(ctx, show, dl.feed_id)?;
@@ -1137,7 +1171,12 @@ pub fn cancel_episode(
         if keep_added && locate(ctx, &mut dl)?.is_some() {
             continue;
         }
-        if cancel_for(ctx, show, episode, &mut dl, reason, leave_torrents)? {
+        let cleanup = if leave_torrents {
+            CancelTorrent::Leave
+        } else {
+            CancelTorrent::Delete
+        };
+        if cancel_for(ctx, show, episode, &mut dl, reason, cleanup)? {
             canceled += 1;
         }
     }
@@ -1154,7 +1193,7 @@ pub fn cancel_from_other_feeds(
     keep_feed_id: Option<i64>,
     reason: &str,
 ) -> Result<Vec<i64>> {
-    // What finished since the last pass must count as finished, as anything else is deleted with its files.
+    // Keep torrents that finished since the last pass too.
     if let Err(error) = ctx.qbit()?.sync(false) {
         warn!(
             "{}: kept what is downloading from the old feed, as qBittorrent could not be read: {error}",
@@ -1185,7 +1224,12 @@ pub fn cancel_from_other_feeds(
         if torrent.is_some_and(|torrent| torrent.finished()) {
             continue;
         }
-        if cancel_for(ctx, show, &mut episode, &mut dl, reason, false)? {
+        let cleanup = if is_batch_download(&dl) {
+            CancelTorrent::DropBatch
+        } else {
+            CancelTorrent::Delete
+        };
+        if cancel_for(ctx, show, &mut episode, &mut dl, reason, cleanup)? {
             reset.push(episode.number);
         }
     }
@@ -1217,19 +1261,32 @@ fn missing(
     Ok(gone)
 }
 
-/// The downloads a settle pass follows: what is under way or errored, and finished ones whose
-/// torrent is still kept.
-fn tracked_ids(ctx: &Context<'_>) -> Result<Vec<i64>> {
+/// Downloads that need following, and how many tracked torrents qBittorrent did not list.
+/// Most are finished and still present: check their hashes without loading their full rows.
+fn tracked_ids(ctx: &mut Context<'_>) -> Result<(Vec<i64>, usize)> {
     let states =
         state_list(&[ACTIVE_DOWNLOAD_STATES.as_slice(), &[DownloadState::Failed]].concat());
     // In the order the database finds them, which settles the episodes of one torrent as a pass
     // always has.
-    let tracked = Download::select(
-        ctx.conn,
-        &format!("WHERE state IN ({states}) OR (state = 'DONE' AND info_hash IS NOT NULL)"),
-        [],
-    )?;
-    Ok(tracked.into_iter().filter_map(|dl| dl.id).collect())
+    let mut statement = ctx.conn.prepare_cached(&format!(
+        "SELECT id, state = 'DONE', info_hash FROM downloads \
+         WHERE state IN ({states}) OR (state = 'DONE' AND info_hash IS NOT NULL)"
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut tracked = Vec::new();
+    let mut missing = 0;
+    while let Some(row) = rows.next()? {
+        if let Some(hash) = row.get::<_, Option<String>>(2)? {
+            if !ctx.qbit()?.torrents().contains_key(&hash) {
+                missing += 1;
+            } else if row.get::<_, bool>(1)? {
+                ctx.caches.absent.remove(&hash);
+                continue;
+            }
+        }
+        tracked.push(row.get(0)?);
+    }
+    Ok((tracked, missing))
 }
 
 /// Brings downloads up to date with qBittorrent: exposes, verifies, finishes, replaces, retries
@@ -1246,15 +1303,7 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
         ctx.caches.absent.clear();
         ctx.caches.listed = Some(listed);
     }
-    let tracked = tracked_ids(ctx)?;
-    let mut missing_count = 0;
-    for id in &tracked {
-        if let Some(hash) = download_of(ctx, Some(*id))?.and_then(|dl| dl.info_hash) {
-            if torrent_of(ctx, &hash)?.is_none() {
-                missing_count += 1;
-            }
-        }
-    }
+    let (tracked, missing_count) = tracked_ids(ctx)?;
     if listed > 0 {
         ctx.caches.empty_since = None;
     } else if ctx.caches.empty_since.is_none() {
@@ -1277,16 +1326,6 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
         let Some(mut dl) = download_of(ctx, Some(*id))? else {
             continue;
         };
-        if dl.state == DownloadState::Done {
-            if let Some(hash) = dl.info_hash.clone() {
-                if torrent_of(ctx, &hash)?.is_some() {
-                    // Finished and still in qBittorrent, as most of what is tracked is: nothing
-                    // to follow or to load for it.
-                    ctx.caches.absent.remove(&hash);
-                    continue;
-                }
-            }
-        }
         let Some(mut episode) = episode_of(ctx, dl.episode_id)? else {
             continue;
         };
@@ -1320,9 +1359,11 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
             result.busy = true;
         }
         ctx.checkpoint()?;
+        // A past deadline that advance could not act on (e.g. a paused show) would
+        // otherwise force one-second polling. A new immediate retry is due exactly now.
         if let Some(due) = dl
             .next_retry_at
-            .filter(|_| ACTIVE_DOWNLOAD_STATES.contains(&dl.state))
+            .filter(|due| *due >= ctx.now && ACTIVE_DOWNLOAD_STATES.contains(&dl.state))
         {
             if result.next_due.is_none_or(|next| due < next) {
                 result.next_due = Some(due);
@@ -1418,7 +1459,10 @@ fn advance(
     }
     let suspended = show.paused || show.completed;
     if matches!(dl.state, DownloadState::Adding | DownloadState::RetryWait) {
-        if let Some(torrent) = locate(ctx, dl)? {
+        if let Some(torrent) = locate_add(ctx, dl)? {
+            if dl.supersedes_id.is_some() && dl.next_retry_at.is_some_and(|due| due > ctx.now) {
+                return Ok(());
+            }
             return exposed(ctx, show, episode, dl, &torrent);
         }
         if suspended || observe_only {
@@ -1627,7 +1671,8 @@ enum ReplacementStep {
 
 fn replacement_step(dl: &Download, torrent: &Torrent, now: Timestamp) -> ReplacementStep {
     let finished = torrent.finished();
-    if dl.next_retry_at.is_some_and(|due| due > now) && !finished {
+    // Even a finished replacement can be waiting to retry deletion of the old torrent.
+    if dl.next_retry_at.is_some_and(|due| due > now) {
         ReplacementStep::Wait
     } else if !finished && now.duration_since(dl.created_at) > REPLACEMENT_GIVE_UP {
         ReplacementStep::GiveUp
@@ -1687,15 +1732,18 @@ fn advance_replacement(
             save(ctx, dl)?;
         }
         ReplacementStep::Finish => {
-            if let Some(old_hash) = old_hash
-                .as_deref()
-                .filter(|old| Some(*old) != dl.info_hash.as_deref())
-            {
-                if let Err(error) = delete_torrent(ctx, Some(old_hash), dl.info_hash.as_deref()) {
-                    return put_off(ctx, dl, qbit_error(error)?);
-                }
-            }
             if let Some(mut old) = old {
+                if let Some(hash) = old_hash
+                    .as_deref()
+                    .filter(|hash| Some(*hash) != dl.info_hash.as_deref())
+                {
+                    if !torrent_shared(ctx, &old, hash)? {
+                        if let Err(error) = delete_torrent(ctx, Some(hash), dl.info_hash.as_deref())
+                        {
+                            return put_off(ctx, dl, qbit_error(error)?);
+                        }
+                    }
+                }
                 old.state = DownloadState::Superseded;
                 old.updated_at = ctx.now;
                 save(ctx, &old)?;
@@ -1717,21 +1765,14 @@ fn advance_replacement(
     Ok(())
 }
 
-/// Removes the torrent of a batch replacement that gave up, and leaves every file where it is: the
+/// Removes an abandoned batch torrent and leaves every file where it is: the
 /// batch holds files the user already had, and other episodes may follow the same torrent, which
 /// then stays.
 fn drop_batch_torrent(ctx: &mut Context<'_>, dl: &Download) -> Result<()> {
     let Some(hash) = dl.info_hash.clone().filter(|hash| !hash.is_empty()) else {
         return Ok(());
     };
-    let shared = ctx
-        .conn
-        .prepare_cached(&format!(
-            "SELECT 1 FROM downloads WHERE info_hash = ? AND id != ? AND state IN ({}, 'DONE')",
-            active_states()
-        ))?
-        .exists((&hash, dl.id))?;
-    if shared || torrent_of(ctx, &hash)?.is_none() {
+    if torrent_shared(ctx, dl, &hash)? || torrent_of(ctx, &hash)?.is_none() {
         return Ok(());
     }
     let hashes = [hash];
@@ -1739,6 +1780,16 @@ fn drop_batch_torrent(ctx: &mut Context<'_>, dl: &Download) -> Result<()> {
     qbit.pause(&hashes)?;
     qbit.delete(&hashes, false)?;
     Ok(())
+}
+
+fn torrent_shared(ctx: &Context<'_>, dl: &Download, hash: &str) -> Result<bool> {
+    Ok(ctx
+        .conn
+        .prepare_cached(&format!(
+            "SELECT 1 FROM downloads WHERE info_hash = ? AND id != ? AND state IN ({}, 'DONE', 'FAILED')",
+            active_states()
+        ))?
+        .exists((hash, dl.id))?)
 }
 
 /// A delete qBittorrent refused: the replacement waits and tries again.

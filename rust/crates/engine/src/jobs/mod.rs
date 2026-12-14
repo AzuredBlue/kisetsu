@@ -99,7 +99,7 @@ pub struct SetupProgress {
 /// What the jobs remember between runs.
 struct State {
     health: Health,
-    backoff: Backoff<i64>,
+    backoff: Backoff,
     backfill_requests: BTreeSet<i64>,
     backfill_all: bool,
     refresh_all: bool,

@@ -354,16 +354,7 @@ fn delete_torrents(ctx: &mut Context<'_>, hashes: &[String]) -> Result<()> {
         };
         let mut sharing = false;
         for (other, kept) in &torrents {
-            if going.contains(other.as_str()) || !nest(torrent, kept) {
-                continue;
-            }
-            list_files(ctx, &mut listed, &torrents, hash)?;
-            list_files(ctx, &mut listed, &torrents, other)?;
-            if listed
-                .get(hash)
-                .zip(listed.get(other))
-                .is_some_and(|(ours, theirs)| !ours.is_disjoint(theirs))
-            {
+            if !going.contains(other.as_str()) && share_files(ctx, torrent, kept, &mut listed)? {
                 sharing = true;
                 break;
             }
@@ -386,27 +377,29 @@ fn delete_torrents(ctx: &mut Context<'_>, hashes: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Asks qBittorrent for the files of a torrent, once, and keeps them as normalized paths.
-fn list_files(
+/// A batch can share a file with a single release inside its folder. Ask qBittorrent for
+/// the actual names only for nested paths, once per torrent.
+pub(crate) fn share_files(
     ctx: &mut Context<'_>,
+    a: &Torrent,
+    b: &Torrent,
     listed: &mut HashMap<String, HashSet<String>>,
-    torrents: &BTreeMap<String, Torrent>,
-    info_hash: &str,
-) -> Result<()> {
-    if listed.contains_key(info_hash) {
-        return Ok(());
+) -> Result<bool> {
+    if !nest(a, b) {
+        return Ok(false);
     }
-    let folder = torrents
-        .get(info_hash)
-        .map(|torrent| torrent.save_path.clone())
-        .unwrap_or_default();
-    let names = ctx.qbit()?.files(info_hash)?;
-    let files = names
-        .iter()
-        .map(|name| normalized(&Path::new(&folder).join(name).to_string_lossy()))
-        .collect();
-    listed.insert(info_hash.to_owned(), files);
-    Ok(())
+    for torrent in [a, b] {
+        if !listed.contains_key(&torrent.hash) {
+            let folder = Path::new(&torrent.save_path);
+            let names = ctx.qbit()?.files(&torrent.hash)?;
+            let files = names
+                .iter()
+                .map(|name| normalized(&folder.join(name).to_string_lossy()))
+                .collect();
+            listed.insert(torrent.hash.clone(), files);
+        }
+    }
+    Ok(!listed[&a.hash].is_disjoint(&listed[&b.hash]))
 }
 
 /// Whether one torrent's content is the other's or inside it.

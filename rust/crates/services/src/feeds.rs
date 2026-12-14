@@ -125,6 +125,7 @@ pub fn edit_feed(
         feed.last_error = None;
         // Not read at its new address yet, so the next pass reads it.
         feed.last_fetch_at = None;
+        ctx.caches.read_windows.remove(&feed_id(feed));
     }
     if let Some(name) = name.filter(|name| *name != feed.name) {
         feed.name = name.to_owned();
@@ -188,6 +189,7 @@ pub fn forget_feed(ctx: &mut Context<'_>, feed: &Feed) -> Result<usize> {
     if let Some(known) = ctx.caches.known_items.as_mut() {
         known.retain(|(feed_of_item, _)| Some(*feed_of_item) != feed.id);
     }
+    ctx.caches.read_windows.remove(&feed_id(feed));
     ctx.conn
         .execute("DELETE FROM feeds WHERE id = ?", [feed.id])?;
     reprioritise(ctx)?;
@@ -306,7 +308,7 @@ pub fn assign(
 pub fn next_candidate_due(ctx: &Context<'_>) -> Result<Option<Timestamp>> {
     let candidates = Show::select(
         ctx.conn,
-        "WHERE feed_state = ?",
+        "WHERE feed_state = ? AND paused = 0 AND completed = 0",
         [FeedState::Candidate.name()],
     )?;
     Ok(candidates

@@ -217,17 +217,22 @@ pub fn plan_fetch(ctx: &Context<'_>, everything: bool) -> Result<Vec<FeedRef>> {
 ///
 /// A feed a show reads that failed transiently is left unread, so the next routine read tries it
 /// again.
-pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(i64, FetchResult)]) -> Result<Outcome> {
+pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) -> Result<Outcome> {
     let mut outcome = Outcome::default();
     let stored_feeds: HashSet<i64> = ingest::known_items(ctx)?
         .iter()
         .map(|(feed, _)| *feed)
         .collect();
     let mut used: Option<HashSet<i64>> = None;
-    for (id, result) in results {
+    for (source, result) in results {
+        let id = &source.id;
         let Some(mut feed) = Feed::find(ctx.conn, "WHERE id = ?", [id])? else {
             continue;
         };
+        // The user may have changed the address while this read was in flight.
+        if feed.url != source.url {
+            continue;
+        }
         feed.last_fetch_at = Some(ctx.now);
         let articles = match result {
             Err(failure) => {

@@ -11,14 +11,14 @@ use crate::parallel::map_limited;
 
 impl Jobs {
     /// Reads the feeds in parallel; a feed backing off after failures is skipped. Returns what
-    /// each feed read gave, by feed id, or `None` when no feed answered because the machine is
+    /// each feed read gave, by feed, or `None` when no feed answered because the machine is
     /// offline.
-    fn read_feeds(&self, refs: Vec<FeedRef>) -> Option<Vec<(i64, FetchResult)>> {
+    fn read_feeds(&self, refs: Vec<FeedRef>) -> Option<Vec<(FeedRef, FetchResult)>> {
         let now = self.engine.now();
         let due: Vec<FeedRef> = {
             let state = locked(&self.state);
             refs.into_iter()
-                .filter(|feed| state.backoff.ready(&feed.id, now))
+                .filter(|feed| state.backoff.ready(&feed.url, now))
                 .collect()
         };
         let results = map_limited(&due, due.len(), |feed| self.remote.fetch_feed(&feed.url));
@@ -35,27 +35,27 @@ impl Jobs {
         let mut state = locked(&self.state);
         let mut page_sizes = locked(&self.page_sizes);
         let mut read = Vec::with_capacity(due.len());
-        for (feed, result) in due.iter().zip(results) {
+        for (feed, result) in due.into_iter().zip(results) {
             let result = result.map_err(|error| FetchFailure::from(&error));
             match &result {
                 Err(_) => {
-                    state.backoff.failed(&feed.id, now);
+                    state.backoff.failed(&feed.url, now);
                 }
                 Ok(articles) => {
-                    state.backoff.succeeded(&feed.id);
+                    state.backoff.succeeded(&feed.url);
                     // A feed is a page of its site's search: how many it lists says how many a
                     // search's page holds.
                     let count = u64::try_from(articles.len()).unwrap_or(u64::MAX);
                     page_sizes.push((host_of(&feed.url), count));
                 }
             }
-            read.push((feed.id, result));
+            read.push((feed, result));
         }
         Some(read)
     }
 
     /// Stores what the feeds listed and asks for what that calls for.
-    fn apply(&self, results: Vec<(i64, FetchResult)>) -> Result<Outcome> {
+    fn apply(&self, results: Vec<(FeedRef, FetchResult)>) -> Result<Outcome> {
         let outcome = self
             .engine
             .call(move |ctx| feedsync::apply_fetch(ctx, &results))?;

@@ -292,6 +292,14 @@ fn a_feed_that_fails_is_marked_and_backs_off_while_healthy_feeds_carry_on() {
             .is_some_and(|error| error.contains("bad.example did not answer in time"))
     );
     assert_eq!(env.due_in("grab"), Some(Duration::ZERO));
+    env.engine
+        .call(move |ctx| {
+            let mut feed = Feed::find(ctx.conn, "WHERE id = ?", [bad])?.unwrap();
+            kisetsu_services::feeds::edit_feed(ctx, &mut feed, None, Some("https://fixed/rss"))
+        })
+        .unwrap();
+    env.jobs.refresh_feeds(true).unwrap();
+    assert_eq!(fetched(&env, "https://fixed/rss"), 1);
 }
 
 #[test]
@@ -539,6 +547,240 @@ fn shows_owed_a_full_schedule_when_anilist_defers_it_are_fetched_on_the_next_pas
 }
 
 // -- downloads --
+
+#[test]
+fn a_paused_candidate_does_not_keep_grabbing_after_the_fallback_grace() {
+    use kisetsu_db::schema::PausedBy;
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    airing(&env, 1);
+    let top = env.add_feed("Top", TOP);
+    let fallback = env.add_feed("Fallback", NYAA);
+    post(&env, NYAA, &title(1), START);
+    env.jobs.startup().unwrap();
+    assert_eq!(env.jobs.grab().unwrap(), Some(Duration::from_secs(300)));
+    let mut show = env.show(1);
+    assert_eq!(show.feed_state, FeedState::Candidate);
+    env.engine
+        .call(move |ctx| shows::pause(ctx, &mut show, PausedBy::User))
+        .unwrap();
+    env.advance(SignedDuration::from_mins(6));
+    assert_eq!(env.jobs.grab().unwrap(), None);
+
+    let mut show = env.show(1);
+    env.engine
+        .call(move |ctx| shows::resume(ctx, &mut show))
+        .unwrap();
+    env.jobs.grab().unwrap();
+    let mut show = env.show(1);
+    assert_eq!(
+        (show.feed_id, show.feed_state),
+        (Some(fallback), FeedState::Locked)
+    );
+    env.engine
+        .call(move |ctx| {
+            shows::edit_show(
+                ctx,
+                &mut show,
+                &shows::Edit {
+                    feed_id: Some(top),
+                    release_lock: true,
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(env.show(1).feed_id, Some(top));
+    assert!(env.qbit().truth.is_empty());
+}
+
+#[test]
+fn a_finished_torrent_must_be_missing_twice_in_a_row_to_be_forgotten() {
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    let hash = env.qbit().truth.keys().next().unwrap().clone();
+    env.qbit().finish(&hash);
+    env.jobs.settle().unwrap();
+
+    // Keep the list size stable, so only seeing the hash again clears its absence.
+    let torrent = env.qbit().truth.remove(&hash).unwrap();
+    let other = env.qbit().seed(Seed::new("other", "/anime"));
+    assert_eq!(env.jobs.settle().unwrap(), Some(SETTLE_BUSY));
+    env.qbit().remove(&other.hash);
+    env.qbit().truth.insert(hash.clone(), torrent);
+    assert_eq!(env.jobs.settle().unwrap(), Some(SETTLE_IDLE));
+    env.qbit().remove(&hash);
+    env.qbit().seed(Seed::new("other", "/anime"));
+    assert_eq!(env.jobs.settle().unwrap(), Some(SETTLE_BUSY));
+    assert_eq!(env.jobs.settle().unwrap(), Some(SETTLE_IDLE));
+    let dl = env
+        .engine
+        .read(|ctx| Ok(Download::find(ctx.conn, "", [])?))
+        .unwrap()
+        .unwrap();
+    assert!(dl.info_hash.is_none());
+    assert_eq!(env.statuses(1)[&1], "COMPLETED");
+}
+
+#[test]
+fn an_overdue_add_on_a_paused_show_does_not_poll_every_second() {
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.qbit().reject_adds = Some(QbitError::Unavailable("offline".to_owned()));
+    env.jobs.grab().unwrap();
+    let pause = |paused| {
+        let mut show = env.show(1);
+        show.paused = paused;
+        env.engine
+            .call(move |ctx| {
+                show.update(ctx.conn)?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    pause(true);
+    env.advance(SignedDuration::from_mins(2));
+    assert_eq!(env.jobs.settle().unwrap(), Some(SETTLE_ACTIVE));
+    env.qbit().reject_adds = None;
+    pause(false);
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+}
+
+#[test]
+fn an_add_without_a_feed_hash_survives_a_rollback_after_qbit_accepts_it() {
+    use kisetsu_services::manual;
+
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    let mut item = article(&title(1), Some(START), None, None, None);
+    item.info_hash = None;
+    env.feeds().post(TOP, item);
+    env.jobs.startup().unwrap();
+    let mut show = env.show(1);
+    env.engine
+        .call(move |ctx| {
+            manual::manual_grab(ctx, &mut show, &title(1), false, Some(1))?;
+            ctx.rollback_to_checkpoint()
+        })
+        .unwrap();
+
+    env.advance(SignedDuration::from_mins(16));
+    env.jobs.settle().unwrap();
+    env.jobs.settle().unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(
+        env.qbit()
+            .calls
+            .iter()
+            .filter(|call| call.name() == "add_torrent")
+            .count(),
+        1
+    );
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+}
+
+#[test]
+fn a_finished_replacement_waits_before_retrying_cleanup_of_shared_files() {
+    let r = replacement();
+    r.add();
+    let old = r
+        .downloads()
+        .into_iter()
+        .find(|dl| dl.adopted)
+        .unwrap()
+        .info_hash
+        .unwrap();
+    let batch = r.batch_hash();
+    {
+        let mut qbit = r.env.qbit();
+        qbit.file_names
+            .insert(batch.clone(), vec![r.disk[0].clone()]);
+        qbit.finish(&batch);
+        qbit.truth.get_mut(&batch).unwrap().state = "stoppedUP".to_owned();
+        qbit.overrides
+            .entry("delete".to_owned())
+            .or_default()
+            .push_back(QbitError::Unavailable("offline".to_owned()));
+    }
+    r.env.jobs.settle().unwrap();
+    assert!(r.env.qbit().truth.contains_key(&old));
+    r.env.advance(SignedDuration::from_mins(4));
+    r.env.jobs.settle().unwrap();
+    assert!(r.env.qbit().truth.contains_key(&old));
+    r.env.advance(SignedDuration::from_mins(1));
+    r.env.jobs.settle().unwrap();
+    assert!(!r.env.qbit().truth.contains_key(&old));
+    assert!(r.env.qbit().truth.contains_key(&batch));
+    assert!(!r.env.qbit().deleted_with_files.contains(&old));
+}
+
+#[test]
+fn a_resumed_replacement_does_not_keep_its_expired_retry_time() {
+    let r = replacement();
+    r.env
+        .qbit()
+        .overrides
+        .entry("resume".to_owned())
+        .or_default()
+        .push_back(QbitError::Unavailable("offline".to_owned()));
+    r.add();
+    r.env.advance(SignedDuration::from_secs(30));
+    assert_eq!(r.env.jobs.settle().unwrap(), Some(Duration::from_secs(30)));
+    r.env.advance(SignedDuration::from_secs(30));
+    assert_eq!(r.env.jobs.settle().unwrap(), Some(SETTLE_BUSY));
+}
+
+#[test]
+#[ignore = "release benchmark of 1,000 finished torrents"]
+fn profile_finished_torrents() {
+    use kisetsu_db::schema::Episode;
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    let hash = env.qbit().truth.keys().next().unwrap().clone();
+    env.qbit().finish(&hash);
+    env.jobs.settle().unwrap();
+    let hashes: Vec<_> = (2..=1000)
+        .map(|n| env.qbit().seed(Seed::new(title(n), "/anime")).hash)
+        .collect();
+    env.engine
+        .call(move |ctx| {
+            let mut dl = Download::find(ctx.conn, "", [])?.unwrap();
+            let mut ep = Episode::find(ctx.conn, "WHERE number = 1", [])?.unwrap();
+            for hash in hashes {
+                ep.id = None;
+                ep.number += 12; // Keep clear of the show's original twelve episode numbers.
+                ep.id = Some(ep.insert(ctx.conn)?);
+                dl.id = None;
+                dl.info_hash = Some(hash);
+                dl.episode_id = ep.id.unwrap();
+                ep.current_download_id = Some(dl.insert(ctx.conn)?);
+                ep.update(ctx.conn)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    for count in [1, 30, 30, 30] {
+        let start = std::time::Instant::now();
+        for _ in 0..count {
+            assert_eq!(env.jobs.settle().unwrap(), Some(SETTLE_IDLE));
+        }
+        eprintln!("{count} settles: {:?}", start.elapsed());
+    }
+}
 
 #[test]
 fn settle_waits_the_shorter_of_its_pace_and_the_next_due_time() {
@@ -1248,6 +1490,145 @@ fn a_batch_replaces_a_taken_over_torrent_and_deletes_loose_older_files_but_not_h
         let gone = (2..5).contains(&index);
         assert_eq!(r.folder.join(name).exists(), !gone, "{name}");
     }
+}
+
+#[test]
+fn switching_feeds_keeps_batch_files_and_drops_only_the_last_reference() {
+    use kisetsu_services::downloads;
+    let r = replacement();
+    r.add();
+    let batch = r.batch_hash();
+    let partial = r.folder.join("[SubsPlease] Grand Blue - 01v2.mkv.!qB");
+    std::fs::write(&partial, "partial").unwrap();
+    let other = r.env.add_feed("New", TOP);
+    let first = r.feed_id;
+    let shared = r.downloads().into_iter().find(|dl| dl.batch).unwrap();
+    let switch = |keep| {
+        r.env
+            .engine
+            .call(move |ctx| {
+                let mut show = Show::find(ctx.conn, "", [])?.unwrap();
+                downloads::cancel_from_other_feeds(ctx, &mut show, Some(keep), "Feed changed")
+            })
+            .unwrap()
+    };
+    r.env
+        .engine
+        .call(move |ctx| {
+            ctx.conn.execute(
+                "UPDATE downloads SET feed_id = ?, state = 'FAILED' WHERE id = ?",
+                (other, shared.id),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(!switch(other).is_empty());
+    assert!(r.env.qbit().truth.contains_key(&batch));
+    assert_eq!(switch(first).len(), 1);
+    assert!(!r.env.qbit().truth.contains_key(&batch));
+    assert!(!r.env.qbit().deleted_with_files.contains(&batch));
+    r.env.jobs.settle().unwrap();
+    assert_eq!(std::fs::read(&partial).unwrap(), b"partial");
+    assert!(r.disk.iter().all(|file| r.folder.join(file).exists()));
+}
+
+#[test]
+fn a_feed_switch_keeps_the_failed_batch_cleanup_available_to_retry() {
+    use kisetsu_db::schema::DownloadState;
+    use kisetsu_services::shows;
+
+    let r = replacement();
+    r.add();
+    let batch = r.batch_hash();
+    let old = r.downloads().into_iter().find(|dl| dl.adopted).unwrap();
+    let next = r.env.add_feed("New", TOP);
+    r.env
+        .qbit()
+        .overrides
+        .entry("delete".to_owned())
+        .or_default()
+        .push_back(QbitError::Unavailable("offline".to_owned()));
+    let switch = || {
+        let mut show = r.env.show(7);
+        r.env.engine.call(move |ctx| {
+            shows::edit_show(
+                ctx,
+                &mut show,
+                &shows::Edit {
+                    feed_id: Some(next),
+                    release_lock: true,
+                    ..Default::default()
+                },
+            )
+        })
+    };
+
+    assert!(!switch().unwrap().canceled.is_empty());
+    assert_eq!(r.env.show(7).feed_id, Some(next));
+    assert!(r.env.qbit().truth.contains_key(&batch));
+    let pending = r
+        .downloads()
+        .into_iter()
+        .find(|dl| dl.batch && dl.state != DownloadState::Canceled)
+        .unwrap();
+    assert_eq!(pending.info_hash.as_deref(), Some(batch.as_str()));
+    assert!(pending.last_error.unwrap().contains("Cleanup failed"));
+
+    assert_eq!(switch().unwrap().canceled.len(), 1);
+    assert!(!r.env.qbit().truth.contains_key(&batch));
+    assert!(!r.env.qbit().deleted_with_files.contains(&batch));
+    assert!(r.env.qbit().truth.contains_key(&old.info_hash.unwrap()));
+    assert_eq!(r.env.statuses(7)[&1], "COMPLETED");
+}
+
+#[test]
+fn a_finished_replacement_keeps_the_previous_torrent_of_another_episode() {
+    use kisetsu_db::schema::{DownloadState, Episode};
+    use kisetsu_domain::enums::EpisodeStatus;
+
+    let r = replacement();
+    r.add();
+    let old = r.downloads().into_iter().find(|dl| dl.adopted).unwrap();
+    let old_id = old.id;
+    let old_hash = old.info_hash.clone().unwrap();
+    let other = r
+        .env
+        .engine
+        .call(move |ctx| {
+            let mut other = Episode::find(ctx.conn, "WHERE number = 6", [])?.unwrap();
+            other.id = None;
+            other.number = 13;
+            other.current_download_id = None;
+            other.status = EpisodeStatus::Completed;
+            other.id = Some(other.insert(ctx.conn)?);
+            let mut shared = old;
+            shared.id = None;
+            shared.episode_id = other.id.unwrap();
+            shared.batch = true;
+            other.current_download_id = Some(shared.insert(ctx.conn)?);
+            other.update(ctx.conn)?;
+            Ok(other.current_download_id)
+        })
+        .unwrap();
+
+    let batch = r.batch_hash();
+    r.env.qbit().finish(&batch);
+    r.env.jobs.settle().unwrap();
+    assert!(r.env.qbit().truth.contains_key(&old_hash));
+    assert!(!r.env.qbit().deleted_with_files.contains(&old_hash));
+    let downloads = r.downloads();
+    assert!(
+        downloads
+            .iter()
+            .any(|dl| dl.id == other && dl.state == DownloadState::Done)
+    );
+    assert!(
+        downloads
+            .iter()
+            .any(|dl| dl.id == old_id && dl.state == DownloadState::Superseded)
+    );
+    assert_eq!(r.env.statuses(7)[&1], "COMPLETED");
+    assert_eq!(r.env.statuses(7)[&13], "COMPLETED");
 }
 
 #[test]
