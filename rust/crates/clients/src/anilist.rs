@@ -34,6 +34,8 @@ use list::{ListAnswer, SavedAt, SavedList, SavedListRef};
 
 pub const GRAPHQL_URL: &str = "https://graphql.anilist.co";
 pub(crate) const HOST: &str = "graphql.anilist.co";
+/// Setup validation, confirmation and the initial sync can share a recent list.
+pub const LIST_REUSE_SECONDS: f64 = 120.0;
 
 /// The most pages of air times asked for per show.
 const MAX_SCHEDULE_PAGES: usize = 20;
@@ -153,6 +155,16 @@ struct Listing {
 struct State {
     last_sync_at: Option<Timestamp>,
     listing: Listing,
+    /// Only in-flight filters from the most recent deferred request, at most eight.
+    pending: Vec<PendingPages>,
+}
+
+#[derive(Debug)]
+struct PendingPages {
+    filter: String,
+    next: usize,
+    nodes: Vec<Node>,
+    at: f64,
 }
 
 /// Asks AniList for the user's list and for air times.
@@ -411,11 +423,23 @@ impl AniListClient {
     /// (`reuse_within`). One attempt only: the retry backoff would make a typo take several
     /// seconds to report.
     pub fn user_exists(&self, username: &str) -> Result<bool, AniListError> {
+        if self.fresh_list(username.trim(), LIST_REUSE_SECONDS) {
+            return Ok(true);
+        }
         match self.fetch_list(username, 1) {
             Ok(_) => Ok(true),
             Err(AniListError::NotFound { .. }) => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    fn fresh_list(&self, username: &str, within: f64) -> bool {
+        let state = locked(&self.state);
+        let listing = &state.listing;
+        listing.of.as_deref() == Some(username)
+            && listing.fetched_at.is_some_and(|at| {
+                (0.0..within).contains(&self.clock.wall().duration_since(at).as_secs_f64())
+            })
     }
 
     /// Every entry on the user's list in the statuses Kisetsu reads, unfiltered.
@@ -432,17 +456,7 @@ impl AniListClient {
         if username.is_empty() {
             return Ok(Vec::new());
         }
-        let fresh = {
-            let state = locked(&self.state);
-            let listing = &state.listing;
-            reuse_within.is_some_and(|within| {
-                listing.of.as_deref() == Some(username)
-                    && listing.fetched_at.is_some_and(|at| {
-                        self.clock.wall().duration_since(at).as_secs_f64() < within
-                    })
-            })
-        };
-        if fresh {
+        if reuse_within.is_some_and(|within| self.fresh_list(username, within)) {
             return Ok(self.user_list());
         }
         self.fetch_list(username, DEFAULT_RETRIES)
@@ -500,25 +514,51 @@ impl AniListClient {
         let mut nodes: Vec<Option<Vec<Node>>> = vec![Some(Vec::new()); filters.len()];
         let mut next_page = vec![1usize; filters.len()];
         let mut remaining: Vec<usize> = (0..filters.len()).collect();
-        let deadline = self.clock.now() + PASS_BUDGET;
-        let finished = |nodes: &[Option<Vec<Node>>], remaining: &[usize]| -> Finished {
-            nodes
-                .iter()
-                .enumerate()
-                .filter(|(key, _)| !remaining.contains(key))
-                .map(|(key, found)| (key, found.clone()))
-                .collect()
-        };
+        let now = self.clock.now();
+        let deadline = now + PASS_BUDGET;
+        // A dense batch may need more pages than the entire minute's budget.
+        // Resume only identical filters, including the original airing cutoff.
+        let pending = std::mem::take(&mut locked(&self.state).pending);
+        for saved in pending {
+            if now - saved.at < 600.0 {
+                if let Some(key) = filters.iter().position(|filter| *filter == saved.filter) {
+                    nodes[key] = Some(saved.nodes);
+                    next_page[key] = saved.next;
+                }
+            }
+        }
+        remaining.sort_by_key(|&key| next_page[key] == 1);
+        let pause =
+            |deferral, nodes: Vec<Option<Vec<Node>>>, remaining: &[usize], next: &[usize]| {
+                let mut finished = Vec::new();
+                let mut pending = Vec::new();
+                for (key, found) in nodes.into_iter().enumerate() {
+                    if !remaining.contains(&key) {
+                        finished.push((key, found));
+                    } else if next[key] > 1 {
+                        pending.push(PendingPages {
+                            filter: filters[key].clone(),
+                            next: next[key],
+                            nodes: found.unwrap_or_default(),
+                            at: self.clock.now(),
+                        });
+                    }
+                }
+                locked(&self.state).pending = pending;
+                Interrupted::Deferred { deferral, finished }
+            };
         while !remaining.is_empty() {
             if self.clock.now() >= deadline {
-                return Err(Interrupted::Deferred {
-                    deferral: Deferral::new(
+                return Err(pause(
+                    Deferral::new(
                         DeferralKind::RateLimited,
                         String::from("AniList request budget for this pass is used up."),
                         PASS_RESUME,
                     ),
-                    finished: finished(&nodes, &remaining),
-                });
+                    nodes,
+                    &remaining,
+                    &next_page,
+                ));
             }
             let asked: Vec<(usize, usize)> = remaining
                 .iter()
@@ -539,10 +579,7 @@ impl AniListClient {
             ) {
                 Ok(payload) => payload,
                 Err(AniListError::Deferred(deferral)) => {
-                    return Err(Interrupted::Deferred {
-                        deferral,
-                        finished: finished(&nodes, &remaining),
-                    });
+                    return Err(pause(deferral, nodes, &remaining, &next_page));
                 }
                 Err(other) => return Err(Interrupted::Failed(other)),
             };
@@ -816,7 +853,7 @@ mod tests {
 
     use super::*;
 
-    struct Always(&'static str);
+    struct Always(String);
 
     impl Transport for Always {
         fn post_json(&self, _url: &str, _body: &[u8]) -> Result<Answer, TransportError> {
@@ -841,21 +878,108 @@ mod tests {
     }
 
     #[test]
+    fn a_large_schedule_resumes_at_the_next_page_after_the_rate_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct Pages {
+            elapsed: AtomicUsize,
+            calls: AtomicUsize,
+        }
+        impl Clock for Pages {
+            fn now(&self) -> f64 {
+                self.elapsed.load(Ordering::Relaxed) as f64
+            }
+            fn sleep(&self, seconds: f64) {
+                self.elapsed
+                    .fetch_add(seconds.ceil() as usize, Ordering::Relaxed);
+            }
+        }
+        impl Transport for Arc<Pages> {
+            fn post_json(&self, _: &str, body: &[u8]) -> Result<Answer, TransportError> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let request: Value = serde_json::from_slice(body).unwrap();
+                let mut data = Map::new();
+                for (i, line) in request["query"]
+                    .as_str()
+                    .unwrap()
+                    .lines()
+                    .filter(|l| l.contains("Page("))
+                    .enumerate()
+                {
+                    let page: i64 = line
+                        .split_once("page: ")
+                        .unwrap()
+                        .1
+                        .split_once(',')
+                        .unwrap()
+                        .0
+                        .parse()
+                        .unwrap();
+                    data.insert(
+                        format!("p{i}"),
+                        json!({
+                            "pageInfo":{"hasNextPage":page < 4},
+                            "airingSchedules":[{"episode":page,"airingAt": 1000 + page}]
+                        }),
+                    );
+                }
+                Ok(Answer {
+                    status: 200,
+                    body: json!({"data":data}).to_string().into_bytes(),
+                    ..Answer::default()
+                })
+            }
+        }
+        let pages = Arc::new(Pages::default());
+        let client = AniListClient::with_parts(Box::new(pages.clone()), pages.clone(), None);
+        let ids = [1, 2, 3, 4, 5, 6, 7, 8];
+        assert!(matches!(
+            client.fetch_media_airing_schedules(&ids),
+            Err(AniListError::Deferred(_))
+        ));
+        pages.sleep(61.0);
+        let schedules = client.fetch_media_airing_schedules(&ids).unwrap();
+        assert_eq!(schedules.len(), 8);
+        assert!(schedules.values().all(|episodes| episodes.len() == 4));
+        assert_eq!(pages.calls.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
+    fn setup_checks_and_import_share_one_large_list_for_the_same_user() {
+        let _asking = locked(&ASKING);
+        let before = row_count();
+        let entries: Vec<_> = (1..=2500)
+            .map(|id| json!({"status":"CURRENT","media":{"id":id,"status": "RELEASING"}}))
+            .collect();
+        let response = json!({"data":{"MediaListCollection":{"lists":[{"entries":entries}]}}});
+        let client = client(&response.to_string(), None);
+        for _ in 0..2 {
+            assert!(client.user_exists("someone").unwrap());
+            let shows = client
+                .fetch_user_seasonal_anime("someone", &HashSet::new(), Some(LIST_REUSE_SECONDS))
+                .unwrap();
+            assert_eq!(shows.len(), 2500);
+        }
+        assert_eq!(row_count() - before, 1);
+        assert!(client.user_exists("another").unwrap());
+        assert_eq!(row_count() - before, 2);
+        client.fetch_user_list("another", None).unwrap();
+        assert_eq!(row_count() - before, 3);
+    }
+
+    #[test]
     fn every_attempt_is_counted_under_its_kind() {
         let _asking = locked(&ASKING);
         let before = row_count();
-        let client = AniListClient::with_parts(
-            Box::new(Always(r#"{"data":{"MediaListCollection":{"lists":[]}}}"#)),
-            Arc::<SystemClock>::default(),
-            None,
-        );
+        let client = client(r#"{"data":{"MediaListCollection":{"lists":[]}}}"#, None);
         assert_eq!(client.fetch_user_list("someone", None), Ok(Vec::new()));
         assert_eq!(row_count(), before + 1);
     }
 
-    fn client(answer: &'static str, cache_path: Option<PathBuf>) -> AniListClient {
+    fn client(answer: &str, cache_path: Option<PathBuf>) -> AniListClient {
         AniListClient::with_parts(
-            Box::new(Always(answer)),
+            Box::new(Always(answer.to_owned())),
             Arc::<SystemClock>::default(),
             cache_path,
         )
@@ -914,14 +1038,14 @@ mod tests {
             let path = folder.join(format!("list-{index}.json"));
             std::fs::write(&path, content).unwrap();
             let client = AniListClient::with_parts(
-                Box::new(Always("{}")),
+                Box::new(Always("{}".to_owned())),
                 Arc::<SystemClock>::default(),
                 Some(path),
             );
             assert!(client.user_list().is_empty() && client.user_list_at().is_none());
         }
         let missing = AniListClient::with_parts(
-            Box::new(Always("{}")),
+            Box::new(Always("{}".to_owned())),
             Arc::<SystemClock>::default(),
             Some(folder.join("absent.json")),
         );

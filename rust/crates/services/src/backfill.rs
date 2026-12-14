@@ -19,7 +19,7 @@ use kisetsu_domain::schedule::{
 };
 use tracing::{debug, info, warn};
 
-use crate::context::{Context, SearchRecord};
+use crate::context::{Context, SearchRecord, get_state, set_state, setup_reviewing};
 use crate::downloads;
 use crate::error::Result;
 use crate::facts::facts_for;
@@ -31,7 +31,8 @@ use crate::ingest;
 const REPEAT: SignedDuration = SignedDuration::from_hours(6);
 /// which doubles, up to this, for each search in a row that found nothing (a show no feed
 /// carries).
-const REPEAT_MAX: SignedDuration = SignedDuration::from_hours(24);
+const REPEAT_MAX: SignedDuration = SignedDuration::from_hours(7 * 24);
+const SEARCH_KEY: &str = "backfill:search:";
 
 /// A show with episodes to search for, and what the search is made of.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,14 +69,55 @@ pub struct DueOptions {
     pub paused: bool,
 }
 
-fn hash_of(terms: &[String], feeds: &[Feed], missing: &[i64]) -> u64 {
+fn hash_of(
+    ctx: &Context<'_>,
+    show: &Show,
+    terms: &[String],
+    feeds: &[Feed],
+    missing: &[i64],
+    subsplease_name: Option<&str>,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
+    (
+        show.anilist_id,
+        &show.aliases_json,
+        &show.custom_aliases_json,
+        &show.learned_name,
+        &show.learned_group,
+        ctx.settings.min_resolution,
+        ctx.tolerance_hours(),
+        subsplease_name,
+    )
+        .hash(&mut hasher);
     terms.hash(&mut hasher);
     for feed in feeds {
         (feed.id, &feed.url).hash(&mut hasher);
     }
     missing.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Old databases have the time of the last search, but only newer ones remember what it asked.
+fn previous_search(ctx: &Context<'_>, show: &Show) -> Result<Option<(u64, u32)>> {
+    let Some(show_id) = show.id.filter(|_| show.last_backfill_at.is_some()) else {
+        return Ok(None);
+    };
+    if let Some(record) = ctx.caches.searched.get(&show_id) {
+        return Ok(Some((record.signature, record.fruitless)));
+    }
+    let stored = get_state(ctx.conn, &format!("{SEARCH_KEY}{show_id}"), "")?;
+    Ok(stored.split_once(':').and_then(|(signature, fruitless)| {
+        Some((signature.parse().ok()?, fruitless.parse().ok()?))
+    }))
+}
+
+/// Clears the saved search when a show is removed.
+pub fn forget_search(ctx: &Context<'_>, show_id: i64) -> Result<()> {
+    ctx.conn.execute(
+        "DELETE FROM app_state WHERE key = ?",
+        [format!("{SEARCH_KEY}{show_id}")],
+    )?;
+    Ok(())
 }
 
 /// The feeds a show's search may ask.
@@ -163,8 +205,22 @@ fn lacking(ctx: &Context<'_>, show: &Show, show_feeds: &[Feed]) -> Result<HashSe
     Ok(lacking)
 }
 
-/// The ids of the feeds that are on SubsPlease.
-pub fn subsplease_feeds(ctx: &Context<'_>) -> Result<Vec<i64>> {
+/// A site schedule can only help when an aired episode is eligible for a search.
+pub fn needs_subsplease_schedule(ctx: &Context<'_>) -> Result<bool> {
+    if subsplease_feeds(ctx)?.is_empty() {
+        return Ok(false);
+    }
+    Ok(ctx
+        .conn
+        .prepare_cached(
+            "SELECT 1 FROM episodes JOIN shows ON shows.id = episodes.show_id \
+         WHERE shows.completed = 0 AND (shows.paused = 0 OR ?) \
+         AND episodes.status IN ('WANTED', 'MISSED') AND episodes.air_at <= ? LIMIT 1",
+        )?
+        .exists((setup_reviewing(ctx.conn)?, format_timestamp(ctx.now)))?)
+}
+
+fn subsplease_feeds(ctx: &Context<'_>) -> Result<Vec<i64>> {
     Ok(Feed::select(ctx.conn, "ORDER BY id", [])?
         .into_iter()
         .filter(|feed| sites::site_of(&feed.url) == Some(Site::SubsPlease))
@@ -326,21 +382,27 @@ pub fn due(
                 continue;
             }
         }
-        let signature = hash_of(&terms, &show_feeds, &missing);
-        let last = ctx.caches.searched.get(&show_id);
-        if !options.force {
-            if let Some(last) = last {
-                if last.signature == signature
-                    && ctx.now.duration_since(last.at) < repeat(last.fruitless)
-                {
-                    continue;
-                }
-            } else if show
-                .last_backfill_at
-                .is_some_and(|at| ctx.now.duration_since(at) < REPEAT)
-            {
-                // Searched before a restart, which forgot what was searched for: the stored time
-                // stands in for it.
+        let subsplease_name = show_feeds
+            .iter()
+            .any(|feed| sites::site_of(&feed.url) == Some(Site::SubsPlease))
+            .then(|| ctx.caches.schedule_names.get(&show_id))
+            .flatten()
+            .cloned();
+        let signature = hash_of(
+            ctx,
+            &show,
+            &terms,
+            &show_feeds,
+            &missing,
+            subsplease_name.as_deref(),
+        );
+        if let Some(at) = show.last_backfill_at.filter(|_| !options.force) {
+            let wait = match previous_search(ctx, &show)? {
+                Some((last, fruitless)) if last == signature => Some(repeat(fruitless)),
+                Some(_) => None,
+                None => Some(REPEAT),
+            };
+            if wait.is_some_and(|wait| ctx.now.duration_since(at) < wait) {
                 continue;
             }
         }
@@ -361,7 +423,7 @@ pub fn due(
             target_count: Some(state.target_count),
             latest_aired: state.newest_aired,
             tolerance_hours: ctx.tolerance_hours(),
-            subsplease_name: ctx.caches.schedule_names.get(&show_id).cloned(),
+            subsplease_name,
         });
     }
     Ok(result)
@@ -522,6 +584,8 @@ pub struct Searched {
     pub articles: Vec<(i64, Vec<FeedArticle>)>,
     /// Why the site cut the search short.
     pub stopped: Option<String>,
+    /// A failed feed request is no evidence that the site held nothing.
+    failed: bool,
 }
 
 impl Searched {
@@ -531,6 +595,13 @@ impl Searched {
             None => self.articles.push((feed_id, articles.to_vec())),
         }
     }
+}
+
+/// A shared first feed page and the episode numbers it already supplied.
+#[derive(Default)]
+pub struct SharedSearch {
+    found: Searched,
+    covered: BTreeSet<i64>,
 }
 
 /// Asks a site's search for a feed's releases of a term.
@@ -583,6 +654,7 @@ fn ask(
     match searcher.search(&feed.url, term, now) {
         Ok(articles) => articles,
         Err(error) => {
+            found.failed = true;
             let message = error.to_string();
             if message.contains("rate limiting") {
                 found.stopped = Some(message);
@@ -619,10 +691,13 @@ impl SiteSearch<'_> {
         site_feeds: &[Feed],
         across_feeds: bool,
         grouping: Option<&Grouping>,
+        starting: SharedSearch,
     ) -> Searched {
         let item = self.item;
-        let mut found = Searched::default();
-        let mut covered: BTreeSet<i64> = BTreeSet::new();
+        let SharedSearch {
+            mut found,
+            mut covered,
+        } = starting;
         for feed in site_feeds {
             if !across_feeds {
                 covered = BTreeSet::new();
@@ -778,7 +853,7 @@ pub fn search(
         searcher,
     };
     if stop_when_found {
-        return run.run(&item.feeds, true, grouping);
+        return run.run(&item.feeds, true, grouping, SharedSearch::default());
     }
     // Torznab indexers share a kind of site but not a host, so a host that stops answering stops
     // only its own feeds.
@@ -792,15 +867,34 @@ pub fn search(
     }
     let mut merged = Searched::default();
     for (_, group) in &by_host {
-        let result = run.run(group, false, grouping);
+        let result = run.run(group, false, grouping, SharedSearch::default());
         for (feed_id, articles) in &result.articles {
             merged.add(*feed_id, articles);
         }
         if merged.stopped.is_none() {
             merged.stopped = result.stopped;
         }
+        merged.failed |= result.failed;
     }
     merged
+}
+
+/// Continues a shared search on the next feed if episodes are still missing.
+pub fn search_after_shared(
+    item: &Due,
+    matcher: &Matcher,
+    now: Timestamp,
+    searcher: &dyn Searcher,
+    grouping: &Grouping,
+    shared: SharedSearch,
+) -> Searched {
+    SiteSearch {
+        item,
+        matcher,
+        now,
+        searcher,
+    }
+    .run(&item.feeds[1..], true, Some(grouping), shared)
 }
 
 /// The feed a show's search starts with and its host, when that feed is on nyaa.
@@ -844,18 +938,17 @@ fn shared_groups(items: &[&Due], room: u64) -> Vec<Vec<usize>> {
 /// Searches for several shows with one request per nyaa feed they start on; returns, by show,
 /// what covered it.
 ///
-/// Only for hosts shown to take several names in one search. A show counts as covered when the
-/// page supplies each of its missing episodes, full or not: its own search would have stopped
-/// there too. Every other show is left out and is searched for on its own, so a shared search can
-/// cost a request but never a release.
+/// Only for hosts shown to take several names in one search. A complete page covers the first
+/// feed, including for shows that still need a lower feed. When the page may be incomplete,
+/// only shows with every missing episode skip their standalone search.
 pub fn search_shared(
     items: &[Due],
     matchers: &HashMap<i64, &Matcher>,
     now: Timestamp,
     searcher: &dyn Searcher,
     grouping: &Grouping,
-) -> Vec<(i64, Searched)> {
-    let mut found: Vec<(i64, Searched)> = Vec::new();
+) -> Vec<(i64, SharedSearch)> {
+    let mut found = Vec::new();
     let mut by_feed: Vec<(&Feed, String, Vec<&Due>)> = Vec::new();
     for item in items {
         let Some((feed, host)) = first_nyaa_feed(item) else {
@@ -890,19 +983,33 @@ pub fn search_shared(
                 Ok(None) => break,
                 Ok(Some(articles)) => articles,
             };
-            grouping.saw(&host, u64::try_from(articles.len()).unwrap_or(u64::MAX));
+            let size = u64::try_from(articles.len()).unwrap_or(u64::MAX);
+            let complete = grouping.complete(&host, size);
+            grouping.saw(&host, size);
             for at in group {
                 let item = sharing[at];
                 let Some(matcher) = matchers.get(&item.show_id) else {
                     continue;
                 };
                 let releases = releases_in(&articles, item, matcher, now);
-                if item.covers_everything(&item.numbers(&releases, now)) {
+                let covered = item.numbers(&releases, now);
+                if complete || item.covers_everything(&covered) {
+                    let kept = articles
+                        .iter()
+                        .filter(|article| {
+                            plausible_for_show(article.published_at, item.first_air, now)
+                                && broad_match(matcher, &parse_release_title(&article.title))
+                        })
+                        .cloned()
+                        .collect();
                     found.push((
                         item.show_id,
-                        Searched {
-                            articles: vec![(feed.id.unwrap_or_default(), articles.clone())],
-                            stopped: None,
+                        SharedSearch {
+                            found: Searched {
+                                articles: vec![(feed.id.unwrap_or_default(), kept)],
+                                ..Searched::default()
+                            },
+                            covered,
                         },
                     ));
                 }
@@ -921,6 +1028,9 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
     let mut added = 0;
     let matcher = matcher_for(&show, ctx.settings.min_resolution);
     for (feed_id, articles) in &found.articles {
+        if articles.is_empty() {
+            continue;
+        }
         // An edit or a reused id must not attribute another site's results to this feed.
         let Some(source) = item.feeds.iter().find(|feed| feed.id == Some(*feed_id)) else {
             continue;
@@ -949,21 +1059,25 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
         // A finished show is not followed, so an episode it never fetched would not be grabbed.
         show.completed = false;
     }
-    if found.stopped.is_none() {
+    if !found.failed && found.stopped.is_none() {
         // Only a search that ran to the end counts as done; one a site cut short is tried again.
         let fruitless = if added > 0 {
             0
         } else {
-            match ctx.caches.searched.get(&item.show_id) {
-                Some(last) if last.signature == item.signature => last.fruitless + 1,
+            match previous_search(ctx, &show)? {
+                Some((last, fruitless)) if last == item.signature => fruitless.saturating_add(1),
                 _ => 1,
             }
         };
+        set_state(
+            ctx.conn,
+            &format!("{SEARCH_KEY}{}", item.show_id),
+            &format!("{}:{fruitless}", item.signature),
+        )?;
         ctx.caches.searched.insert(
             item.show_id,
             SearchRecord {
                 signature: item.signature,
-                at: ctx.now,
                 episodes: item.missing.iter().copied().collect(),
                 fruitless,
             },
@@ -1000,6 +1114,7 @@ mod tests {
         let automatic = DueOptions::default();
         let planned = due(&mut ctx, automatic, None).unwrap();
         apply(&mut ctx, &planned[0], &Searched::default()).unwrap();
+        ctx.caches.searched.clear();
         feeds::edit_feed(&mut ctx, &mut feed, Some("Renamed"), None).unwrap();
         assert!(due(&mut ctx, automatic, None).unwrap().is_empty());
         feeds::edit_feed(

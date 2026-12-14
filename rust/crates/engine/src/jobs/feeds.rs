@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use kisetsu_clients::rss::FeedFetchError;
 use kisetsu_clients::traffic::host_of;
-use kisetsu_services::feedsync::{self, FeedRef, FetchFailure, FetchResult, Outcome};
+use kisetsu_services::feedsync::{self, FeedRef, FetchFailure, FetchResult, Outcome, ReadMode};
 
 use super::*;
 use crate::parallel::map_limited;
@@ -87,6 +87,18 @@ impl Jobs {
 
     /// Fetches the feeds a show needs, or all of them, and stores what is new.
     pub(super) fn refresh_feeds(&self, everything: bool) -> JobResult {
+        self.refresh(if everything {
+            ReadMode::Manual
+        } else {
+            ReadMode::Routine
+        })
+    }
+
+    pub(super) fn ensure_recent_feeds(&self) -> JobResult {
+        self.refresh(ReadMode::StartupOrImport)
+    }
+
+    fn refresh(&self, mode: ReadMode) -> JobResult {
         if !self.configured()? {
             return Ok(None);
         }
@@ -95,12 +107,15 @@ impl Jobs {
         }
         {
             let _reading = locked(&self.feeds_lock);
-            let everything = everything || std::mem::take(&mut locked(&self.state).refresh_all);
+            // A manual request queued before this pass can be served here. One queued while
+            // the pass reads stays pending for the next pass.
+            let requested = std::mem::take(&mut locked(&self.state).refresh_all);
+            let mode = if requested { ReadMode::Manual } else { mode };
             let refs = self
                 .engine
-                .call(move |ctx| feedsync::plan_fetch(ctx, everything))?;
+                .call(move |ctx| feedsync::plan_fetch(ctx, mode))?;
             let Some(results) = self.read_feeds(refs) else {
-                if everything {
+                if mode != ReadMode::Routine {
                     locked(&self.state).refresh_all = true;
                 }
                 return Ok(Some(NETWORK_RETRY));
@@ -173,5 +188,103 @@ impl Jobs {
             None => HUNT_IDLE_MAX,
             Some(start) => until(now, start).min(HUNT_IDLE_MAX).max(HUNT_FLOOR),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use kisetsu_clients::qbittorrent::QbitError;
+    use kisetsu_db::schema::Feed;
+
+    use super::*;
+    use crate::testing::Env;
+
+    #[test]
+    fn reconnect_and_added_shows_reuse_a_recent_feed_read() {
+        let env = Env::new();
+        let url = "https://releases.test/rss";
+        env.add_feed("Test releases", url);
+        *locked(&env.remote.read_time) = Duration::from_millis(40);
+
+        env.qbit().unavailable = Some(QbitError::Unavailable("not ready".to_owned()));
+        assert_eq!(env.jobs.startup().unwrap(), Some(QBIT_RETRY));
+        let start = Instant::now();
+        env.jobs.refresh_feeds(false).unwrap();
+        env.qbit().unavailable = None;
+        env.jobs.startup().unwrap();
+        env.jobs.on_new_shows(&[]).unwrap();
+        let reads = env.feeds().fetched().len();
+        eprintln!("{reads} RSS reads in {:?}", start.elapsed());
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn overlapping_automatic_reads_share_a_pass() {
+        let env = Env::new();
+        env.add_feed("Test releases", "https://releases.test/rss");
+        *locked(&env.remote.read_time) = Duration::from_millis(40);
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| env.jobs.refresh_feeds(false).unwrap());
+            for _ in 0..2 {
+                scope.spawn(|| env.jobs.ensure_recent_feeds().unwrap());
+            }
+        });
+
+        assert_eq!(env.feeds().fetched().len(), 1);
+    }
+
+    #[test]
+    fn a_new_or_edited_feed_a_stale_read_and_a_manual_refresh_still_fetch() {
+        let env = Env::new();
+        let original = "https://original.test/rss";
+        let edited = "https://edited.test/rss";
+        let added = "https://added.test/rss";
+        let first = env.add_feed("Test releases", original);
+        env.jobs.ensure_recent_feeds().unwrap();
+
+        env.add_feed("Another test feed", added);
+        env.engine
+            .call(move |ctx| {
+                let mut feed = Feed::find(ctx.conn, "WHERE id = ?", [first])?.unwrap();
+                kisetsu_services::feeds::edit_feed(ctx, &mut feed, None, Some(edited))
+            })
+            .unwrap();
+        env.jobs.ensure_recent_feeds().unwrap();
+        assert_eq!(env.feeds().fetched().len(), 3);
+
+        env.jobs.request_refresh();
+        env.jobs.ensure_recent_feeds().unwrap();
+        env.jobs.refresh_feeds(false).unwrap();
+        assert_eq!(env.feeds().fetched().len(), 5);
+
+        env.advance(SignedDuration::from_mins(1));
+        env.jobs.ensure_recent_feeds().unwrap();
+        assert_eq!(env.feeds().fetched().len(), 7);
+        let reads = env.feeds();
+        let reads = reads.fetched();
+        assert_eq!(
+            reads.iter().filter(|url| url.as_str() == original).count(),
+            1
+        );
+        assert_eq!(reads.iter().filter(|url| url.as_str() == edited).count(), 3);
+        assert_eq!(reads.iter().filter(|url| url.as_str() == added).count(), 3);
+    }
+
+    #[test]
+    fn a_failed_read_does_not_make_previous_data_fresh() {
+        let env = Env::new();
+        let url = "https://releases.test/rss";
+        env.add_feed("Test releases", url);
+        env.jobs.ensure_recent_feeds().unwrap();
+        env.feeds().fail(url, "test failure");
+        env.jobs.refresh_feeds(true).unwrap();
+        let due = env
+            .engine
+            .read(|ctx| feedsync::plan_fetch(ctx, ReadMode::StartupOrImport))
+            .unwrap();
+        assert_eq!(due.len(), 1);
     }
 }

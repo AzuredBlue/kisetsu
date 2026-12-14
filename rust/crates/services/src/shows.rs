@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::anilist::{AiringEpisode, ListEntry, Schedules};
 use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{
@@ -406,13 +406,13 @@ pub fn apply_anilist(ctx: &mut Context<'_>, seasonal_list: &[ListEntry]) -> Resu
             if update_existing(ctx, show, data, &mut result.logs)? {
                 show.update(ctx.conn)?;
             }
-            ensure_episodes(ctx, show)?;
+            apply_list_airing(ctx, show, data)?;
             continue;
         }
         let mut show = show_from_entry(data, paused_all);
         show.id = Some(show.insert(ctx.conn)?);
         legacy::apply_pending(ctx, &mut show)?;
-        ensure_episodes(ctx, &show)?;
+        apply_list_airing(ctx, &show, data)?;
         existing.insert(anilist_id, show.clone());
         result.added.push(show);
     }
@@ -476,6 +476,7 @@ pub fn delete_show(
         ctx.caches.held.remove(&id);
         ctx.caches.misplaced.remove(&id);
         ctx.caches.searched.remove(&id);
+        crate::backfill::forget_search(ctx, id)?;
         ctx.caches.off_schedule.remove(&id);
         ctx.caches.schedule_names.remove(&id);
         ctx.caches.skipped.remove(&id);
@@ -520,8 +521,23 @@ pub fn want_episode(
 
 // -- schedules ----------------------------------------------------------------------------------
 
+fn apply_list_airing(ctx: &mut Context<'_>, show: &Show, entry: &ListEntry) -> Result<()> {
+    let mut episodes = ensure_episodes(ctx, show)?;
+    if let Some((number, air_at)) = entry.next_airing_episode.zip(entry.next_airing_at) {
+        if let Some(episode) = episodes.iter_mut().find(|episode| episode.number == number) {
+            if apply_air_time(ctx, episode, air_at)? {
+                ctx.emit(&["episodes", &format!("show:{}", episode.show_id)]);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Episode numbers that should already have aired but have no air time yet.
 pub fn undated_aired_numbers(ctx: &Context<'_>, show: &Show) -> Result<BTreeSet<i64>> {
+    if show.anilist_status.as_deref() == Some("NOT_YET_RELEASED") {
+        return Ok(BTreeSet::new());
+    }
     let aired = match show.next_airing_episode.filter(|next| *next != 0) {
         Some(next) => next - 1,
         None => show.total_episodes.unwrap_or(0),
@@ -561,12 +577,50 @@ pub fn covers_undated(
 /// Shows whose air times are older than the refresh age, the longest ago first.
 pub fn schedules_due(ctx: &Context<'_>) -> Result<Vec<Show>> {
     let cutoff = ctx.now.saturating_sub(SCHEDULE_MAX_AGE).unwrap_or(ctx.now);
-    let mut due: Vec<Show> = Show::select(ctx.conn, "WHERE completed = 0 ORDER BY id", [])?
-        .into_iter()
-        .filter(|show| show.schedule_synced_at.is_none_or(|synced| synced < cutoff))
-        .collect();
+    let mut due = Vec::new();
+    for show in Show::select(ctx.conn, "WHERE completed = 0 ORDER BY id", [])? {
+        if show.schedule_synced_at.is_none_or(|synced| synced < cutoff)
+            && !only_future_episode_is_dated(ctx, &show)?
+        {
+            due.push(show);
+        }
+    }
     due.sort_by_key(|show| show.schedule_synced_at);
     Ok(due)
+}
+
+/// A one-episode premiere with a date from the list already has its whole future schedule.
+fn only_future_episode_is_dated(ctx: &Context<'_>, show: &Show) -> Result<bool> {
+    if show.total_episodes != Some(1) || show.next_airing_episode != Some(1) {
+        return Ok(false);
+    }
+    let Some(air_at) = show.next_airing_at.filter(|&at| at > ctx.now) else {
+        return Ok(false);
+    };
+    Ok(
+        Episode::find(ctx.conn, "WHERE show_id = ? AND number = 1", [show.id])?
+            .is_some_and(|episode| episode.air_at == Some(air_at)),
+    )
+}
+
+fn apply_air_time(ctx: &Context<'_>, episode: &mut Episode, air_at: Timestamp) -> Result<bool> {
+    let aired = air_at <= ctx.now;
+    let state = if aired {
+        ScheduleState::Aired
+    } else {
+        ScheduleState::Scheduled
+    };
+    let mut changed = set_if(&mut episode.air_at, Some(air_at));
+    changed |= set_if(&mut episode.schedule_state, state);
+    if !aired && episode.status == EpisodeStatus::Missed {
+        // AniList moved the air time into the future, so nothing was missed.
+        episode.status = EpisodeStatus::Wanted;
+        changed = true;
+    }
+    if changed {
+        episode.update(ctx.conn)?;
+    }
+    Ok(changed)
 }
 
 /// Writes fetched air dates onto the shows' episodes; returns the shows updated and the names
@@ -591,18 +645,7 @@ pub fn apply_schedules(
             let Some(episode) = by_number.get_mut(&entry.episode) else {
                 continue;
             };
-            episode.air_at = Some(entry.airing_at);
-            episode.schedule_state = if entry.airing_at <= ctx.now {
-                ScheduleState::Aired
-            } else {
-                ScheduleState::Scheduled
-            };
-            if entry.airing_at > ctx.now && episode.status == EpisodeStatus::Missed {
-                // It was given up on by an air time AniList has since moved: it has not aired,
-                // so nothing was missed.
-                episode.status = EpisodeStatus::Wanted;
-            }
-            episode.update(ctx.conn)?;
+            apply_air_time(ctx, episode, entry.airing_at)?;
         }
         show.schedule_synced_at = Some(ctx.now);
         show.update(ctx.conn)?;
@@ -962,6 +1005,45 @@ mod tests {
     use super::*;
     use crate::context::Caches;
     use crate::fakes::{START, anilist_show};
+
+    #[test]
+    fn the_list_dates_a_premiere_and_updates_an_air_time_that_moved() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let initial = START.checked_add(SignedDuration::from_hours(48)).unwrap();
+        let mut entry = ListEntry {
+            status: kisetsu_clients::anilist::MediaStatus::NotYetReleased,
+            total_episodes: Some(1),
+            next_airing_episode: Some(1),
+            next_airing_at: Some(initial),
+            ..anilist_show(1, "Synthetic")
+        };
+        let added = apply_anilist(&mut ctx, std::slice::from_ref(&entry)).unwrap();
+        let show_id = added.added[0].id;
+        let episode = || {
+            Episode::find(&conn, "WHERE show_id = ? AND number = 1", [show_id])
+                .unwrap()
+                .unwrap()
+        };
+        let mut row = episode();
+        assert_eq!(row.air_at, Some(initial));
+        assert!(schedules_due(&ctx).unwrap().is_empty());
+
+        row.status = EpisodeStatus::Missed;
+        row.update(&conn).unwrap();
+        let moved = initial.checked_add(SignedDuration::from_hours(24)).unwrap();
+        ctx.now = initial;
+        entry.next_airing_at = Some(moved);
+        apply_anilist(&mut ctx, &[entry]).unwrap();
+        let row = episode();
+        assert_eq!(row.air_at, Some(moved));
+        assert_eq!(row.status, EpisodeStatus::Wanted);
+        assert_eq!(row.schedule_state, ScheduleState::Scheduled);
+
+        ctx.now = moved;
+        assert_eq!(schedules_due(&ctx).unwrap().len(), 1);
+    }
 
     #[test]
     fn a_reused_show_id_does_not_inherit_the_previous_shows_hold() {

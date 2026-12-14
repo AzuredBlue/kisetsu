@@ -118,15 +118,35 @@ pub fn apply_sync(ctx: &mut Context<'_>, seasonal: &[ListEntry]) -> Result<SyncA
     })
 }
 
-pub fn schedule_plan(ctx: &Context<'_>) -> Result<SchedulePlan> {
+pub fn schedule_plan(ctx: &Context<'_>, list: &[ListEntry]) -> Result<SchedulePlan> {
+    // The list just confirmed the next airing. If all earlier dates are known
+    // and nothing airs in the next day, refresh the rest of the calendar daily.
+    let day = SignedDuration::from_hours(24);
+    let later: BTreeSet<_> = list
+        .iter()
+        .filter(|entry| {
+            entry.next_airing_episode.is_some_and(|number| number > 0)
+                && entry
+                    .next_airing_at
+                    .is_some_and(|at| at.duration_since(ctx.now) > day)
+        })
+        .map(|entry| entry.anilist_id)
+        .collect();
     let mut plan = SchedulePlan::default();
     for show in shows::schedules_due(ctx)? {
-        plan.due_ids.push(show.anilist_id);
         if shows::schedule_is_dated(ctx, &show)? {
+            if later.contains(&show.anilist_id)
+                && show
+                    .schedule_synced_at
+                    .is_some_and(|at| ctx.now.duration_since(at) < day)
+            {
+                continue;
+            }
             plan.windowed.push(show.anilist_id);
         } else {
             plan.full.push(show.anilist_id);
         }
+        plan.due_ids.push(show.anilist_id);
     }
     Ok(plan)
 }

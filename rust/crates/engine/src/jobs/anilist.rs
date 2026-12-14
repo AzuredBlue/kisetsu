@@ -34,7 +34,7 @@ struct Fetched {
     schedules: Schedules,
     /// The shows still owed their whole schedule; if AniList defers, they are left undated for
     /// the next pass.
-    owed: Vec<i64>,
+    owed: BTreeSet<i64>,
 }
 
 fn minutes(seconds: f64) -> i64 {
@@ -54,13 +54,25 @@ impl Jobs {
         }
         let interval =
             Duration::from_secs(u64::try_from(input.sync_minutes.max(1)).unwrap_or(1) * 60);
-        if startup && !input.monitored_ids.is_empty() {
+        let (requested, retry) = {
+            let state = locked(&self.state);
+            (state.sync_requested, state.schedule_retry.is_some())
+        };
+        if !requested && (startup || retry) && !input.monitored_ids.is_empty() {
             if let Some(ago) = input
                 .last_sync_ago
-                .filter(|ago| *ago < interval.as_secs_f64())
+                .filter(|ago| (0.0..interval.as_secs_f64()).contains(ago))
             {
                 self.engine.call(cycle::rollover)?;
                 let wait = secs(interval.as_secs_f64() - ago).max(SYNC_RETRY_FLOOR);
+                if retry {
+                    if !self.online(true) {
+                        return Ok(NETWORK_RETRY);
+                    }
+                    self.set_anilist(None, None);
+                    let plan = self.engine.call(|ctx| cycle::schedule_plan(ctx, &[]))?;
+                    return self.sync_schedules(wait, plan);
+                }
                 info!(
                     "AniList was synced {} min ago. Next sync in {} min.",
                     minutes(ago),
@@ -74,8 +86,15 @@ impl Jobs {
             self.engine.call(cycle::rollover)?;
             return Ok(NETWORK_RETRY);
         }
+        {
+            let mut state = locked(&self.state);
+            state.sync_requested = false;
+            state.schedule_retry = None;
+        }
         let monitored: HashSet<i64> = input.monitored_ids.iter().copied().collect();
-        let reuse = startup.then_some(LIST_REUSE_SECONDS);
+        // When qBittorrent is offline the initial list sync runs on its own timer.
+        let initial = startup || input.last_sync_ago.is_none();
+        let reuse = (initial && !requested).then_some(LIST_REUSE_SECONDS);
         let seasonal = match self.remote.seasonal(&input.username, &monitored, reuse) {
             Ok(seasonal) => seasonal,
             Err(AniListError::Deferred(deferral)) => {
@@ -94,13 +113,12 @@ impl Jobs {
         };
         self.set_anilist(None, None);
         let count = seasonal.len();
-        let applied = self
-            .engine
-            .call(move |ctx| cycle::apply_sync(ctx, &seasonal))?;
-        let wait = match self.refresh_schedules()? {
-            Some(retry) => retry.max(SYNC_RETRY_FLOOR),
-            None => interval,
-        };
+        let (applied, plan) = self.engine.call(move |ctx| {
+            let applied = cycle::apply_sync(ctx, &seasonal)?;
+            let plan = cycle::schedule_plan(ctx, if requested { &[] } else { &seasonal })?;
+            Ok((applied, plan))
+        })?;
+        let wait = self.sync_schedules(interval, plan)?;
         info!(
             "AniList synced: {count} shows. Next sync in {} min.",
             minutes(wait.as_secs_f64())
@@ -113,26 +131,46 @@ impl Jobs {
         Ok(wait)
     }
 
+    fn sync_schedules(&self, until_list: Duration, plan: cycle::SchedulePlan) -> Result<Duration> {
+        let (started, owed) = locked(&self.state)
+            .schedule_retry
+            .take()
+            .unwrap_or_else(|| (self.engine.now(), BTreeSet::new()));
+        let mut fetched = Fetched {
+            owed,
+            ..Fetched::default()
+        };
+        if let Some(retry) = self.refresh_due(plan, started, &mut fetched)? {
+            locked(&self.state).schedule_retry = Some((started, fetched.owed));
+            return Ok(retry.max(SYNC_RETRY_FLOOR).min(until_list));
+        }
+        Ok(until_list)
+    }
+
     /// Dates the episodes of the shows whose air times are old; returns the wait if AniList
     /// deferred part of it.
     pub(super) fn refresh_schedules(&self) -> Result<Option<Duration>> {
-        let plan = self.engine.call(|ctx| cycle::schedule_plan(ctx))?;
+        let plan = self.engine.call(|ctx| cycle::schedule_plan(ctx, &[]))?;
+        self.refresh_due(plan, self.engine.now(), &mut Fetched::default())
+    }
+
+    fn refresh_due(
+        &self,
+        plan: cycle::SchedulePlan,
+        started: Timestamp,
+        fetched: &mut Fetched,
+    ) -> Result<Option<Duration>> {
         if plan.due_ids.is_empty() {
             return Ok(None);
         }
-        let now = self.engine.now();
-        let mut fetched = Fetched::default();
         let mut deferral: Option<Deferral> = None;
-        match self.fetch_schedules(&plan, now, &mut fetched) {
+        match self.fetch_schedules(&plan, started, fetched) {
             Ok(()) => {}
             Err(Stop::Engine(error)) => return Err(error),
             Err(Stop::AniList(AniListError::Deferred(mut deferred))) => {
                 fetched
                     .schedules
                     .extend(std::mem::take(&mut deferred.partial));
-                for media_id in &fetched.owed {
-                    fetched.schedules.remove(media_id);
-                }
                 deferral = Some(deferred);
             }
             Err(Stop::AniList(error)) => {
@@ -142,7 +180,7 @@ impl Jobs {
         }
         if !fetched.schedules.is_empty() {
             let due_ids = plan.due_ids;
-            let schedules = fetched.schedules;
+            let schedules = std::mem::take(&mut fetched.schedules);
             self.engine
                 .call(move |ctx| cycle::apply_schedule_results(ctx, &due_ids, &schedules))?;
             self.poke_now(&["grab", "hunt"]);
@@ -161,7 +199,13 @@ impl Jobs {
         now: Timestamp,
         fetched: &mut Fetched,
     ) -> std::result::Result<(), Stop> {
-        let mut full = plan.full.clone();
+        fetched.owed.retain(|id| plan.full.contains(id));
+        let full: Vec<_> = plan
+            .full
+            .iter()
+            .copied()
+            .filter(|id| !fetched.owed.contains(id))
+            .collect();
         if !plan.windowed.is_empty() {
             let since = back(now, SCHEDULE_REFRESH_LOOKBACK);
             fetched
@@ -169,19 +213,34 @@ impl Jobs {
                 .extend(self.remote.upcoming_schedules(&plan.windowed, since)?);
         }
         if !full.is_empty() {
-            fetched.owed.clone_from(&full);
             let since = back(now, SCHEDULE_FULL_LOOKBACK);
-            let covering = self.remote.upcoming_schedules(&full, since)?;
-            let asked = std::mem::take(&mut full);
+            // Only completed filters appear in a partial response. Keep those that
+            // cover all aired episodes, and retry only what was missing.
+            let (covering, deferred) = match self.remote.upcoming_schedules(&full, since) {
+                Ok(covering) => (covering, None),
+                Err(AniListError::Deferred(mut d)) => (std::mem::take(&mut d.partial), Some(d)),
+                Err(error) => return Err(error.into()),
+            };
+            let asked: Vec<_> = full
+                .into_iter()
+                .filter(|id| deferred.is_none() || covering.contains_key(id))
+                .collect();
             let (uncovered, covering) = self.engine.call(move |ctx| {
                 let uncovered = cycle::uncovered(ctx, &asked, &covering)?;
                 Ok((uncovered, covering))
             })?;
-            fetched.schedules.extend(covering);
-            full = uncovered;
-            fetched.owed.clone_from(&full);
+            fetched.owed.extend(uncovered);
+            fetched.schedules.extend(
+                covering
+                    .into_iter()
+                    .filter(|(id, _)| !fetched.owed.contains(id)),
+            );
+            if let Some(d) = deferred {
+                return Err(AniListError::Deferred(d).into());
+            }
         }
-        if !full.is_empty() {
+        if !fetched.owed.is_empty() {
+            let full: Vec<_> = fetched.owed.iter().copied().collect();
             fetched
                 .schedules
                 .extend(self.remote.media_schedules(&full)?);
@@ -193,4 +252,101 @@ impl Jobs {
 
 fn back(from: Timestamp, by: SignedDuration) -> Timestamp {
     from.saturating_sub(by).unwrap_or(from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kisetsu_clients::anilist::{ListEntry, MediaStatus};
+    use kisetsu_db::schema::Episode;
+    use kisetsu_services::fakes::{AniListCall, START, anilist_show};
+
+    use crate::testing::Env;
+
+    #[test]
+    fn a_large_first_sync_fetches_full_histories_only_for_shows_that_need_them() {
+        let env = Env::new();
+        env.change_settings(|settings| settings.delete_watched = true);
+        env.engine
+            .call(|ctx| {
+                kisetsu_services::shows::pause_all(ctx)?;
+                kisetsu_services::context::set_state(
+                    ctx.conn,
+                    kisetsu_services::context::SETUP_REVIEW_KEY,
+                    "1",
+                )
+            })
+            .unwrap();
+        env.add_feed("Fixture", "https://nyaa.si/?page=rss&c=1_2&f=0");
+        let next = START.checked_add(SignedDuration::from_hours(48)).unwrap();
+        for id in 1..=240 {
+            let title = format!("Synthetic {id}");
+            let source = anilist_show(id, &title);
+            let entry = match id {
+                1..=120 => ListEntry {
+                    status: MediaStatus::NotYetReleased,
+                    total_episodes: Some(12),
+                    ..source
+                },
+                121..=200 => {
+                    let week = SignedDuration::from_hours(168);
+                    env.anilist()
+                        .set_schedule(id, next.checked_sub(week * 68).unwrap(), 70, week);
+                    ListEntry {
+                        total_episodes: Some(70),
+                        progress: Some(68),
+                        next_airing_episode: Some(69),
+                        next_airing_at: Some(next),
+                        ..source
+                    }
+                }
+                _ => ListEntry {
+                    status: MediaStatus::NotYetReleased,
+                    total_episodes: Some(1),
+                    next_airing_episode: Some(1),
+                    next_airing_at: Some(next),
+                    ..source
+                },
+            };
+            env.anilist().shows.push(entry);
+        }
+
+        env.jobs.startup().unwrap();
+        let progress = env.jobs.setup_progress().unwrap();
+        assert!(progress.done);
+        assert_eq!((progress.searched, progress.total), (240, 240));
+        assert!(env.show(121).paused);
+        assert_eq!(env.feeds().fetched().len(), 1);
+        assert_eq!(env.remote.searches_begun(), 0);
+        let calls = env.anilist().calls();
+        let upcoming: Vec<_> = calls
+            .iter()
+            .filter_map(|call| match call {
+                AniListCall::FetchUpcomingAiringSchedules(ids) => Some(ids.len()),
+                _ => None,
+            })
+            .collect();
+        let full: usize = locked(&env.remote.media_calls).iter().map(Vec::len).sum();
+        println!("upcoming batch sizes {upcoming:?}, full schedule IDs {full}");
+        assert_eq!(full, 80);
+        assert_eq!(upcoming, [200]);
+        let movie = env.show(201);
+        let series = env.show(121);
+        env.engine
+            .read(move |ctx| {
+                let air_at = |show_id, number| -> kisetsu_services::Result<_> {
+                    Ok(Episode::find(
+                        ctx.conn,
+                        "WHERE show_id = ? AND number = ?",
+                        (show_id, number),
+                    )?
+                    .and_then(|episode| episode.air_at))
+                };
+                assert_eq!(air_at(movie.id, 1)?, Some(next));
+                assert!(air_at(series.id, 1)?.is_some());
+                assert!(air_at(series.id, 70)?.is_some());
+                Ok(())
+            })
+            .unwrap();
+    }
 }

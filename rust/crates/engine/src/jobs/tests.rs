@@ -531,7 +531,20 @@ fn shows_owed_a_full_schedule_when_anilist_defers_it_are_fetched_on_the_next_pas
         Duration::from_secs(30)
     );
     env.advance(SignedDuration::from_secs(60));
-    env.jobs.refresh_schedules().unwrap();
+    assert_eq!(
+        env.jobs.sync_anilist(false).unwrap(),
+        Duration::from_secs(359 * 60)
+    );
+    assert_eq!(seasonal_fetches(&env), 1);
+    assert_eq!(
+        env.anilist()
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, AniListCall::FetchUpcomingAiringSchedules(_)))
+            .count(),
+        1
+    );
+    assert_eq!(env.jobs.health().anilist_retry_in, None);
     assert_eq!(env.remote.media_calls.lock().unwrap().len(), 2);
     let undated = env
         .engine
@@ -544,6 +557,80 @@ fn shows_owed_a_full_schedule_when_anilist_defers_it_are_fetched_on_the_next_pas
         })
         .unwrap();
     assert_eq!(undated, 0);
+}
+
+#[test]
+fn a_partial_schedule_keeps_completed_shows_and_retries_only_the_gaps() {
+    let env = Env::new();
+    for id in 1..=3 {
+        env.anilist().shows.push(ListEntry {
+            next_airing_episode: Some(2),
+            next_airing_at: Some(at(START, DAY * 7)),
+            ..anilist_show(id, &format!("Series {id}"))
+        });
+        env.anilist().set_schedule(id, START, 1, DAY * 7);
+    }
+    let AniListError::Deferred(mut partial) = deferral(60.0) else {
+        unreachable!()
+    };
+    partial
+        .partial
+        .insert(1, env.anilist().schedules[&1].clone());
+    partial.partial.insert(2, Vec::new());
+    locked(&env.remote.upcoming_deferrals).push_back(AniListError::Deferred(partial));
+    env.jobs.sync_anilist(false).unwrap();
+    assert!(env.show(1).schedule_synced_at.is_some());
+    assert!(env.show(2).schedule_synced_at.is_none());
+    assert!(env.show(3).schedule_synced_at.is_none());
+    env.advance(SignedDuration::from_mins(1));
+    env.jobs.sync_anilist(false).unwrap();
+    assert_eq!(seasonal_fetches(&env), 1);
+    assert!(
+        env.anilist()
+            .calls()
+            .contains(&AniListCall::FetchUpcomingAiringSchedules(vec![3]))
+    );
+    assert_eq!(*locked(&env.remote.media_calls), [vec![2]]);
+    for id in 1..=3 {
+        assert!(env.show(id).schedule_synced_at.is_some());
+    }
+}
+
+#[test]
+fn a_weekly_show_with_known_dates_checks_the_full_calendar_once_a_day() {
+    let env = Env::new();
+    airing(&env, 3);
+    env.jobs.sync_anilist(false).unwrap();
+    for _ in 0..4 {
+        env.advance(SignedDuration::from_secs(6 * 3600 + 1));
+        env.jobs.sync_anilist(false).unwrap();
+    }
+    let upcoming = || {
+        env.anilist()
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, AniListCall::FetchUpcomingAiringSchedules(_)))
+            .count()
+    };
+    assert_eq!(seasonal_fetches(&env), 5);
+    assert_eq!(upcoming(), 2);
+    env.advance(SignedDuration::from_hours(7));
+    let sooner = at(env.engine.now(), SignedDuration::from_hours(3));
+    env.anilist().shows[0].next_airing_at = Some(sooner);
+    env.jobs.sync_anilist(false).unwrap();
+    assert_eq!(upcoming(), 3);
+    assert_eq!(env.show(1).next_airing_at, Some(sooner));
+}
+
+#[test]
+fn a_manual_refresh_during_a_schedule_retry_still_reads_the_list() {
+    let env = Env::new();
+    airing(&env, 1);
+    locked(&env.remote.upcoming_deferrals).push_back(deferral(60.0));
+    env.jobs.sync_anilist(false).unwrap();
+    env.jobs.poke("sync_anilist", Duration::ZERO);
+    env.jobs.sync_anilist(false).unwrap();
+    assert_eq!(seasonal_fetches(&env), 2);
 }
 
 // -- downloads --
@@ -1007,6 +1094,10 @@ fn the_subsplease_schedule_is_read_once_and_only_with_a_subsplease_feed() {
     env.jobs.read_schedule().unwrap();
     assert_eq!(env.remote.schedule_reads.load(Ordering::SeqCst), 0);
     env.add_feed("SubsPlease", SUBSPLEASE);
+    env.jobs.read_schedule().unwrap();
+    assert_eq!(env.remote.schedule_reads.load(Ordering::SeqCst), 0);
+    airing(&env, 1);
+    env.jobs.sync_anilist(false).unwrap();
     env.jobs.read_schedule().unwrap();
     env.jobs.read_schedule().unwrap();
     assert_eq!(env.remote.schedule_reads.load(Ordering::SeqCst), 1);

@@ -87,7 +87,6 @@ pub struct MatcherSet {
 pub struct SearchRecord {
     /// What the search asked: the terms, the feeds and the episodes.
     pub signature: u64,
-    pub at: Timestamp,
     pub episodes: BTreeSet<i64>,
     /// How many searches in a row found nothing.
     pub fruitless: u32,

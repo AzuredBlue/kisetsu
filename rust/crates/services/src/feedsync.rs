@@ -28,6 +28,9 @@ const LATE_READ_EVERY: SignedDuration = SignedDuration::from_hours(1);
 /// since a read is stamped a little after the routine read was planned; a feed the hunt read more
 /// recently than that is left to it.
 const READ_SLACK: SignedDuration = SignedDuration::from_mins(2);
+/// Startup and show imports can reuse a successful read this fresh. The shortest hunt interval
+/// is one minute, so a feed due for a hunt is never considered fresh here.
+const RECENT_READ: SignedDuration = SignedDuration::from_mins(1);
 /// How many of a read's titles are looked up before it is called a gap.
 const GAP_TITLES_CHECKED: usize = 500;
 
@@ -186,12 +189,35 @@ pub fn next_read_at(ctx: &Context<'_>, interval: SignedDuration) -> Result<Optio
     Ok(times.into_iter().min().map(|first| first.max(ctx.now)))
 }
 
-/// The feeds to read now, in priority order: those a show needs, and the rest once they have
-/// been idle long enough.
-pub fn plan_fetch(ctx: &Context<'_>, everything: bool) -> Result<Vec<FeedRef>> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReadMode {
+    Routine,
+    StartupOrImport,
+    Manual,
+}
+
+/// The feeds to read now, in priority order.
+pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
     let all_feeds = Feed::select(ctx.conn, "ORDER BY priority, id", [])?;
-    if everything {
-        return Ok(all_feeds.iter().map(FeedRef::from).collect());
+    match mode {
+        ReadMode::Manual => return Ok(all_feeds.iter().map(FeedRef::from).collect()),
+        ReadMode::StartupOrImport => {
+            return Ok(all_feeds
+                .iter()
+                .filter(|feed| {
+                    // A URL edit clears last_fetch_at. A failed read must not count as fresh.
+                    !feed.last_fetch_at.is_some_and(|read| {
+                        let age = ctx.now.duration_since(read);
+                        feed.last_ok_at == Some(read)
+                            && feed.failing_since.is_none()
+                            && age >= SignedDuration::ZERO
+                            && age < RECENT_READ
+                    })
+                })
+                .map(FeedRef::from)
+                .collect());
+        }
+        ReadMode::Routine => {}
     }
     let needed = needed(ctx, &all_feeds)?;
     let idle = idle_read(ctx, &all_feeds)?;
@@ -205,7 +231,7 @@ pub fn plan_fetch(ctx: &Context<'_>, everything: bool) -> Result<Vec<FeedRef>> {
             let since = ctx.now.duration_since(read);
             needed
                 .get(&id)
-                .is_some_and(|every| since >= *every - READ_SLACK)
+                .is_some_and(|every| since >= (*every - READ_SLACK).max(RECENT_READ))
                 || (idle.contains(&id) && since >= IDLE_FEED_REFRESH)
         })
         .map(FeedRef::from)

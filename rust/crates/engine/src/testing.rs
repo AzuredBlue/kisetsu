@@ -162,6 +162,7 @@ pub struct FakeRemote {
     pub read_time: Mutex<Duration>,
     /// What the next asks for whole schedules fail with, in turn, before they are answered.
     pub media_deferrals: Mutex<VecDeque<AniListError>>,
+    pub upcoming_deferrals: Mutex<VecDeque<AniListError>>,
     /// The shows each ask for whole schedules named.
     pub media_calls: Mutex<Vec<Vec<i64>>>,
     /// Makes each search wait until this many are in flight, or give up after a few seconds.
@@ -225,6 +226,7 @@ impl FakeRemote {
             hues_fail: AtomicBool::new(false),
             read_time: Mutex::new(Duration::ZERO),
             media_deferrals: Mutex::new(VecDeque::new()),
+            upcoming_deferrals: Mutex::new(VecDeque::new()),
             media_calls: Mutex::new(Vec::new()),
             search_meeting: AtomicUsize::new(0),
             search_rate_limited: AtomicBool::new(false),
@@ -320,6 +322,9 @@ impl Remote for FakeRemote {
         media_ids: &[i64],
         since: Timestamp,
     ) -> Result<Schedules, AniListError> {
+        if let Some(error) = locked(&self.upcoming_deferrals).pop_front() {
+            return Err(error);
+        }
         locked(&self.anilist).fetch_upcoming_airing_schedules(media_ids, since)
     }
 

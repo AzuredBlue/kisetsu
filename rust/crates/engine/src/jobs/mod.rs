@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jiff::{SignedDuration, Timestamp};
+pub use kisetsu_clients::anilist::LIST_REUSE_SECONDS;
 use kisetsu_clients::qbittorrent::QbitError;
 use kisetsu_clients::rss::Backoff;
 use kisetsu_clients::sites::Grouping;
@@ -48,9 +49,6 @@ const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 /// Well before a whole interval, or a machine restarted every day would never get to it.
 const HOUSEKEEPING_FIRST: Duration = Duration::from_secs(3600);
 const HUNT_IDLE_MAX: Duration = Duration::from_secs(3600);
-/// The list the setup check fetched is taken by the sync that follows within this time, instead of
-/// asking again.
-pub const LIST_REUSE_SECONDS: f64 = 120.0;
 /// A burst of pokes (a search finishing every second or so) runs the job at most once in this
 /// time; a lone poke runs it at once.
 const BURST_GAP: Duration = Duration::from_secs(1);
@@ -103,6 +101,10 @@ struct State {
     backfill_requests: BTreeSet<i64>,
     backfill_all: bool,
     refresh_all: bool,
+    /// A user or settings change requested a fresh list, even during a schedule retry.
+    sync_requested: bool,
+    /// Original query time and IDs already known to need full history during a retry.
+    schedule_retry: Option<(Timestamp, BTreeSet<i64>)>,
     /// When the hunt will next read a feed (`None`: nothing is due to air), for the UI's countdown.
     hunt_read_at: Option<Timestamp>,
     /// Set once startup found qBittorrent away and handed AniList and the feeds to their own timers.
@@ -211,6 +213,8 @@ impl Jobs {
                 backfill_requests: BTreeSet::new(),
                 backfill_all: false,
                 refresh_all: false,
+                sync_requested: false,
+                schedule_retry: None,
                 hunt_read_at: None,
                 offline_started: false,
                 network_down: false,
@@ -308,6 +312,8 @@ impl Jobs {
             state.backfill_requests.clear();
             state.backfill_all = false;
             state.refresh_all = false;
+            state.sync_requested = false;
+            state.schedule_retry = None;
             state.hunt_read_at = None;
             state.offline_started = false;
             state.network_down = false;
@@ -324,6 +330,9 @@ impl Jobs {
 
     /// Runs the job soon.
     pub fn poke(&self, name: &str, delay: Duration) {
+        if name == "sync_anilist" {
+            locked(&self.state).sync_requested = true;
+        }
         self.scheduler.poke(name, delay);
     }
 

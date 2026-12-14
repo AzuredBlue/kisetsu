@@ -8,7 +8,7 @@ use std::thread;
 use kisetsu_clients::sites::Grouping;
 use kisetsu_db::schema::Show;
 use kisetsu_domain::matcher::Matcher;
-use kisetsu_services::backfill::{self, Due, DueOptions, Searched};
+use kisetsu_services::backfill::{self, Due, DueOptions, SharedSearch};
 use kisetsu_services::context::{Context, get_state, set_state, setup_reviewing};
 use tracing::{debug, warn};
 
@@ -36,7 +36,7 @@ fn followed_count(ctx: &mut Context<'_>) -> kisetsu_services::Result<usize> {
 #[derive(Default)]
 struct Run {
     /// What a search shared by several shows already found for each.
-    shared: HashMap<i64, Searched>,
+    shared: HashMap<i64, SharedSearch>,
     /// Why a site cut the searches short; the shows not yet started are then left alone.
     stopped: Option<String>,
     added: usize,
@@ -106,10 +106,9 @@ impl Jobs {
             .schedule_at
             .is_some_and(|at| now.duration_since(at) < SCHEDULE_KEEP);
         if fresh
-            || self
+            || !self
                 .engine
-                .read(|ctx| backfill::subsplease_feeds(ctx))?
-                .is_empty()
+                .read(|ctx| backfill::needs_subsplease_schedule(ctx))?
         {
             return Ok(());
         }
@@ -265,16 +264,14 @@ impl Jobs {
             return Ok(());
         };
         let shared = locked(run).shared.remove(&show_id);
-        let found = match shared {
-            Some(found) => found,
-            None => {
-                let now = self.engine.now();
-                let searcher = RemoteSearch(self.remote.as_ref());
-                self.with_grouping(|grouping| {
-                    backfill::search(item, &matcher, now, &searcher, !exhaustive, Some(grouping))
-                })
+        let now = self.engine.now();
+        let searcher = RemoteSearch(self.remote.as_ref());
+        let found = self.with_grouping(|grouping| match shared {
+            Some(shared) => {
+                backfill::search_after_shared(item, &matcher, now, &searcher, grouping, shared)
             }
-        };
+            None => backfill::search(item, &matcher, now, &searcher, !exhaustive, Some(grouping)),
+        });
         let stopped = found.stopped.clone();
         let (stored, kept) = (item.clone(), found);
         let added = self
@@ -374,5 +371,195 @@ impl Jobs {
             .call(move |ctx| set_state(ctx.conn, GROUPING_KEY, &stored))?;
         locked(&self.state).grouping_kept = Some(kept);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kisetsu_services::fakes::{START, anilist_show, article};
+    use kisetsu_services::shows::show_from_entry;
+
+    use super::*;
+    use crate::testing::Env;
+
+    const NYAA: &str = "https://nyaa.si/?page=rss&c=1_2&f=0";
+
+    fn fixture_name(number: u8) -> String {
+        let a = char::from(b'A' + number / 26);
+        let b = char::from(b'A' + number % 26);
+        format!("Lantern Chronicle {a}{b}")
+    }
+
+    fn watchlist(env: &Env, count: u8) {
+        env.engine
+            .call(move |ctx| {
+                for number in 0..count {
+                    let mut entry = anilist_show(i64::from(number) + 1, &fixture_name(number));
+                    if number == 0 {
+                        entry.aliases.push("Aperture Catalyst".to_owned());
+                    }
+                    let show_id = show_from_entry(&entry, false).insert(ctx.conn)?;
+                    ctx.conn.execute(
+                        "INSERT INTO episodes(show_id, number, air_at, schedule_state, status, attempts)
+                         VALUES (?, 1, '2026-09-25 00:00:00', 'AIRED', 'MISSED', 0)",
+                        [show_id],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn complete_shared_searches_cover_a_large_new_watchlist_without_repeat_queries() {
+        let env = Env::new();
+        env.add_feed("Nyaa", NYAA);
+        watchlist(&env, 128);
+        env.jobs
+            .with_grouping(|grouping| grouping.saw("nyaa.si", 75));
+        let found = (0..8)
+            .map(|number| {
+                article(
+                    &format!("[Fixture] {} - 01 (1080p)", fixture_name(number)),
+                    Some(START),
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        env.feeds().searchable.insert(NYAA.to_owned(), found);
+        env.jobs.backfill().unwrap();
+        let queries = env.remote.searches_begun();
+        eprintln!("128-show first pass made {queries} site searches");
+        let stored = env
+            .engine
+            .read(|ctx| {
+                Ok(ctx
+                    .conn
+                    .query_row("SELECT COUNT(*) FROM feed_items", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?)
+            })
+            .unwrap();
+        assert_eq!(stored, 8);
+        assert_eq!(queries, 9);
+    }
+
+    #[test]
+    fn empty_search_backoff_survives_a_restart_and_manual_search_bypasses_it() {
+        let env = Env::new();
+        env.add_feed("Nyaa", NYAA);
+        env.feeds().searchable.insert(NYAA.to_owned(), Vec::new());
+        watchlist(&env, 2);
+        // Skip the first fixture's alternate title so each search needs one request.
+        let mut show = env.show(1);
+        env.engine
+            .call(move |ctx| {
+                show.paused = true;
+                show.update(ctx.conn)?;
+                Ok(())
+            })
+            .unwrap();
+        let mut jobs = Arc::clone(&env.jobs);
+        for pass in 0..=28 {
+            if pass == 12 {
+                env.engine
+                    .call(|ctx| {
+                        *ctx.caches = Default::default();
+                        Ok(())
+                    })
+                    .unwrap();
+                jobs = Jobs::new(
+                    env.engine.clone(),
+                    env.scheduler.clone(),
+                    env.remote.clone(),
+                );
+            }
+            jobs.backfill().unwrap();
+            env.advance(SignedDuration::from_hours(6));
+        }
+        let queries = env.remote.searches_begun();
+        eprintln!("seven days with a restart made {queries} site searches");
+        assert_eq!(queries, 5, "searched {queries} times in one week");
+        jobs.search_older(env.show(2).id.unwrap()).unwrap();
+        assert_eq!(env.remote.searches_begun(), queries + 1);
+    }
+
+    #[test]
+    fn a_complete_shared_page_keeps_its_matches_and_asks_lower_feeds_for_the_rest() {
+        const LOWER: &str = "https://nyaa.si/?page=rss&c=1_2&f=1";
+        let env = Env::new();
+        env.add_feed("Higher", NYAA);
+        env.add_feed("Lower", LOWER);
+        watchlist(&env, 2);
+        env.engine
+            .call(|ctx| {
+                ctx.conn.execute_batch(
+                    "INSERT INTO episodes(show_id, number, air_at, schedule_state, status, attempts)
+                     VALUES (1, 2, '2026-10-01 00:00:00', 'AIRED', 'MISSED', 0)",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        env.jobs.with_grouping(|grouping| {
+            grouping.saw("nyaa.si", 75);
+            grouping.record("nyaa.si", true);
+        });
+        let release = |name: &str, number| {
+            article(
+                &format!("[Fixture] {name} - {number:02} (1080p)"),
+                Some(START),
+                None,
+                None,
+                None,
+            )
+        };
+        env.feeds().searchable.insert(
+            NYAA.to_owned(),
+            vec![
+                release("Aperture Catalyst", 1),
+                release(&fixture_name(1), 1),
+            ],
+        );
+        env.feeds()
+            .searchable
+            .insert(LOWER.to_owned(), vec![release(&fixture_name(0), 2)]);
+        env.jobs.backfill().unwrap();
+        let searches = env.feeds().searched();
+        assert_eq!(searches.len(), 2, "{searches:?}");
+        assert_eq!(searches[0].0, NYAA);
+        assert!(searches[0].1.contains("Aperture Catalyst"));
+        assert_eq!(searches[1].0, LOWER);
+        let count = env
+            .engine
+            .read(|ctx| {
+                Ok(ctx
+                    .conn
+                    .query_row("SELECT COUNT(*) FROM feed_items", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?)
+            })
+            .unwrap();
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn a_failed_search_does_not_count_as_an_empty_result() {
+        let env = Env::new();
+        env.add_feed("Nyaa", NYAA);
+        watchlist(&env, 1);
+        env.feeds().searchable.insert(NYAA.to_owned(), Vec::new());
+        env.feeds().fail(NYAA, "offline");
+        env.jobs.backfill().unwrap();
+        let failed = env.remote.searches_begun();
+        assert!(failed > 0);
+
+        env.feeds().errors.remove(NYAA);
+        env.jobs.backfill().unwrap();
+        let answered = env.remote.searches_begun();
+        assert_eq!(answered, 2 * failed);
+        env.jobs.backfill().unwrap();
+        assert_eq!(env.remote.searches_begun(), answered);
     }
 }
