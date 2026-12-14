@@ -195,7 +195,15 @@ pub fn decide<'a>(
     (matched, name)
 }
 
-/// `decide` for a release whose publish date is known.
+/// Whether a title matches on its own or needs its publish date to identify the cour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatedMatch {
+    Title,
+    Schedule,
+    Rejected,
+}
+
+/// Decides whether a release matches, allowing its publish date to identify the cour.
 ///
 /// A show whose aliases name an arc ("2nd & 3rd STAGE") refuses releases that carry no arc
 /// marker, but groups usually do not write one for a split entry. A release published right
@@ -203,43 +211,24 @@ pub fn decide<'a>(
 /// cannot tell us but the date can; `on_schedule(raw_episode)` says so, and the release is
 /// then accepted without the marker. A release that names a different arc, has no date or
 /// falls outside the schedule stays refused.
-pub fn decide_dated<'a>(
+pub fn decide_dated(
     matcher: &Matcher,
-    release: &'a ParsedRelease,
+    release: &ParsedRelease,
     mut on_schedule: impl FnMut(i64) -> bool,
-) -> (bool, Cow<'a, str>) {
-    let (matched, name) = decide(matcher, release, false);
-    if matched {
-        return (matched, name);
+) -> DatedMatch {
+    if decide(matcher, release, false).0 {
+        return DatedMatch::Title;
     }
     let on_its_schedule = release.episode.filter(|&raw| raw > 0).is_some_and(|raw| {
         alias_arc_requirement(&matcher.aliases).is_some()
             && release_arc_qualifier(&release.raw_title).is_none()
             && on_schedule(raw)
     });
-    if on_its_schedule {
-        decide(matcher, release, true)
+    if on_its_schedule && decide(matcher, release, true).0 {
+        DatedMatch::Schedule
     } else {
-        (matched, name)
+        DatedMatch::Rejected
     }
-}
-
-/// The highest episode number among the show's matching releases in a feed.
-pub fn newest_raw_episode<'a>(
-    matcher: &Matcher,
-    releases: impl IntoIterator<Item = &'a ParsedRelease>,
-) -> Option<i64> {
-    let mut newest = None;
-    for release in releases {
-        if release.raw_title.is_empty() {
-            continue;
-        }
-        let (matched, _) = decide(matcher, release, false);
-        if let Some(raw) = release.episode.filter(|&raw| matched && raw > 0) {
-            newest = newest.max(Some(raw));
-        }
-    }
-    newest
 }
 
 /// Changes whenever a show is added or removed, or its aliases or learned name change.
@@ -516,18 +505,22 @@ mod tests {
     fn a_split_entry_accepts_either_named_stage_or_an_unmarked_release_on_schedule() {
         let aliases = ["Racing 2nd & 3rd STAGE".to_owned(), "Racing".to_owned()];
         let matcher = build_matcher(&aliases, None, 1080);
-        for (title, marked, on_schedule) in [
-            ("Racing 1st Stage - 01", false, false),
-            ("Racing 2nd Stage - 01", true, true),
-            ("Racing ３rd Stage - 01", true, true),
-            ("Racing - 01", false, true),
+        for (title, matched) in [
+            ("Racing 1st Stage - 01", DatedMatch::Rejected),
+            ("Racing 2nd Stage - 01", DatedMatch::Title),
+            ("Racing ３rd Stage - 01", DatedMatch::Title),
+            ("Racing - 01", DatedMatch::Schedule),
         ] {
             let release = parse_release_title(title);
             assert!(broad_match(&matcher, &release), "{title}");
-            assert_eq!(decide(&matcher, &release, false).0, marked, "{title}");
             assert_eq!(
-                decide_dated(&matcher, &release, |_| true).0,
-                on_schedule,
+                decide(&matcher, &release, false).0,
+                matched == DatedMatch::Title,
+                "{title}"
+            );
+            assert_eq!(
+                decide_dated(&matcher, &release, |_| true),
+                matched,
                 "{title}"
             );
         }

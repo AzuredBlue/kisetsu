@@ -12,12 +12,12 @@ use kisetsu_db::schema::{
 };
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::matcher::{
-    Matcher, broad_match, build_matcher, decide_dated, narrow_to_feed, newest_raw_episode,
+    DatedMatch, Matcher, broad_match, build_matcher, decide_dated, narrow_to_feed,
 };
 use kisetsu_domain::numbering::{LedgerRow, SeasonFacts, inferred_offset, rebase_plan};
 use kisetsu_domain::parsing::{
-    ParsedRelease, episode_pair, is_batch, names_something_else, parse_release_title,
-    release_resolution, resolution_rank, season_conflict, strip_batch,
+    episode_pair, is_batch, names_something_else, parse_release_title, release_resolution,
+    resolution_rank, season_conflict, strip_batch,
 };
 use kisetsu_domain::schedule::{
     RELEASE_HOLDING, ShowFacts, air_horizon, date_mapped_episode, is_dated, latest_aired,
@@ -284,32 +284,38 @@ pub fn resolve(
     };
     let matcher = narrowed_for(base, show, state, feed);
     let items = items_of(ctx, show, feed)?;
-    let parsed: Vec<ParsedRelease> = items
+    let tolerance = ctx.tolerance_hours();
+    let mut newest_raw = None;
+    let parsed: Vec<_> = items
         .iter()
-        .map(|item| parse_release_title(&item.title))
+        .map(|item| {
+            let parsed = parse_release_title(&item.title);
+            let matched = decide_dated(&matcher, &parsed, |_| {
+                item.published_at.is_some_and(|published| {
+                    date_mapped_episode(&state.air_times, published, state.target_count, tolerance)
+                        .is_some()
+                })
+            });
+            // Releases identified only by their dates cannot establish the feed's newest number.
+            if matched == DatedMatch::Title && !parsed.raw_title.is_empty() {
+                newest_raw = newest_raw.max(parsed.episode.filter(|&raw| raw > 0));
+            }
+            (parsed, matched)
+        })
         .collect();
-    let newest_raw = newest_raw_episode(&matcher, &parsed);
     let offset = offset_of(ctx, show, feed)?.map(|row| row.offset);
     let mut names = show.effective_aliases();
     names.extend(show.learned_name.clone());
-    let tolerance = ctx.tolerance_hours();
     let mut resolved = Vec::new();
     let mut best: BTreeMap<i64, i64> = BTreeMap::new();
 
-    for (item, parsed) in items.iter().zip(&parsed) {
+    for (item, (parsed, matched)) in items.iter().zip(&parsed) {
         let mut turn_down = |reason: String| {
             if let Some(rejected) = options.rejected.as_deref_mut() {
                 rejected.push((item.clone(), reason));
             }
         };
-        let on_schedule = |_raw: i64| {
-            item.published_at.is_some_and(|published| {
-                date_mapped_episode(&state.air_times, published, state.target_count, tolerance)
-                    .is_some()
-            })
-        };
-        let (matched, _) = decide_dated(&matcher, parsed, on_schedule);
-        if !matched {
+        if *matched == DatedMatch::Rejected {
             turn_down(why_not_matched(ctx, &matcher, &item.title));
             continue;
         }
@@ -1104,7 +1110,7 @@ mod tests {
 
     use super::*;
     use crate::context::Caches;
-    use crate::fakes::{CountedTags, FakeClock, FakeQbit, START};
+    use crate::fakes::{CountedTags, FakeClock, FakeQbit, START, article};
 
     fn show() -> Show {
         Show {
@@ -1145,6 +1151,73 @@ mod tests {
             watched: None,
             watched_applied: None,
         }
+    }
+
+    #[test]
+    fn a_release_accepted_by_date_does_not_anchor_absolute_numbering() {
+        let conn = store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let feed = feeds::add_feed(&mut ctx, "Fixture", "https://fixture.test/rss", None).unwrap();
+        let mut show = show();
+        show.total_episodes = Some(2);
+        show.title_english = Some("Racing 2nd & 3rd STAGE".to_owned());
+        show.aliases_json = r#"["Racing 2nd & 3rd STAGE","Racing"]"#.to_owned();
+        show.id = Some(show.insert(&conn).unwrap());
+        let first = START.checked_sub(168.hours()).unwrap();
+        let episodes = crate::shows::ensure_episodes(&ctx, &show).unwrap();
+        for (mut episode, air_at) in episodes.into_iter().zip([first, START]) {
+            episode.air_at = Some(air_at);
+            episode.schedule_state = ScheduleState::Aired;
+            episode.update(&conn).unwrap();
+        }
+        let items = [
+            ("[G] Racing 2nd Stage - 45 [1080p]", None),
+            ("[G] Racing 2nd Stage - 46 [1080p]", None),
+            ("[G] Racing - 80v2 [1080p]", Some(first)),
+            ("[G] Racing - 81 [1080p]", None),
+            ("[G] Racing 1st Stage - 82 [1080p]", Some(first)),
+        ];
+        for (title, published_at) in items {
+            let item = ingest::new_item(
+                &feed,
+                &article(title, published_at, None, None, None),
+                START,
+            );
+            FeedItemMatch {
+                item_id: item.insert(&conn).unwrap(),
+                show_id: show.id.unwrap(),
+            }
+            .insert(&conn)
+            .unwrap();
+        }
+        let facts = facts_for(&ctx, std::slice::from_ref(&show))
+            .unwrap()
+            .remove(0);
+        let mut state = show_state(&ctx, &show, &facts).unwrap();
+        let mut dated = Vec::new();
+        let mut rejected = Vec::new();
+        let (resolved, best) = resolve(
+            &mut ctx,
+            &show,
+            &mut state,
+            &feed,
+            ResolveOptions {
+                rejected: Some(&mut rejected),
+                dated: Some(&mut dated),
+                ..ResolveOptions::default()
+            },
+        )
+        .unwrap();
+        let mapped: BTreeMap<_, _> = resolved
+            .iter()
+            .map(|release| (release.raw, release.number))
+            .collect();
+        assert_eq!(mapped, BTreeMap::from([(45, 1), (46, 2), (80, 1)]));
+        assert_eq!(best, BTreeMap::from([(1, 2), (2, 1)]));
+        assert_eq!(dated.len(), 1);
+        assert_eq!(dated[0].title, items[2].0);
+        assert_eq!(rejected.len(), 2);
     }
 
     // A grab changes the show (the feed lock, its series tag) and the episode inside the
