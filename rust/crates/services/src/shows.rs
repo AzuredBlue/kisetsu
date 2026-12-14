@@ -471,6 +471,16 @@ pub fn delete_show(
         }
         None => {}
     }
+    // SQLite can give the next show the same id.
+    if let Some(id) = show.id {
+        ctx.caches.held.remove(&id);
+        ctx.caches.misplaced.remove(&id);
+        ctx.caches.searched.remove(&id);
+        ctx.caches.off_schedule.remove(&id);
+        ctx.caches.schedule_names.remove(&id);
+        ctx.caches.skipped.remove(&id);
+        ctx.caches.carried.remove(&id);
+    }
     ctx.caches.matchers = None;
     ctx.emit(&["shows", "history"]);
     Ok(hashes.len())
@@ -945,4 +955,30 @@ pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<
         None => {}
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Caches;
+    use crate::fakes::{START, anilist_show};
+
+    #[test]
+    fn a_reused_show_id_does_not_inherit_the_previous_shows_hold() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let mut first = show_from_entry(&anilist_show(1, "First"), false);
+        let id = first.insert(&conn).unwrap();
+        first.id = Some(id);
+        library::hold(&mut ctx, id);
+        ctx.caches.carried.insert(id, false);
+        delete_show(&mut ctx, &mut first, "Removed", Delete::default()).unwrap();
+        let next = show_from_entry(&anilist_show(2, "Next"), false)
+            .insert(&conn)
+            .unwrap();
+        assert_eq!(next, id);
+        assert!(!library::held_ids(&ctx).contains(&next));
+        assert!(!ctx.caches.carried.contains_key(&next));
+    }
 }

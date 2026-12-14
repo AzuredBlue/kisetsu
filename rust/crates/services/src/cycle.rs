@@ -217,17 +217,7 @@ pub fn settle_cycle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled
 ///
 /// Unmatched shows are held, so the top feed is not grabbed from and locked before a search has
 /// run.
-pub fn lock_saved_files(ctx: &mut Context<'_>) -> Result<(usize, Vec<i64>)> {
-    let locked = adoption::lock_from_saved_files(ctx)?;
-    let unmatched = adoption::unmatched_saved_files(ctx)?;
-    for show in &unmatched {
-        library::hold(ctx, show.id.unwrap_or_default());
-    }
-    Ok((
-        locked.len(),
-        unmatched.iter().filter_map(|show| show.id).collect(),
-    ))
-}
+pub use adoption::lock_from_saved_files as lock_saved_files;
 
 pub fn release_hold(ctx: &mut Context<'_>, show_ids: &[i64]) {
     for show_id in show_ids {

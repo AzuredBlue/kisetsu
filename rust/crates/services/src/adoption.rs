@@ -708,11 +708,16 @@ fn saved_file_candidates(ctx: &Context<'_>) -> Result<Vec<(Show, Vec<String>)>> 
 
 /// Locks a show to the feed its saved files came from, so a library carried over from another
 /// machine keeps its source.
-pub fn lock_from_saved_files(ctx: &mut Context<'_>) -> Result<Vec<Show>> {
-    let mut locked = Vec::new();
+pub fn lock_from_saved_files(ctx: &mut Context<'_>) -> Result<(usize, Vec<i64>)> {
+    let mut locked = 0;
+    let mut unmatched = Vec::new();
     for (mut show, names) in saved_file_candidates(ctx)? {
         let excluded = failed_feed_ids(ctx, &show)?;
         let Some(found) = feed_from_saved_files(ctx, &show, &names, &excluded)? else {
+            if let Some(id) = show.id {
+                library::hold(ctx, id);
+                unmatched.push(id);
+            }
             continue;
         };
         feeds::lock(
@@ -724,24 +729,9 @@ pub fn lock_from_saved_files(ctx: &mut Context<'_>) -> Result<Vec<Show>> {
             found.release_group.as_deref(),
         )?;
         library::release(ctx, show.id.unwrap_or_default());
-        locked.push(show);
+        locked += 1;
     }
-    Ok(locked)
-}
-
-/// Shows with saved files that no feed's items account for yet; they are held until a search
-/// has run.
-pub fn unmatched_saved_files(ctx: &mut Context<'_>) -> Result<Vec<Show>> {
-    let mut unmatched = Vec::new();
-    for (show, names) in saved_file_candidates(ctx)? {
-        let excluded = failed_feed_ids(ctx, &show)?;
-        if feed_from_saved_files(ctx, &show, &names, &excluded)?.is_none() {
-            unmatched.push(show);
-        } else {
-            library::release(ctx, show.id.unwrap_or_default());
-        }
-    }
-    Ok(unmatched)
+    Ok((locked, unmatched))
 }
 
 /// Gives adopted downloads with no feed their feed once an item that carries them is stored.
@@ -1005,6 +995,33 @@ mod tests {
                 .unwrap()
                 .unwrap()
         }
+    }
+
+    #[test]
+    fn saved_files_hold_a_show_until_a_feed_carries_it() {
+        let mut world = World::new("Kisetsu", 12, NOW, "Audit");
+        let folder = tempfile::tempdir().unwrap();
+        let mut show = world.show();
+        show.save_folder = folder.path().to_string_lossy().into_owned();
+        show.update(&world.conn).unwrap();
+        let name = "[Audit] Kisetsu - 01 (1080p).mkv";
+        std::fs::write(folder.path().join(name), []).unwrap();
+        {
+            let mut ctx = Context::new(&world.conn, world.now, &mut world.caches).unwrap();
+            assert_eq!(
+                crate::cycle::lock_saved_files(&mut ctx).unwrap(),
+                (0, vec![world.show_id])
+            );
+            assert!(library::held_ids(&ctx).contains(&world.show_id));
+        }
+        world.torrent(name, NOW, Some(NOW));
+        let mut ctx = Context::new(&world.conn, world.now, &mut world.caches).unwrap();
+        assert_eq!(
+            crate::cycle::lock_saved_files(&mut ctx).unwrap(),
+            (1, vec![])
+        );
+        assert!(library::held_ids(&ctx).is_empty());
+        assert_eq!(world.show().feed_state, FeedState::Locked);
     }
 
     fn jojo() -> World {
