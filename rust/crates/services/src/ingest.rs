@@ -403,15 +403,16 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
             Ok((i64::read(row, 0)?, jiff::Timestamp::read(row, 1)?))
         })?
         .collect::<std::result::Result<_, _>>()?;
+    // Look up only the items matched to each show, without rescanning the feed for every cutoff.
+    let mut before_premiere = conn.prepare(
+        "DELETE FROM feed_item_matches WHERE show_id = ? AND EXISTS \
+         (SELECT 1 FROM feed_items WHERE id = feed_item_matches.item_id AND published_at < ?)",
+    )?;
     for (show_id, first_air) in first_airs {
         let cutoff = first_air
             .saturating_sub(PREMIERE_SLACK)
             .unwrap_or(first_air);
-        removed += conn.execute(
-            "DELETE FROM feed_item_matches WHERE show_id = ? AND item_id IN \
-             (SELECT id FROM feed_items WHERE published_at IS NOT NULL AND published_at < ?)",
-            (show_id, format_timestamp(cutoff)),
-        )?;
+        removed += before_premiere.execute((show_id, format_timestamp(cutoff)))?;
     }
 
     // A show that has not started airing has no releases of its own.
@@ -479,4 +480,44 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
         }
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Caches;
+    use crate::fakes::{START, anilist_show};
+    use crate::shows::show_from_entry;
+
+    #[test]
+    fn pruning_uses_each_shows_premiere_and_keeps_undated_items() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        for id in [1, 2] {
+            show_from_entry(&anilist_show(id, "Show"), false)
+                .insert(&conn)
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO feeds(id, name, url, priority) VALUES (1, 'feed', 'url', 1);
+             INSERT INTO episodes(show_id, number, air_at, schedule_state, status, attempts)
+             VALUES (1, 1, '2026-09-10 00:00:00', 'AIRED', 'WANTED', 0),
+                    (2, 1, '2026-09-11 00:00:00', 'AIRED', 'WANTED', 0);
+             INSERT INTO feed_items(id, feed_id, guid, title, first_seen_at, published_at, version)
+             VALUES (1, 1, 'shared', '', '2026-09-07 00:00:00', '2026-09-07 00:00:00.000000', 1),
+                    (2, 1, 'undated', '', '2026-09-07 00:00:00', NULL, 1);
+             INSERT INTO feed_item_matches VALUES (1, 1), (1, 2), (2, 2);",
+        )
+        .unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        assert_eq!(prune(&mut ctx).unwrap(), 1);
+        assert_eq!(prune(&mut ctx).unwrap(), 0);
+        let kept = FeedItemMatch::select(&conn, "ORDER BY item_id", []).unwrap();
+        assert_eq!(
+            kept.iter()
+                .map(|m| (m.item_id, m.show_id))
+                .collect::<Vec<_>>(),
+            [(1, 1), (2, 2)]
+        );
+    }
 }
