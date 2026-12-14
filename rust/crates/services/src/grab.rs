@@ -285,6 +285,8 @@ pub fn resolve(
     let matcher = narrowed_for(base, show, state, feed);
     let items = items_of(ctx, show, feed)?;
     let tolerance = ctx.tolerance_hours();
+    let mut names = show.effective_aliases();
+    names.extend(show.learned_name.clone());
     let mut newest_raw = None;
     let parsed: Vec<_> = items
         .iter()
@@ -296,20 +298,21 @@ pub fn resolve(
                         .is_some()
                 })
             });
-            // Releases identified only by their dates cannot establish the feed's newest number.
-            if matched == DatedMatch::Title && !parsed.raw_title.is_empty() {
+            // A movie, special, side story or another show can still match the show's name.
+            let other_title =
+                matched != DatedMatch::Rejected && names_something_else(&parsed, &names);
+            // Absolute numbering requires a title match that belongs to this show.
+            if matched == DatedMatch::Title && !other_title && !parsed.raw_title.is_empty() {
                 newest_raw = newest_raw.max(parsed.episode.filter(|&raw| raw > 0));
             }
-            (parsed, matched)
+            (parsed, matched, other_title)
         })
         .collect();
     let offset = offset_of(ctx, show, feed)?.map(|row| row.offset);
-    let mut names = show.effective_aliases();
-    names.extend(show.learned_name.clone());
     let mut resolved = Vec::new();
     let mut best: BTreeMap<i64, i64> = BTreeMap::new();
 
-    for (item, (parsed, matched)) in items.iter().zip(&parsed) {
+    for (item, (parsed, matched, other_title)) in items.iter().zip(&parsed) {
         let mut turn_down = |reason: String| {
             if let Some(rejected) = options.rejected.as_deref_mut() {
                 rejected.push((item.clone(), reason));
@@ -319,9 +322,7 @@ pub fn resolve(
             turn_down(why_not_matched(ctx, &matcher, &item.title));
             continue;
         }
-        // A movie, special or side story under the show's name ("… - Coleus no Yume - 01") is not
-        // one of its episodes, nor is a release of another show whose name holds this one's.
-        if names_something_else(parsed, &names) {
+        if *other_title {
             turn_down(
                 "A movie, special, side story or another show whose name holds this one's, not one of the episodes. \
                  If it is this show, add its full name as a custom alias."
@@ -1153,24 +1154,51 @@ mod tests {
         }
     }
 
+    fn numbering_fixture(
+        ctx: &mut Context<'_>,
+        title: &str,
+        aliases_json: &str,
+        first: Timestamp,
+        items: &[(&str, Option<Timestamp>)],
+    ) -> (Show, Feed, ShowState) {
+        let feed = feeds::add_feed(ctx, "Fixture", "https://fixture.test/rss", None).unwrap();
+        let mut show = show();
+        show.total_episodes = Some(2);
+        show.title_english = Some(title.to_owned());
+        show.aliases_json = aliases_json.to_owned();
+        show.id = Some(show.insert(ctx.conn).unwrap());
+        let episodes = crate::shows::ensure_episodes(ctx, &show).unwrap();
+        for (mut episode, air_at) in episodes.into_iter().zip([first, START]) {
+            episode.air_at = Some(air_at);
+            episode.schedule_state = ScheduleState::Aired;
+            episode.update(ctx.conn).unwrap();
+        }
+        for &(title, published_at) in items {
+            let item = ingest::new_item(
+                &feed,
+                &article(title, published_at, None, None, None),
+                START,
+            );
+            FeedItemMatch {
+                item_id: item.insert(ctx.conn).unwrap(),
+                show_id: show.id.unwrap(),
+            }
+            .insert(ctx.conn)
+            .unwrap();
+        }
+        let facts = facts_for(ctx, std::slice::from_ref(&show))
+            .unwrap()
+            .remove(0);
+        let state = show_state(ctx, &show, &facts).unwrap();
+        (show, feed, state)
+    }
+
     #[test]
     fn a_release_accepted_by_date_does_not_anchor_absolute_numbering() {
         let conn = store::open_in_memory().unwrap();
         let mut caches = Caches::default();
         let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
-        let feed = feeds::add_feed(&mut ctx, "Fixture", "https://fixture.test/rss", None).unwrap();
-        let mut show = show();
-        show.total_episodes = Some(2);
-        show.title_english = Some("Racing 2nd & 3rd STAGE".to_owned());
-        show.aliases_json = r#"["Racing 2nd & 3rd STAGE","Racing"]"#.to_owned();
-        show.id = Some(show.insert(&conn).unwrap());
         let first = START.checked_sub(168.hours()).unwrap();
-        let episodes = crate::shows::ensure_episodes(&ctx, &show).unwrap();
-        for (mut episode, air_at) in episodes.into_iter().zip([first, START]) {
-            episode.air_at = Some(air_at);
-            episode.schedule_state = ScheduleState::Aired;
-            episode.update(&conn).unwrap();
-        }
         let items = [
             ("[G] Racing 2nd Stage - 45 [1080p]", None),
             ("[G] Racing 2nd Stage - 46 [1080p]", None),
@@ -1178,23 +1206,13 @@ mod tests {
             ("[G] Racing - 81 [1080p]", None),
             ("[G] Racing 1st Stage - 82 [1080p]", Some(first)),
         ];
-        for (title, published_at) in items {
-            let item = ingest::new_item(
-                &feed,
-                &article(title, published_at, None, None, None),
-                START,
-            );
-            FeedItemMatch {
-                item_id: item.insert(&conn).unwrap(),
-                show_id: show.id.unwrap(),
-            }
-            .insert(&conn)
-            .unwrap();
-        }
-        let facts = facts_for(&ctx, std::slice::from_ref(&show))
-            .unwrap()
-            .remove(0);
-        let mut state = show_state(&ctx, &show, &facts).unwrap();
+        let (show, feed, mut state) = numbering_fixture(
+            &mut ctx,
+            "Racing 2nd & 3rd STAGE",
+            r#"["Racing 2nd & 3rd STAGE","Racing"]"#,
+            first,
+            &items,
+        );
         let mut dated = Vec::new();
         let mut rejected = Vec::new();
         let (resolved, best) = resolve(
@@ -1218,6 +1236,43 @@ mod tests {
         assert_eq!(dated.len(), 1);
         assert_eq!(dated[0].title, items[2].0);
         assert_eq!(rejected.len(), 2);
+    }
+
+    #[test]
+    fn another_shows_release_does_not_anchor_absolute_numbering() {
+        let conn = store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let first = START.checked_sub(168.hours()).unwrap();
+        let other_show = "[G] Monster Musume - 83 [1080p]";
+        let items = [
+            ("[G] Monster - 45 [1080p]", None),
+            ("[G] Monster - 46 [1080p]", None),
+            (other_show, None),
+        ];
+        let (show, feed, mut state) =
+            numbering_fixture(&mut ctx, "Monster", r#"["Monster"]"#, first, &items);
+        let mut rejected = Vec::new();
+        let (resolved, best) = resolve(
+            &mut ctx,
+            &show,
+            &mut state,
+            &feed,
+            ResolveOptions {
+                rejected: Some(&mut rejected),
+                ..ResolveOptions::default()
+            },
+        )
+        .unwrap();
+        let mapped: BTreeMap<_, _> = resolved
+            .iter()
+            .map(|release| (release.raw, release.number))
+            .collect();
+        assert_eq!(mapped, BTreeMap::from([(45, 1), (46, 2)]));
+        assert_eq!(best, BTreeMap::from([(1, 1), (2, 1)]));
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].0.title, other_show);
+        assert!(rejected[0].1.contains("another show"));
     }
 
     // A grab changes the show (the feed lock, its series tag) and the episode inside the
