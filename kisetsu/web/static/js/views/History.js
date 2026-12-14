@@ -38,10 +38,10 @@ function Row({ item, now, mode }) {
   const problem = PROBLEMS.includes(item.kind);
   const poster = html`<div class="sr-poster"><${Poster} show=${{ id: item.show_id, title, cover: item.cover }} dim=${false} small /></div>`;
   return html`<div class="history-row" style=${posterVars(item, mode)}>
-    ${item.show_id ? html`<a href=${`#show/${item.show_id}`} tabindex="-1" aria-hidden="true" onPointerEnter=${() => prefetch(item.show_id)}>${poster}</a>` : poster}
+    ${item.show_id ? html`<a href=${`#show/${item.show_id}`} tabindex="-1" aria-hidden="true" onPointerEnter=${(e) => prefetch(item.show_id, e.currentTarget)}>${poster}</a>` : poster}
     <div class="history-main">
       <div class="history-title">
-        ${item.show_id ? html`<a class="history-show" href=${`#show/${item.show_id}`} title=${title} onPointerEnter=${() => prefetch(item.show_id)}>${title}</a>` : html`<span class="history-show" title=${title}>${title}</span>`}
+        ${item.show_id ? html`<a class="history-show" href=${`#show/${item.show_id}`} title=${title} onPointerEnter=${(e) => prefetch(item.show_id, e.currentTarget)}>${title}</a>` : html`<span class="history-show" title=${title}>${title}</span>`}
         ${item.episodes.length ? html`<span class="ep tabular">Ep ${episodeLabel(item.episodes)}</span>` : null}
       </div>
       ${problem && item.message ? html`<div class=${`history-reason ${item.title ? 'clamp-1' : 'clamp-2'}`} title=${item.message}>${item.message}</div>` : null}

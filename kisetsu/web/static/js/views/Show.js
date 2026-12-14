@@ -98,9 +98,9 @@ export function Show({ route }) {
   const { value, dirty } = form;
   const actions = useRowAction(id, () => { page.reload(); matches.reload(); });
 
-  const leave = async () => {
-    if (dirty && !(await confirmDialog({ title: 'Discard unsaved changes?', body: html`<p>The changes on this page have not been saved.</p>`, confirm: 'Discard', danger: true }))) return;
-    go(leaveTarget());
+  const leave = async (target = leaveTarget()) => {
+    if (dirty && !(await confirmDialog({ title: 'Discard unsaved changes?', body: html`<p>The changes on this page have not been saved.</p>`, confirm: 'Discard', danger: true }))) return false;
+    return go(target);
   };
 
   if (page.error && page.error.status === 404) return html`<div class="page"><div class="empty">This show is gone.</div><button class="btn" onClick=${() => go(leaveTarget())}>Back to shows</button></div>`;
@@ -124,7 +124,7 @@ export function Show({ route }) {
     if ('seed_ratio' in changed) body.seed_ratio = changed.seed_ratio === '' ? -1 : parseFloat(changed.seed_ratio);
     if ('aliases' in changed) body.aliases = String(changed.aliases).split(',').map(a => a.trim()).filter(Boolean);
     const unfinished = data.counts.downloading + data.counts.replacing;
-    const note = unfinished && movesFeed && body.feed_id > 0 ? 'Unfinished downloads from the old feed will be canceled and fetched again from the new one.' : '';
+    const note = unfinished && movesFeed && body.feed_id > 0 ? 'Unfinished downloads from the old feed will be canceled and fetched again from the new one. Batch files will stay on disk, including partial files.' : '';
     if (movesFeed && data.feed && data.feed.state === 'locked' && body.feed_id !== data.feed.id) {
       const target = feedList.find(f => f.id === body.feed_id);
       const ok = await confirmDialog({

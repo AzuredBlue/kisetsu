@@ -99,7 +99,9 @@ export function EpisodeList({ episodes, groups, paused, delay, watched = null, n
         const unmanaged = ep.status === 'completed' && release && !release.tracked && !deleted;
         const retry = ep.status === 'failed' ? usable.find(m => m.episode === ep.number && m.downloadable) : null;
         const swap = ep.status === 'completed' && release && release.tracked ? replacements.get(ep.number) : null;
-        const note = (tone === 'bad' || tone === 'warn') && !ep.stalled ? ep.last_error : null;
+        const note = (tone === 'bad' || tone === 'warn') && !ep.stalled
+          ? ep.last_error || (ep.status === 'missed' ? 'No matching release found. Try Search older or wait for a later release.' : null)
+          : null;
         return html`<li class=${`list-row${note ? ' has-note' : ''}`} key=${`e:${ep.id}`}>
           <span class="ep-no">Ep ${ep.number}${release ? version(release.version) : ''}</span>
           <span class="release-name mono truncate" title=${release ? release.title : ''}>${release ? release.title : ''}</span>

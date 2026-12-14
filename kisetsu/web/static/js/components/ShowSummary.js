@@ -252,7 +252,7 @@ export function ShowCard({ show, now }) {
   const hasAir = !!(air.ep || air.info);
   const { resolved } = useTheme();
   useEdges(show.cover || '');
-  return html`<div class="show-card" role="link" tabindex="0" style=${posterVars(show, resolved)} onPointerEnter=${() => prefetch(show.id)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
+  return html`<div class="show-card" role="link" tabindex="0" style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
     <div class="poster-frame">
       <${Poster} show=${show} />
       ${show.status !== 'waiting' ? html`<div class="tag-slot"><${StatusTag} show=${show} /></div>` : null}
@@ -271,7 +271,7 @@ export function ShowCard({ show, now }) {
 
 export function ShowRow({ show, now }) {
   const air = airSummary(show, now);
-  return html`<div class="show-row" role="link" tabindex="0" onPointerEnter=${() => prefetch(show.id)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
+  return html`<div class="show-row" role="link" tabindex="0" onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
     <div class="sr-poster"><${Poster} show=${show} small /></div>
     <div class="sr-title">
       <h3 class="truncate" title=${show.title}>${show.title}</h3>

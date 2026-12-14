@@ -82,6 +82,10 @@ export function keyedResource(path, topics) {
   return r;
 }
 
+export function dropUnused(r) {
+  if (r.users === 0 && keyed.get(r.path) === r) { keyed.delete(r.path); resources.delete(r); }
+}
+
 function notifyConnection() { connectionListeners.forEach(fn => fn()); }
 
 export function useResource(r) {
@@ -94,7 +98,7 @@ export function useResource(r) {
     return () => {
       r.listeners.delete(fn);
       r.users -= 1;
-      if (r.users === 0 && keyed.get(r.path) === r) { keyed.delete(r.path); resources.delete(r); }
+      dropUnused(r);
     };
   }, [r]);
   return { data: r.data, at: r.at, loading: r.data === null && !r.error, error: r.error || null, reload: () => r.load() };

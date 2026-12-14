@@ -2,7 +2,7 @@ import { html, render, useEffect, useState } from './ui.js';
 import { setErrorHandler, apiFetch } from './api.js';
 import { connect, useResource } from './store.js';
 import { applyTheme, applyUserAccent, toggleTheme, resolvedTheme, useTheme } from './theme.js';
-import { go, leaveTarget, requestLeave, useNow, useRoute } from './router.js';
+import { leaveTarget, requestLeave, useNow, useRoute } from './router.js';
 import { wait } from './format.js';
 import { warmFonts } from './fonts.js';
 import { addList, settings, setupStatus, showPage, status } from './data.js';
@@ -46,12 +46,12 @@ function Notes({ info }) {
     ${offline ? html`<span class="note-bad" title="Kisetsu did not answer the last check. Trying again.">Not responding</span>` : null}
     ${info.all_paused ? html`<span class="note-warn">Paused</span>` : null}
     ${info.qbit_error ? html`<span class="note-bad" title=${info.qbit_error}>qBittorrent unreachable</span>` : null}
-    ${info.feeds === 0 ? html`<button type="button" class="note-bad" onClick=${() => go('feeds')} title="Nothing can be found or downloaded until you add an RSS feed.">No RSS feeds</button>` : null}
-    ${background.length ? html`<button type="button" class="note-bad" onClick=${() => go('logs')} title=${`${background.join('\n')}\nIt is tried again in a minute. Open the Logs to see more.`}>Background task failing</button>` : null}
+    ${info.feeds === 0 ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('feeds')} title="Nothing can be found or downloaded until you add an RSS feed.">No RSS feeds</button>` : null}
+    ${background.length ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('logs')} title=${`${background.join('\n')}\nIt is tried again in a minute. Open the Logs to see more.`}>Background task failing</button>` : null}
     ${testing ? html`<span class="note-info" title="No release found yet for these shows. The feeds are tried by priority.">${testing} Searching</span>` : null}
     ${stuck ? html`<span class="note-bad" title=${`${stuck} episode${stuck === 1 ? ' was' : 's were'} added but qBittorrent never showed ${stuck === 1 ? 'it' : 'them'} (or kept refusing ${stuck === 1 ? 'it' : 'them'}) for over an hour, though it answers. Check that qBittorrent can download: its network or VPN, free space and the save folder. Kisetsu keeps trying.`}>qBittorrent isn't picking up new torrents</span>` : null}
-    ${failed ? html`<button type="button" class="note-bad" onClick=${() => go('history')} title="Episodes that could not be downloaded. Open the History to see why.">${failed} Failed</button>` : null}
-    ${failing.length ? html`<button type="button" class="note-warn" onClick=${() => go('feeds')} title=${`Could not read: ${failing.join(', ')}. Open the RSS Feeds to see why.`}>${failing.length} feed${failing.length === 1 ? '' : 's'} failing</button>` : null}
+    ${failed ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('history')} title="Episodes that could not be downloaded. Open the History to see why.">${failed} Failed</button>` : null}
+    ${failing.length ? html`<button type="button" class="note-warn" onClick=${() => requestLeave('feeds')} title=${`Could not read: ${failing.join(', ')}. Open the RSS Feeds to see why.`}>${failing.length} feed${failing.length === 1 ? '' : 's'} failing</button>` : null}
     ${anilist ? html`<span class="note-warn" title="AniList is limiting requests or not answering. Downloads carry on meanwhile.">AniList paused</span>` : null}
   </div>`;
 }
@@ -100,7 +100,7 @@ function Sidebar({ route, open, onClose, info, at }) {
         </button>
       </div>
       <nav aria-label="Views">
-        ${NAV.map(([id, label, icon]) => html`<button type="button" class="nav-item" key=${id} aria-current=${route.name === id || (route.name === 'show' && id === leaveTarget()) || (id === 'shows' && route.name === 'add') ? 'page' : undefined} onClick=${() => { go(id); onClose(); }}>
+        ${NAV.map(([id, label, icon]) => html`<button type="button" class="nav-item" key=${id} aria-current=${route.name === id || (route.name === 'show' && id === leaveTarget()) || (id === 'shows' && route.name === 'add') ? 'page' : undefined} onClick=${async () => { if (await requestLeave(id) !== false) onClose(); }}>
           <${Icon} name=${icon} /><span>${label}</span>
           ${badge(id) !== null && badge(id) !== undefined ? html`<span class="badge">${badge(id)}</span>` : null}
         </button>`)}
@@ -123,14 +123,14 @@ function Sidebar({ route, open, onClose, info, at }) {
 function ShowTitle({ id }) {
   const page = useResource(showPage(id));
   const name = page.data ? page.data.title : '';
-  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${requestLeave} title="Back (Esc)">${TITLES[leaveTarget()] || 'Shows'}</button>${name ? html`<${Icon} name="forward" small /><span class="truncate">${name}</span>` : null}</h1>`;
+  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => requestLeave()} title="Back (Esc)">${TITLES[leaveTarget()] || 'Shows'}</button>${name ? html`<${Icon} name="forward" small /><span class="truncate">${name}</span>` : null}</h1>`;
 }
 
 // A picked entry on the Add show page is titled the same way: Add show, which leads back to the list, then the show.
 function AddTitle({ id }) {
   const list = useResource(addList);
   const entry = list.data && list.data.entries.find(e => e.anilist_id === id);
-  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => go('add')} title="Back (Esc)">${TITLES.add}</button>${entry ? html`<${Icon} name="forward" small /><span class="truncate">${entry.title}</span>` : null}</h1>`;
+  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => requestLeave('add')} title="Back (Esc)">${TITLES.add}</button>${entry ? html`<${Icon} name="forward" small /><span class="truncate">${entry.title}</span>` : null}</h1>`;
 }
 
 function Shell() {

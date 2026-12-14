@@ -13,6 +13,7 @@ import { capitalize, formatDate, localTime, releaseState, shownExpected } from '
 const WEEK = 7 * 86400000;
 const WEEKDAY = { weekday: 'short' };
 const DAY = { month: 'short', day: 'numeric' };
+const ZONED_TIME = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset' };
 const time = (date) => localTime(date.toISOString());
 const span = (minutes) => minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes} min`;
 
@@ -57,18 +58,21 @@ export function buildWeek(shows, today, offset = 0) {
     done: a.done ?? (show.last_done || 0) >= a.episode,
     expected: shownExpected(a.at, show.release_delay_minutes),
     release: releaseState(a.at, show.release_delay_minutes, today),
-    minutes: a.at.getHours() * 60 + a.at.getMinutes(),
+    minutes: Math.floor(a.at.getTime() / 60000),
   })));
   const days = [];
   for (let d = 0; d < 7; d++) {
     const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + d);
+    // On a clock-change day two distinct airings can have the same local time.
+    const tomorrow = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+    const changes = date.getTimezoneOffset() !== tomorrow.getTimezoneOffset();
     const entries = airing.filter(entry => entry.at.toDateString() === date.toDateString());
     entries.sort((a, b) => a.minutes - b.minutes);
     const slots = [];
     entries.forEach(entry => {
       const last = slots[slots.length - 1];
       if (last && last.minutes === entry.minutes) last.items.push(entry);
-      else slots.push({ minutes: entry.minutes, label: time(entry.at), passed: entry.passed, items: [entry] });
+      else slots.push({ minutes: entry.minutes, label: changes ? formatDate(entry.at, ZONED_TIME) : time(entry.at), passed: entry.passed, items: [entry] });
     });
     days.push({
       date, slots, today: date.getTime() === startOfToday.getTime(), past: date < startOfToday,
@@ -86,17 +90,19 @@ export function buildWeek(shows, today, offset = 0) {
 // With a learned release time, one still on its way is plain "Aired" until it is "Late".
 function outcome({ show, passed, done, status, release }) {
   if (!passed) return null;
-  if (done) return { settled: true };
+  if (done) return { settled: true, text: status === 'skipped' ? 'Watched' : 'On disk' };
   if (status === 'downloading') return { text: 'Downloading', tone: 'info' };
   if (status === 'failed') return { text: 'Failed', tone: 'bad' };
-  if (status !== 'missed' && release === 'early') return { text: 'Aired', tone: '' };
-  return { text: status !== 'missed' && release === 'late' ? 'Late' : 'Aired', tone: show.status !== 'waiting' ? 'warn' : '' };
+  if (status === 'missed') return { text: 'Missed', tone: 'warn' };
+  if (status === 'skipped') return { text: 'Skipped', tone: '' };
+  if (release === 'early') return { text: 'Aired', tone: '' };
+  return { text: release === 'late' ? 'Late' : 'Aired', tone: show.status !== 'waiting' ? 'warn' : '' };
 }
 
 // "out ~15:35" while a release is still to come.
 function expectedTag(entry, state) {
   const { show, expected } = entry;
-  if (!expected || (state && (state.settled || state.tone === 'info' || state.tone === 'bad'))) return null;
+  if (!expected || entry.status === 'missed' || entry.status === 'skipped' || (state && (state.settled || state.tone === 'info' || state.tone === 'bad'))) return null;
   const delay = show.release_delay_minutes;
   const note = delay < 0 ? `${span(-delay)} before airing` : `${span(delay)} after airing`;
   return html`<span class="when muted" title=${`Usually out ~${time(expected)}, ${note}`}>out ~${time(expected)}</span>`;
@@ -114,12 +120,12 @@ function Slot({ slot }) {
       ${slot.items.map(entry => {
         const { show, episode } = entry;
         const state = outcome(entry);
-        return html`<button type="button" key=${show.id} class=${`cal-item${show.paused ? ' paused' : state && state.settled ? ' settled' : ''}`} style=${posterVars(show, resolved)} onPointerEnter=${() => prefetch(show.id)} onClick=${() => go(show.id)}>
+        return html`<button type="button" key=${show.id} class=${`cal-item${show.paused ? ' paused' : state && state.settled ? ' settled' : ''}`} style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)}>
           <div class="cal-poster"><${Poster} show=${show} dim=${show.paused} small /></div>
           <div class="cal-info">
             <h3 class="clamp-3" title=${show.title}>${show.title}</h3>
             <div class="row wrap"><span class="ep">Ep ${episode}</span>${!state ? null : state.settled
-              ? html`<span class="ep ok" title="On disk"><${Icon} name="check" small /></span>`
+              ? html`<span class="ep ok" title=${state.text} aria-label=${state.text}><${Icon} name="check" small /></span>`
               : html`<span class=${whenClass(state.tone)}>${state.text}</span>`}${expectedTag(entry, state)}<${StatusTag} show=${show} /></div>
           </div>
         </button>`;

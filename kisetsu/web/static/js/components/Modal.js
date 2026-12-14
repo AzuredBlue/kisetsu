@@ -35,9 +35,24 @@ export function ModalHost() {
     if (heading) { heading.id = 'modal-title'; panel.current.setAttribute('aria-labelledby', 'modal-title'); }
     const focusable = panel.current && panel.current.querySelector('input, button.primary, button.danger, button');
     if (focusable) focusable.focus();
-    const onKey = (e) => { if (e.key === 'Escape') close(undefined); };
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); if (previous && previous.focus) previous.focus(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close(undefined);
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const controls = [...panel.current.querySelectorAll('input, select, textarea, button, a[href], [tabindex]')]
+        .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!controls.includes(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('keydown', onKey, true); if (previous && previous.focus) previous.focus(); };
   }, [modal]);
   if (!modal) return null;
   const close = (value) => { setModal(null); modal.resolve(value); };

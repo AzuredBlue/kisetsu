@@ -1,6 +1,7 @@
 // Hash routing: #shows, #calendar, #history, #feeds, #logs, #settings, #add, #add/<anilist id> and #show/<id>.
 import { useEffect, useState } from './ui.js';
 import { feedMatches, feeds, showPage } from './data.js';
+import { dropUnused } from './store.js';
 import { coverSet, SHOW_POSTER_SIZES } from './covers.js';
 
 export const TABS = ['shows', 'calendar', 'history', 'feeds', 'logs', 'settings', 'add'];
@@ -19,7 +20,7 @@ const CARD_POSTER = (id) => `.show-grid [data-poster-id="${id}"], .show-list [da
 const POSTER_NAME = 'show-poster';
 let transition = null;
 let returnScroll = 0;
-let starting = false;
+let navigation = null;
 let returnTab = 'shows';
 
 // Where Back and Escape go: the tab the show was opened from.
@@ -31,7 +32,7 @@ export function onLeave(fn) {
   leaveHandler = fn;
   return () => { if (leaveHandler === fn) leaveHandler = null; };
 }
-export const requestLeave = () => (leaveHandler ? leaveHandler() : go(returnTab));
+export const requestLeave = (target = returnTab) => (leaveHandler ? leaveHandler(target) : go(target));
 
 // Resolves once `find()` returns an element, or after a short wait. Frames are not drawn while a view transition waits for this, so it polls on a timer.
 function appear(find, limit = 250) {
@@ -75,9 +76,22 @@ const shape = (el, end) => {
 // pictures it draws: its poster's cover and its banner. A picture that arrived during the opening animation was
 // decoded and uploaded in the middle of it, which dropped frames.
 const artWarmed = new Set();
-export function prefetch(id) {
+let prefetched = [];
+export function prefetch(id, element) {
+  // Crossing the grid should not fetch two resources and artwork for every card on the way.
+  setTimeout(() => {
+    if (element.isConnected && element.matches(':hover') && !document.hidden) warmShow(id);
+  }, 100);
+}
+
+function warmShow(id) {
   const page = showPage(id);
-  [page, feedMatches(id), feeds].filter(r => r.data === null && !r.inflight).forEach(r => r.load());
+  // A page hovered but never opened has no view to release its data on unmount.
+  if (prefetched[0] !== page) {
+    prefetched.forEach(dropUnused);
+    prefetched = [page, feedMatches(id)];
+  }
+  [...prefetched, feeds].filter(r => r.stale && !r.inflight).forEach(r => r.load());
   Promise.resolve(page.inflight).then(() => {
     const data = page.data;
     if (!data) return;
@@ -104,20 +118,34 @@ function warm(art, cors) {
 // Opening or closing a show page morphs the poster between the card and the page while the content rises.
 export async function go(target) {
   const hash = typeof target === 'number' ? `#show/${target}` : `#${target}`;
-  if (window.location.hash === hash) return;
-  const opening = typeof target === 'number' && parseHash().name !== 'show';
-  const closing = typeof target !== 'number' && parseHash().name === 'show';
+  const origin = window.location.hash;
+  const next = { hash };
+  navigation = next;
+  if (origin === hash) return;
+  const route = parseHash(origin);
+  const opening = typeof target === 'number' && route.name !== 'show';
+  const closing = typeof target !== 'number' && route.name === 'show';
+  const backTab = route.name === 'calendar' ? 'calendar' : 'shows';
   if (!(opening || closing) || reduceMotion() || !document.startViewTransition) {
+    if (opening) returnTab = backTab;
     window.location.hash = hash;
     return;
   }
-  if (starting) return;
-  starting = true;
   if (transition) transition.skipTransition();
-  const id = opening ? target : parseHash().id;
+  const id = opening ? target : route.id;
+  const preload = opening ? [showPage(id), feedMatches(id)] : [];
+  const superseded = () => {
+    if (navigation === next && window.location.hash === origin) return false;
+    const stillNeeded = window.location.hash === hash || (navigation !== next && navigation.hash === hash);
+    if (!stillNeeded) preload.filter(r => !prefetched.includes(r)).forEach(dropUnused);
+    return true;
+  };
   if (opening) {
-    const pending = [showPage(id), feedMatches(id)].filter(r => r.data === null).map(r => r.inflight || r.load());
+    const pending = preload.filter(r => r.data === null).map(r => r.inflight || r.load());
     if (pending.length) await Promise.race([Promise.all(pending), new Promise(done => setTimeout(done, 400))]);
+    if (superseded()) return;
+    await decoded(document.querySelector('.content'));
+    if (superseded()) return;
   }
   const kind = opening ? 'open' : 'close';
   const root = document.documentElement;
@@ -125,11 +153,6 @@ export async function go(target) {
   const from = opening || toGrid ? visible(document.querySelector(opening ? CARD_POSTER(id) : `.show-poster [data-poster-id="${id}"]`)) : null;
   let to = null;
   const scroller = document.querySelector('.content');
-  if (opening) {
-    returnScroll = scroller.scrollTop;
-    returnTab = parseHash().name === 'calendar' ? 'calendar' : 'shows';
-  }
-  if (opening) await decoded(document.querySelector('.content'));
   if (from) {
     from.style.viewTransitionName = POSTER_NAME;
     shape(from, 'from');
@@ -137,6 +160,11 @@ export async function go(target) {
   root.classList.add(`vt-${kind}`);
   const current = document.startViewTransition(async () => {
     if (from) from.style.viewTransitionName = '';
+    if (superseded()) return;
+    if (opening) {
+      returnTab = backTab;
+      returnScroll = scroller.scrollTop;
+    }
     window.location.hash = hash;
     if (toGrid) {
       await appear(() => document.querySelector(CARD_POSTER(id)));
@@ -152,9 +180,8 @@ export async function go(target) {
   current.ready.catch(() => {});
   current.updateCallbackDone.catch(() => {});
   transition = current;
-  starting = false;
   // The page has no key handler until it has drawn, so Escape is listened for here while it opens.
-  const onKey = (e) => { if (e.key === 'Escape') go(returnTab); };
+  const onKey = (e) => { if (e.key === 'Escape' && navigation === next) go(backTab); };
   if (opening) window.addEventListener('keydown', onKey);
   current.finished.catch(() => {}).then(() => {
     window.removeEventListener('keydown', onKey);
@@ -182,16 +209,37 @@ export function useRoute() {
 // 60000, so its rows are not drawn again every second.
 const tickers = new Set();
 let timer = null;
+function tick() {
+  const at = Date.now();
+  tickers.forEach(f => f(at));
+}
+
+function updateClock() {
+  if (document.hidden || !tickers.size) {
+    clearInterval(timer);
+    timer = null;
+  } else if (!timer) {
+    tick();
+    timer = setInterval(tick, 1000);
+  }
+}
+
 export function useNow(step = 1000) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const fn = (at) => setNow(held => (Math.floor(held / step) === Math.floor(at / step) ? held : at));
     fn(Date.now());
     tickers.add(fn);
-    if (!timer) timer = setInterval(() => { const at = Date.now(); tickers.forEach(f => f(at)); }, 1000);
+    if (tickers.size === 1) {
+      document.addEventListener('visibilitychange', updateClock);
+      updateClock();
+    }
     return () => {
       tickers.delete(fn);
-      if (!tickers.size) { clearInterval(timer); timer = null; }
+      if (!tickers.size) {
+        document.removeEventListener('visibilitychange', updateClock);
+        updateClock();
+      }
     };
   }, [step]);
   return now;
