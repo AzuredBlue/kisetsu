@@ -34,6 +34,7 @@ pub fn anilist_show(anilist_id: i64, title: &str) -> ListEntry {
         next_airing_at: None,
         season: Some(Season::Fall),
         season_year: Some(2026),
+        end_season: None,
         cover_image: String::new(),
         cover_color: String::new(),
         banner_image: String::new(),

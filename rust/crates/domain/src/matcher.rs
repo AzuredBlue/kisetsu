@@ -315,6 +315,18 @@ pub fn most_plainly_named<'a>(
     } else {
         matched
     };
+    if matched.len() > 1
+        && let Some(arc) = release_arc_qualifier(&release.raw_title)
+    {
+        let named: Vec<_> = matched
+            .iter()
+            .copied()
+            .filter(|(_, matcher)| alias_arc_requirement(&matcher.aliases).as_ref() == Some(&arc))
+            .collect();
+        if !named.is_empty() {
+            return closest_names(named, release);
+        }
+    }
     if matched.len() > 1 {
         closest_names(matched, release)
     } else {

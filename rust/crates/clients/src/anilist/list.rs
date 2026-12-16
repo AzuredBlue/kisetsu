@@ -108,6 +108,7 @@ pub struct ListEntry {
     pub next_airing_at: Option<Timestamp>,
     pub season: Option<Season>,
     pub season_year: Option<i32>,
+    pub end_season: Option<SeasonOfYear>,
     /// Empty when AniList has no cover.
     pub cover_image: String,
     pub cover_color: String,
@@ -209,8 +210,16 @@ struct Media {
     next_airing_episode: Option<NextAiring>,
     season: Option<String>,
     season_year: Option<i32>,
+    end_date: Option<EndDate>,
     cover_image: Option<Cover>,
     banner_image: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EndDate {
+    year: Option<i32>,
+    month: Option<i8>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -300,6 +309,16 @@ fn list_entry(
         next_airing_at,
         season: media.season.clone().map(Season::from),
         season_year: media.season_year,
+        end_season: media.end_date.as_ref().and_then(|date| {
+            let season = match date.month? {
+                1..=3 => Season::Winter,
+                4..=6 => Season::Spring,
+                7..=9 => Season::Summer,
+                10..=12 => Season::Fall,
+                _ => return None,
+            };
+            Some((season, date.year?))
+        }),
         cover_image: first_text(&[&cover.extra_large, &cover.large])
             .unwrap_or_default()
             .to_owned(),
@@ -381,8 +400,8 @@ pub fn select_seasonal(
             let releasing = entry.status == MediaStatus::Releasing;
             let planned = in_season(entry, &next)
                 || (in_season(entry, &current) && entry.status == MediaStatus::NotYetReleased);
-            let finished_this_season =
-                in_season(entry, &current) && entry.status == MediaStatus::Finished;
+            let finished_this_season = entry.status == MediaStatus::Finished
+                && (in_season(entry, &current) || entry.end_season.as_ref() == Some(&current));
             releasing || planned || finished_this_season || followed
         })
         .cloned()

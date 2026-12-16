@@ -157,7 +157,7 @@ regexes! {
     /// " - 2 Heroes") or a language tag ("VOSTFR") follows the number.
     EPISODE_NUMBER = concat!(
         r"(?P<pre>\s*-\s*|\s+)(?:EP?|#)?(?P<num>[0-9０-９]{1,4})(?:\s+(?:END|FINAL|REPACK[0-9０-９]*|PROPER[0-9０-９]*))?",
-        r"(?:\s*\(|\s*\[|\s*\.(?![0-9０-９])|\s*$|(?P<more>(?=\s+-\s+(?:[^0-9０-９\s]|[0-9０-９]+\s+[^\W0-9０-９_])|\s+(?:VOSTFR|VOSTA|VOSTEN|VF|RAW)\b)))",
+        r"(?:\s*\(|\s*\[|\s*\.(?![0-9０-９])|\s*$|(?P<more>(?=\s+-\s+(?:[^0-9０-９\s]|[0-9０-９]+\s+[^\W0-9０-９_])|\s+(?:VOSTFR|VOSTA|VOSTEN|VF|RAW|ENG|x26[45])\b)))",
     ), Insensitive;
     VIDEO_EXTENSION = r"\.(?:mkv|mp4|avi|webm|mov|m4v|ts)$", Insensitive;
     AUDIO_CHANNELS = r"\b(?:DDP?|EAC-?3|AC3|AAC|FLAC|OPUS|DTS(?:-HD)?|TrueHD|PCM|DD\+?|Dolby|Atmos)?\s*(?:[1-7]\.[0-2]|2\.0|5\.1|7\.1)\b", Insensitive;
@@ -314,7 +314,7 @@ pub fn meaningful_words(normalized: &str) -> HashSet<&str> {
 /// A title in the form names are compared in: lowercase, without bracketed tags, roman numerals
 /// and ordinal seasons as numbers ("2nd Season" and "S2" as "season 2"), and only words.
 pub fn normalize_title(title: &str) -> String {
-    let text = title.to_lowercase();
+    let text = title.to_lowercase().replace(['’', '\''], "");
     let text = BRACKETED.replace_all(&text, " ");
     let text = ROMAN_NUMERAL.replace_all_with(&text, |found| {
         let numeral = found.group(1).unwrap_or_default();
@@ -965,7 +965,22 @@ pub fn match_parsed<'a>(
         .then(|| alias_arc_requirement(aliases))
         .flatten();
     if requirement.is_some_and(|requirement| {
-        !arc_is_compatible(&requirement, release_arc_qualifier(raw_title).as_deref())
+        let arc = release_arc_qualifier(raw_title);
+        // Some first cours also have an official season-only alias. Require
+        // that exact season and series name before accepting a missing part.
+        if requirement == "part1"
+            && arc.is_none()
+            && let Some(season) = release.season
+        {
+            let name = normalize_title(&format!("{} season {season}", release.title));
+            if aliases
+                .iter()
+                .any(|alias| normalize_alias(alias.as_ref()) == name)
+            {
+                return false;
+            }
+        }
+        !arc_is_compatible(&requirement, arc.as_deref())
     }) {
         return (false, 0.0, unchanged());
     }

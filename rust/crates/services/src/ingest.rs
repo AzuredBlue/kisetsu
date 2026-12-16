@@ -89,7 +89,7 @@ pub(crate) fn matchers(ctx: &mut Context<'_>) -> Result<Arc<MatcherSet>> {
 /// change to it rematches every show.
 fn matcher_signature(show: &Show, id: i64, aliases: &[String], min_resolution: i64) -> String {
     let learned = show.learned_name.as_deref().unwrap_or_default();
-    let extra = format!("min_resolution={min_resolution}");
+    let extra = format!("matcher=2,min_resolution={min_resolution}");
     signature([(id, aliases, learned)], &extra)
 }
 

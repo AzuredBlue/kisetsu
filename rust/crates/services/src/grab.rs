@@ -17,7 +17,7 @@ use kisetsu_domain::matcher::{
 use kisetsu_domain::numbering::{LedgerRow, SeasonFacts, inferred_offset, rebase_plan};
 use kisetsu_domain::parsing::{
     episode_pair, is_batch, names_something_else, parse_release_title, release_resolution,
-    resolution_rank, season_conflict, strip_batch,
+    release_season, resolution_rank, season_conflict, strip_batch,
 };
 use kisetsu_domain::schedule::{
     RELEASE_HOLDING, ShowFacts, air_horizon, date_mapped_episode, is_dated, latest_aired,
@@ -287,6 +287,29 @@ pub fn resolve(
     let tolerance = ctx.tolerance_hours();
     let mut names = show.effective_aliases();
     names.extend(show.learned_name.clone());
+    let stored = offset_of(ctx, show, feed)?;
+    let offset = stored.as_ref().map(|row| row.offset);
+    // A feed can mix unmarked absolute numbers with season-local releases.
+    // An offset learned from the former must not shift the latter on a later pass.
+    let absolute_unmarked = stored.as_ref().is_some_and(|row| {
+        row.source != OffsetSource::Manual
+            && row.offset > 0
+            && state.episodes.iter().any(|ep| {
+                state.current_of(ep).is_some_and(|dl| {
+                    dl.feed_id == feed.id
+                        && dl
+                            .source_episode
+                            .is_some_and(|n| n - ep.number == row.offset)
+                        && release_season(&dl.title).is_none()
+                })
+            })
+    });
+    // With no air dates, a finished base series cannot anchor an absolute
+    // number to its finale. It may be the sequel continuing the count.
+    let unanchored = offset.is_none()
+        && state.air_times.is_empty()
+        && show.anilist_status.as_deref() == Some("FINISHED")
+        && !names.iter().any(|name| release_season(name).is_some());
     let mut newest_raw = None;
     let parsed: Vec<_> = items
         .iter()
@@ -308,7 +331,6 @@ pub fn resolve(
             (parsed, matched, other_title)
         })
         .collect();
-    let offset = offset_of(ctx, show, feed)?.map(|row| row.offset);
     let mut resolved = Vec::new();
     let mut best: BTreeMap<i64, i64> = BTreeMap::new();
 
@@ -339,8 +361,17 @@ pub fn resolve(
             );
             continue;
         };
+        if unanchored && raw > state.target_count {
+            turn_down(
+                "No schedule or offset ties this absolute number to the finished series."
+                    .to_owned(),
+            );
+            continue;
+        }
+        let local_number =
+            absolute_unmarked && raw <= state.target_count && release_season(&item.title).is_some();
         let mapped = SeasonFacts {
-            offset,
+            offset: if local_number { None } else { offset },
             latest_aired: state.newest_aired,
             target_count: state.target_count,
             air_times: &state.air_times,

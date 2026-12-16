@@ -76,6 +76,7 @@ query ($userName: String) {
           }
           season
           seasonYear
+          endDate { year month }
           coverImage {
             extraLarge
             large
