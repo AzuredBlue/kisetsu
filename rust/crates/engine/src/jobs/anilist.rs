@@ -91,7 +91,12 @@ impl Jobs {
             state.sync_requested = false;
             state.schedule_retry = None;
         }
-        let monitored: HashSet<i64> = input.monitored_ids.iter().copied().collect();
+        // A deleted show stays out while it is on the list, so its entry is needed in any season.
+        let monitored: HashSet<i64> = input
+            .monitored_ids
+            .union(&input.dismissed_ids)
+            .copied()
+            .collect();
         // When qBittorrent is offline the initial list sync runs on its own timer.
         let initial = startup || input.last_sync_ago.is_none();
         let reuse = (initial && !requested).then_some(LIST_REUSE_SECONDS);
@@ -112,7 +117,10 @@ impl Jobs {
             }
         };
         self.set_anilist(None, None);
-        let count = seasonal.len();
+        let count = seasonal
+            .iter()
+            .filter(|entry| !input.dismissed_ids.contains(&entry.anilist_id))
+            .count();
         let (applied, plan) = self.engine.call(move |ctx| {
             let applied = cycle::apply_sync(ctx, &seasonal)?;
             let plan = cycle::schedule_plan(ctx, if requested { &[] } else { &seasonal })?;

@@ -34,6 +34,8 @@ pub struct SyncInput {
     pub sync_minutes: i64,
     /// The AniList ids of the shows already followed.
     pub monitored_ids: BTreeSet<i64>,
+    /// The AniList ids of the shows the user deleted.
+    pub dismissed_ids: BTreeSet<i64>,
     /// Seconds since the last sync; `None` when there was none.
     pub last_sync_ago: Option<f64>,
 }
@@ -94,10 +96,16 @@ pub fn sync_input(ctx: &Context<'_>) -> Result<SyncInput> {
         .prepare_cached("SELECT anilist_id FROM shows")?
         .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?;
+    let dismissed_ids = ctx
+        .conn
+        .prepare_cached("SELECT anilist_id FROM dismissed_shows")?
+        .query_map([], |row| row.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
     Ok(SyncInput {
         username: ctx.settings.anilist_username.trim().to_owned(),
         sync_minutes: ctx.settings.anilist_sync_minutes,
         monitored_ids,
+        dismissed_ids,
         last_sync_ago,
     })
 }
