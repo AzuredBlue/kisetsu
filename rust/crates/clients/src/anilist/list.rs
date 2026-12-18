@@ -373,10 +373,11 @@ pub fn current_and_next_season(now: Timestamp) -> (SeasonOfYear, SeasonOfYear) {
 }
 
 /// The entries Kisetsu acts on: shows airing now, those planned for this or next season, those of
-/// this season that already finished, and every show already followed.
+/// this season that already finished, and every show in `monitored`.
 ///
 /// Only Watching and Planning entries are introduced as new shows; finished, paused or dropped
-/// ones come through only for shows already followed, so they stay up to date.
+/// ones come through only for shows in `monitored`, so they stay up to date. A show from an earlier
+/// season that ended in this one is introduced only when it is being watched.
 pub fn select_seasonal(
     entries: &[ListEntry],
     monitored: &HashSet<i64>,
@@ -401,7 +402,9 @@ pub fn select_seasonal(
             let planned = in_season(entry, &next)
                 || (in_season(entry, &current) && entry.status == MediaStatus::NotYetReleased);
             let finished_this_season = entry.status == MediaStatus::Finished
-                && (in_season(entry, &current) || entry.end_season.as_ref() == Some(&current));
+                && (in_season(entry, &current)
+                    || (entry.list_status == Some(ListStatus::Current)
+                        && entry.end_season.as_ref() == Some(&current)));
             releasing || planned || finished_this_season || followed
         })
         .cloned()
