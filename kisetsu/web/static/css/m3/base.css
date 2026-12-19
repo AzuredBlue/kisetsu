@@ -1,0 +1,46 @@
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  display: flex; height: 100dvh; overflow: hidden; background: var(--surface-container); color: var(--on-surface); font: var(--body-medium);
+  /* The face's digits are proportional; counts and countdowns must not shift as they tick. */
+  font-variant-numeric: tabular-nums;
+  text-rendering: geometricPrecision;
+}
+::selection { background: var(--primary); color: var(--on-primary); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+input, textarea { font: inherit; color: inherit; }
+ul, ol { padding: 0; list-style: none; }
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+table { border-collapse: collapse; width: 100%; }
+img { display: block; max-width: 100%; }
+svg { flex: none; }
+h1, h2, h3 { font: inherit; }
+b, strong { font-weight: 600; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid var(--secondary); outline-offset: 2px; }
+@media (forced-colors: active) { :focus-visible { outline-color: Highlight; } }
+.mono { font: 400 .8125rem/1.25rem var(--mono); }
+.tabular { font-variant-numeric: tabular-nums; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clamp-1, .clamp-2, .clamp-3 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp-1 { overflow-wrap: anywhere; }
+.clamp-2 { -webkit-line-clamp: 2; }
+.clamp-3 { -webkit-line-clamp: 3; }
+.muted { color: var(--on-surface-variant); }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { color: var(--error); }
+.info { color: var(--info); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.icon { width: 1.5rem; height: 1.5rem; fill: currentColor; }
+.icon-sm { width: 1.25rem; height: 1.25rem; }
+.loading { width: 3rem; height: 3rem; fill: var(--primary); &.small { width: 1.5rem; height: 1.5rem; } }
+.btn .loading, .row-btn .loading { width: 1.25rem; height: 1.25rem; fill: currentColor; }
+.row { display: flex; align-items: center; gap: .5rem; }
+.row.wrap { flex-wrap: wrap; }
+.row.between { justify-content: space-between; }
+.grow { flex: 1; min-width: 0; }
+.stack { display: grid; gap: 1.5rem; }
+.stack-sm { display: grid; gap: .5rem; }

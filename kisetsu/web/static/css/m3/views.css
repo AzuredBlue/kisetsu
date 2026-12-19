@@ -1,0 +1,422 @@
+/* ---- Posters and what is said about a show -------------------------------------------------- */
+
+.poster { position: relative; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; background: var(--surface-container-high);
+  & img, & .no-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  & .dim { opacity: .8; filter: grayscale(35%); }
+}
+.no-art { display: grid; place-items: center; padding: .5rem; background: var(--secondary-container); color: var(--on-secondary-container); font: var(--headline-medium); }
+.sr-poster { flex: none; width: 2.5rem; & .poster { border-radius: var(--small); } & .no-art { padding: 0; font: var(--title-small); } }
+.ep { font-weight: 600; color: var(--on-surface); }
+.when { color: var(--on-surface-variant); &.ok { color: var(--ok); } &.warn { color: var(--warn); } &.info { color: var(--info); } &.bad { color: var(--error); } }
+.state { color: var(--on-surface-variant); &.ok { color: var(--ok); } &.bad { color: var(--error); } &.warn { color: var(--warn); } &.info { color: var(--info); } }
+.count { flex: none; color: var(--on-surface-variant); }
+.problems { display: flex; flex-wrap: wrap; gap: 0 .75rem; font: var(--label-medium); }
+/* Release names use the text face; URLs, paths and the log use the mono one. */
+.release-name { flex: 1; min-width: 0; font: var(--body-small); color: var(--on-surface-variant); }
+
+/* ---- Shows ---------------------------------------------------------------------------------- */
+
+.show-section { gap: 1rem; & + & { margin-top: 1rem; } & .section-title { color: var(--primary); } & .page-head > .row { align-items: baseline; gap: .75rem; } & .page-head > .row.wrap { align-items: center; gap: .5rem; } }
+@keyframes show-swap-in { from { opacity: .2; } }
+.show-swap > * { animation: show-swap-in var(--fade-t) var(--fade) both; }
+.show-grid { display: grid; gap: 2rem 1.25rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+@media (min-width: 1024px) { .show-grid { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); } }
+/* A narrow card has no room for the usual release time next to its countdown. */
+.show-card .air-expected { display: none; }
+@media (min-width: 1024px) { .show-card .air-expected { display: inline; } }
+
+.show-card { display: flex; flex-direction: column; min-width: 0; cursor: pointer;
+  &:focus-visible { outline: none; & .poster-frame { outline: 3px solid var(--secondary); outline-offset: 3px; } }
+  & h3 { transition: color var(--fade-t) var(--fade); }
+  &:hover h3, &:focus-visible h3 { color: var(--show-text, var(--primary)); }
+}
+.poster-frame { position: relative; overflow: hidden; border-radius: var(--large); transition: var(--morph); .show-card:active & { border-radius: var(--extra-large); } }
+.tag-slot { position: absolute; top: .5rem; right: .5rem; & .pill { display: block; padding: .25rem .625rem; border-radius: var(--small); background: var(--surface-container-high); } }
+.show-text { display: flex; flex-direction: column; gap: .25rem; min-width: 0; padding-top: .75rem;
+  & h3 { font: var(--title-small); color: var(--on-surface); text-wrap: pretty; }
+  & > .meta.warn { font: var(--label-medium); }
+}
+.meta { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; min-width: 0; font: var(--body-small); color: var(--on-surface-variant); }
+/* "Ep 7 in 3d 19h" is one phrase: the episode carries the weight, the time follows it in plain text. */
+.air { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The filter and the actions of the page. */
+.add-search { position: relative;
+  & > .icon { position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: var(--on-surface); pointer-events: none; }
+  & .field { height: 3.5rem; padding: 0 1.25rem 0 3.5rem; border-radius: 1.75rem; background: var(--surface-container-high); box-shadow: none; &:hover:not(:focus) { background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-high)); } &:focus { outline: 2px solid var(--primary); outline-offset: -2px; } &::-webkit-search-cancel-button { appearance: none; } }
+}
+.shows-filter { width: 16rem; max-width: 100%; & > .icon { left: .75rem; } & .field { height: 2.5rem; padding-left: 2.5rem; border-radius: 1.25rem; font: var(--body-medium); } }
+@media (max-width: 599px) {
+  .show-section .page-head { row-gap: 1.25rem; }
+  .show-section .page-head > .row.wrap { flex: 1 1 100%; order: -1; }
+  .shows-filter { flex: 1; }
+  .shows-filter .field { height: 3rem; border-radius: 1.5rem; }
+  .shows-filter ~ .seg > button { min-height: 3rem; }
+  /* Adding a show is this view's floating button. */
+  .shows-filter + .btn { position: fixed; right: 1rem; bottom: 5.5rem; z-index: 20; --box: var(--primary-container); --on: var(--on-primary-container); min-height: 3.5rem; padding: 0 1.25rem 0 1rem; border-radius: var(--large); box-shadow: var(--shadow-3); font: var(--title-medium); & .icon { width: 1.5rem; height: 1.5rem; } }
+  .content:has(.shows-filter) { padding-bottom: 6rem; }
+}
+
+/* The list view: one row per show, with more columns as the list gets wide. */
+.show-list { container-type: inline-size; }
+.show-row {
+  display: flex; align-items: center; gap: 1rem; min-width: 0; padding: .5rem .5rem .5rem .75rem; cursor: pointer; font: var(--body-small);
+  & > * { min-width: 0; }
+  & .sr-title { flex: 1 1 0; & h3 { font: var(--title-small); color: var(--on-surface); } }
+  & .sr-feed-sub { color: var(--on-surface-variant); }
+  & .sr-air { flex: none; width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .sr-feed, & .sr-progress, & .sr-chip { display: none; flex: none; white-space: nowrap; color: var(--on-surface-variant); }
+  & .sr-feed, & .sr-progress { align-items: center; gap: .5rem; }
+  & .sr-progress .bar { flex: 1; }
+  & .sr-progress .count { width: 2.75rem; text-align: right; }
+  /* A show without a pause button keeps its columns in line with the rest. */
+  & .row-actions { flex: none; display: flex; justify-content: flex-end; min-width: 5rem; }
+}
+@container (min-width: 520px) { .show-row .sr-progress { display: flex; width: 8rem; } .show-row .sr-air { width: 13rem; } }
+@container (min-width: 680px) { .show-row .sr-chip { display: block; width: 4.5rem; text-align: right; } }
+@container (min-width: 1000px) { .show-row .sr-feed-sub { display: none; } .show-row .sr-feed { display: flex; width: 11rem; } }
+@container (min-width: 1300px) { .show-row .sr-feed { width: 14rem; } }
+/* A narrow list puts the air line under the title, so the title keeps the row's width. */
+@container (max-width: 519px) {
+  .show-row {
+    display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto auto; grid-template-areas: "poster title count actions" "poster air air actions" "poster chip chip actions"; gap: .125rem .75rem; padding-right: .25rem;
+    & .sr-poster { grid-area: poster; } & .sr-title { grid-area: title; align-self: end; } & .sr-feed-sub { white-space: normal; } & .sr-air { grid-area: air; width: auto; overflow: visible; white-space: normal; } & .row-actions { grid-area: actions; min-width: 0; }
+    & .sr-chip { display: block; grid-area: chip; &:empty { display: none; } }
+    & .sr-progress { display: flex; align-self: end; grid-area: count; & .bar { display: none; } & .count { width: auto; } }
+    & .sr-title h3 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  }
+}
+
+/* Episodes of any show that need a look, each with its action. */
+.attention-row { display: flex; align-items: center; gap: 1rem; padding: .5rem .5rem .5rem .75rem; cursor: pointer; & .state, & .ep { flex: none; font: var(--label-medium); } & > .muted { flex: none; font: var(--body-small); } }
+.attention-main { flex: 1; min-width: 0; }
+.attention-reason { font: var(--body-small); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+@media (max-width: 599px) { .attention-row { flex-wrap: wrap; row-gap: 0; & > .btn:not(.icon-only), & > .muted { order: 1; margin-left: 3.5rem; } & .attention-main { flex: 1 1 60%; } } .attention-main .history-title { flex-wrap: wrap; gap: 0 .5rem; & .history-show { flex-basis: 100%; line-height: 1.25rem; white-space: normal; } } }
+
+/* The first downloads, when the user went on while the search ran. */
+.first-downloads { display: grid; gap: 1rem; max-width: 44rem; padding: 1.5rem; --row: var(--surface-container-high); & .setup-show { --box: var(--row); } }
+.first-downloads-foot { justify-content: flex-end; flex-wrap: wrap; & .field-hint { flex: 1; min-width: 12rem; padding: 0; } & .btn:not(.primary) { --box: transparent; --on: var(--primary); } }
+
+/* ---- Show page ------------------------------------------------------------------------------ */
+
+.content.flush { padding: 0; }
+.show-page { min-height: 100%; }
+.show-backdrop, .show-banner .blur { display: none; }
+/* The banner is as wide as the pane and takes its corners; a show without one gets a band of its colour. */
+.show-banner { position: relative; height: 8rem; overflow: hidden; border-radius: 0 0 var(--extra-large) var(--extra-large); background: var(--secondary-container);
+  & .sharp { width: 100%; height: 100%; object-fit: cover; }
+  &:has(.sharp) { height: clamp(9rem, 22vw, 20rem); }
+}
+.show-body { display: grid; gap: 2rem 1.5rem; width: 100%; max-width: 1700px; padding: 0 1.5rem 1.5rem; grid-template-columns: minmax(0, 1fr); & > * { min-width: 0; } & .save-bar-slot { grid-column: 1 / -1; } }
+.show-top { display: flex; flex-direction: column; gap: 1rem; }
+.show-poster { position: relative; z-index: 1; flex: none; align-self: flex-start; width: 9rem; margin-top: -6rem; overflow: hidden; border-radius: var(--large-increased); }
+.show-banner:not(:has(.sharp)) + .show-body .show-poster { margin-top: -4rem; }
+.show-head { flex: 1; min-width: 0; padding-bottom: .5rem; }
+.show-head-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; & .grow { flex: 1 1 18rem; } & .grow .row { align-items: flex-start; gap: .25rem; } & p { font: var(--title-medium); font-weight: 500; } }
+.show-title { font: var(--headline-medium); overflow-wrap: anywhere; }
+.show-head .ext { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 1.25rem; color: var(--on-surface-variant); transition: var(--morph), var(--tone); & .icon { width: 1.25rem; height: 1.25rem; } &:hover { background: color-mix(in srgb, var(--on-surface-variant) 8%, transparent); } &:active { border-radius: var(--small); } }
+.show-delete.btn { --box: transparent; --on: var(--error); }
+.show-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; margin-top: .75rem; color: var(--on-surface-variant); & b { font-weight: 600; color: var(--on-surface); } & .pill { font: var(--label-large); } & .pill-ok { color: var(--on-surface); }
+  & .feed-fact { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; & .icon { width: 1.125rem; height: 1.125rem; } }
+}
+.feed-state { display: inline-flex; align-items: center; gap: .25rem; margin-left: .25rem; white-space: nowrap; }
+.show-progress { display: flex; align-items: center; gap: 1rem; max-width: 26rem; margin-top: 1rem; font: var(--body-small); & .bar { flex: 1; &.open { display: none; } } }
+@media (min-width: 1024px) {
+  .show-body { grid-template-columns: minmax(0, 1fr) 22rem; align-items: start; }
+  .show-top { grid-column: 1 / -1; flex-direction: row; align-items: flex-end; gap: 1.5rem; }
+  .show-poster { width: 13.5rem; margin-top: -8rem; }
+  .show-title { font: var(--display-small); }
+  .show-head .ext { margin-top: .125rem; }
+}
+@media (max-width: 599px) { .show-body { padding-inline: 1rem; } .show-delete.btn:first-child { margin-left: -1rem; } .show-poster { width: 7.5rem; margin-top: -5rem; } }
+
+.pane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; min-height: 2.5rem; margin-bottom: .75rem; & > .row { gap: .75rem; } & .tabular { white-space: nowrap; } & .btn.outline { margin-right: -.75rem; border: 0; --on: var(--primary); } }
+.list-head:first-child { padding-top: 0; }
+.list-row { display: flex; align-items: center; gap: .25rem 1rem; min-height: 3.25rem; padding: .25rem 1rem; font: var(--body-small); &:has(.row-btn) { padding-right: .375rem; } &.has-note { flex-wrap: wrap; padding-block: .5rem; } }
+.ep-no { flex: none; width: 4.25rem; font: var(--label-large); color: var(--on-surface); &.muted { color: var(--on-surface-variant); } }
+.row-end { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: .5rem; &.wide { min-width: 5rem; } }
+/* A reason under a row: why it failed, or why a release was not used. Lined up with the release name. */
+.row-note { flex-basis: 100%; padding-left: 5.25rem; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+.list-empty { padding: 1.25rem 1rem; text-align: center; font: var(--body-medium); color: var(--on-surface-variant); }
+/* On a phone a release name takes its own line under the episode number. */
+@media (max-width: 639px) { .list-row { flex-wrap: wrap; padding-block: .625rem; & .release-name { order: 3; flex-basis: 100%; } & .release-name:empty { display: none; } & .row-end { margin-left: auto; } & .row-note { order: 4; padding-left: 0; } } }
+
+.show-side { align-self: start; }
+@media (min-width: 1024px) and (min-height: 780px) { .show-side { position: sticky; top: 1.5rem; } }
+.side-card { display: grid; gap: 1.25rem; padding: 1.25rem; }
+/* The name a release was matched by; it is selected whole for copying. */
+.matched-as { display: grid; gap: .125rem; min-width: 0; padding: 0 1rem; & .field-hint { padding: 0; } & .matched-name { min-width: 0; overflow-wrap: break-word; } & .mono { user-select: all; } }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.feed-reset { margin-top: .75rem; }
+/* The save path grows with its text, so a long one is never cut off. */
+textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhere; }
+
+/* ---- Calendar ------------------------------------------------------------------------------- */
+
+.cal-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; & .btn + .btn { margin-left: -1rem; } & .btn:first-child { margin-left: -.5rem; } & .btn:last-child:not(.icon-only) { margin-left: 0; } }
+/* Narrow, the week is an agenda: one row per day, its airings side by side. From 60rem of room it is seven columns, where
+   a day nothing airs on (--cols, set by the view) takes less. */
+.cal-wrap { container-type: inline-size; }
+.cal-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; user-select: none; }
+.cal-day { display: grid; grid-template-columns: 6rem minmax(0, 1fr); column-gap: 1rem; padding: .75rem 1rem; border-radius: var(--extra-small); background: var(--surface-container);
+  &:first-child { border-top-left-radius: var(--large-increased); border-top-right-radius: var(--large-increased); } &:last-child { border-bottom-left-radius: var(--large-increased); border-bottom-right-radius: var(--large-increased); }
+  &:has(.today) { background: var(--surface-container-highest); }
+}
+.cal-head { display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: 0 .5rem; padding-top: .5rem; font: var(--body-small); & .section-title { font: var(--title-medium); } &.today .section-title { color: var(--primary); } }
+.cal-day.past .cal-head .section-title { color: var(--on-surface-variant); }
+.cal-rail { display: flex; flex-wrap: wrap; column-gap: 1.5rem; }
+.cal-slot { flex: 0 1 17rem; min-width: 12rem; padding: .5rem 0; }
+.cal-none { padding: .5rem 0; font: var(--body-small); line-height: 1.5rem; color: var(--on-surface-variant); }
+.cal-time { margin-bottom: .5rem; font: var(--title-small); &.passed { color: var(--on-surface-variant); } }
+.cal-items { display: grid; gap: 1rem; }
+.cal-item {
+  display: flex; align-items: flex-start; gap: .75rem; width: 100%; border-radius: var(--small); text-align: left; font: var(--body-small);
+  & .cal-poster { flex: none; width: 4rem; overflow: hidden; border-radius: var(--small); transition: opacity var(--fade-t) var(--fade); }
+  & .no-art { font: var(--title-medium); }
+  & .cal-info { flex: 1; min-width: 0; }
+  & .cal-info .row { gap: 0 .5rem; margin-top: .25rem; }
+  & h3 { font: var(--title-small); color: var(--on-surface); text-wrap: balance; overflow-wrap: anywhere; transition: color var(--fade-t) var(--fade); }
+  & .ep { color: var(--on-surface-variant); &.ok { color: var(--ok); } & .icon { display: block; width: 1.125rem; height: 1.125rem; } }
+  &.settled .cal-poster { opacity: .7; } &.paused .cal-poster { filter: grayscale(1); opacity: .5; }
+  &.paused h3, &.settled h3 { color: var(--on-surface-variant); font-weight: 500; }
+  &:hover h3 { color: var(--show-text, var(--primary)); }
+  &:hover .cal-poster { opacity: 1; }
+}
+/* Between the airings that are past and those to come. */
+.cal-now { display: flex; flex-direction: column; align-items: center; gap: .375rem; padding: .5rem 0; font: var(--label-medium); color: var(--primary); &::after { content: ""; flex: 1; width: 2px; border-radius: 1px; background: currentColor; } }
+/* On a phone the day's name sits over its date, so the label column stays narrow. */
+@container (max-width: 30rem) { .cal-day { grid-template-columns: 3.25rem minmax(0, 1fr); column-gap: .75rem; } .cal-head { flex-direction: column; } .cal-slot { min-width: 0; flex-basis: 100%; } .cal-now { flex: 1 1 100%; flex-direction: row; padding: 0; &::after { width: auto; height: 2px; } } }
+@container (min-width: 60rem) {
+  .cal-grid { grid-template-columns: var(--cols, repeat(7, 1fr)); min-height: 30rem; }
+  .cal-day { display: flex; flex-direction: column; gap: .5rem; padding: .75rem; &:first-child { border-radius: var(--large-increased) var(--extra-small) var(--extra-small) var(--large-increased); } &:last-child { border-radius: var(--extra-small) var(--large-increased) var(--large-increased) var(--extra-small); } }
+  .cal-head { padding: 0; }
+  .cal-rail { display: block; }
+  .cal-slot { min-width: 0; }
+  .cal-item .cal-poster { width: 3rem; }
+  .cal-now { flex-direction: row; gap: .5rem; &::after { width: auto; height: 2px; } }
+}
+
+/* ---- Feeds ---------------------------------------------------------------------------------- */
+
+.feed-row { display: flex; align-items: center; gap: .75rem; min-height: 4.5rem; padding: .5rem .5rem .5rem 1rem; user-select: none;
+  &[draggable="true"] { padding-left: .75rem; cursor: grab; }
+  &.selected, &.selected:hover { --box: var(--secondary-container); --lift: var(--large); & .feed-name, & .muted, & .feed-url, & .feed-use, & .prio, & .grip, & .feed-actions .btn { --on: var(--on-secondary-container); color: var(--on-secondary-container); } }
+  &.dragging { --lift: var(--large); opacity: .5; }
+  &.over { box-shadow: 0 -3px 0 -1px var(--primary); }
+  & .grip { color: var(--on-surface-variant); & .icon { display: block; } }
+  & .prio { flex: none; min-width: 1.25rem; text-align: center; font: var(--title-small); color: var(--on-surface-variant); }
+  & .feed-main { flex: 1; min-width: 0; &.pickable { align-self: stretch; display: grid; align-content: center; cursor: pointer; } }
+  & .feed-name { flex: 0 1 auto; min-width: 0; font: var(--title-medium); font-weight: 500; color: var(--on-surface); }
+  & .feed-main .row { align-items: baseline; gap: .75rem; font: var(--body-small); & > :not(.feed-name) { flex: none; white-space: nowrap; } }
+  & .feed-url { font: 400 .8125rem/1.25rem var(--mono); color: var(--on-surface-variant); }
+  /* Usage ends the name line, so the counts line up from row to row. */
+  & .feed-use { margin-left: auto; padding-left: 1rem; color: var(--on-surface-variant); }
+  & .feed-actions { flex: none; display: flex; }
+  /* Moving by one is for the keyboard; a pointer drags. It shows once one of its buttons has focus. */
+  & .feed-move { display: flex; width: 0; overflow: hidden; &:focus-within { width: auto; overflow: visible; } }
+  & .feed-delete:hover, & .feed-delete:focus-visible { --on: var(--error); }
+}
+/* Touch screens can't drag, so there the arrows are the way to reorder. */
+@media (hover: none) { .feed-row .feed-move { width: auto; overflow: visible; } .feed-row .grip { display: none; } }
+/* On a phone a feed's name has its own line; when it was read and what uses it go below. */
+@media (max-width: 639px) {
+  .feed-row .feed-main .row { flex-wrap: wrap; row-gap: 0; }
+  .feed-row .feed-name { flex-basis: 100%; }
+  .feed-row .feed-use { margin-left: 0; padding-left: 0; }
+}
+@media (max-width: 639px) and (hover: none) { .feed-row:has(.feed-actions) { flex-wrap: wrap; row-gap: 0; padding-bottom: .25rem; & .feed-main { flex-basis: 60%; } & .feed-actions { flex-basis: 100%; justify-content: flex-end; } } }
+.feeds-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.feeds-toggle { margin-left: auto; & .chev { transition: transform var(--spring-fast-t) var(--spring-fast); } &[aria-expanded="true"] { --box: var(--secondary); --on: var(--on-secondary); border-radius: var(--medium); & .chev { transform: rotate(180deg); } } }
+/* The feed list is the same width with the releases open or closed, so it and the toggle never move. */
+.feeds-layout { display: grid; grid-template-columns: minmax(0, 43rem); gap: 1.5rem; align-items: start; }
+.feeds-side { min-width: 0; display: flex; flex-direction: column; opacity: 0; transform: translateX(1.5rem); transition: opacity var(--fade-t) var(--fade), transform var(--spring-t) var(--spring); }
+.feeds-page.open .feeds-side { opacity: 1; transform: none; }
+.feeds-col, .feed-items { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.feed-sub { display: flex; align-items: center; min-height: 1.5rem; font: var(--body-small); & .row { gap: 1rem; } }
+.item-list { display: flex; flex-direction: column; }
+/* Wide: the panel takes the room beside the list (WIDE in FeedItems.js matches). With the panel mounted the page is exactly
+   one screen tall, so the release list shows what fits and pages instead of scrolling. */
+@media (min-width: 92rem) {
+  .feeds-layout { align-items: stretch; }
+  .feeds-page.with-side { display: flex; flex-direction: column; height: 100%;
+    & .feeds-layout { grid-template-columns: 43rem minmax(26rem, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
+  }
+  .feeds-side { overflow: hidden; min-height: 0; }
+  .feed-items { flex: 1; }
+  .feeds-col, .feed-items { min-height: 0; }
+  .feeds-card { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  .item-list { flex: 1; min-height: 0; overflow: hidden; }
+  .item-list > .item-row { flex: 1 1 0; max-height: 4.5rem; }
+}
+/* Beside the feed list, picking a row there is the filter, so the chips only show when the panel sits below the list. */
+.feed-items .section-title { color: var(--primary); }
+.feed-items-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-height: 2.5rem; & .seg { margin-left: auto; } }
+.feed-filter-hint { display: none; min-width: 0; }
+@media (min-width: 92rem) { .feed-items .chips { display: none; } .feed-filter-hint { display: block; flex: 0 1 auto; } }
+.item-row { display: flex; align-items: center; gap: 1.5rem; min-height: 3.75rem; padding: 0 1rem; & .release-name { font: var(--body-medium); color: var(--on-surface); user-select: all; } }
+/* One line, so every row is the same height: the show title gives way first, then the feed name. */
+.item-meta { display: flex; align-items: baseline; gap: .75rem; min-width: 0; font: var(--body-small); }
+.item-show { flex: 0 1 auto; min-width: 0; }
+.item-feed { flex: 0 1 auto; min-width: 4rem; max-width: 40%; }
+.item-when { flex: none; display: flex; flex-direction: column; align-items: flex-end; font: var(--body-small); }
+.verb { font: var(--label-medium); color: var(--primary); &.done { color: var(--ok); } &.busy { color: var(--info); } }
+.pager { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem;
+  & button, & .pager-gap { display: grid; place-items: center; min-width: 2.5rem; height: 2.5rem; font: var(--label-large); color: var(--on-surface-variant); }
+  & button { --on: var(--on-surface-variant); border-radius: 1.25rem; transition: var(--morph), var(--tone);
+    &:hover:not(:disabled) { background: color-mix(in srgb, var(--on) 8%, transparent); } &:active:not(:disabled) { border-radius: var(--small); } &:disabled { opacity: .38; cursor: default; }
+    &[aria-current="page"] { border-radius: var(--medium); &, &:hover { background: var(--secondary); color: var(--on-secondary); } } }
+}
+
+/* ---- History -------------------------------------------------------------------------------- */
+
+.history { container-type: inline-size; gap: 2rem; }
+.history-day { margin-bottom: .75rem; & .section-title { color: var(--primary); } }
+/* The right column has a fixed width, so the release names end at the same place on every row. */
+.history-row {
+  position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 12rem; column-gap: 1rem; align-items: center; padding: .5rem 1rem .5rem .75rem;
+  &:hover .history-show { color: var(--show-text, var(--primary)); text-decoration: none; }
+  /* The show's link stretches over the whole row; the texts to copy sit above it. */
+  & a.history-show::after { content: ''; position: absolute; inset: 0; }
+  & a.history-show:focus-visible { outline: none; &::after { outline: 3px solid var(--secondary); outline-offset: -3px; border-radius: var(--medium); } }
+  & .release-name, & .history-reason { position: relative; z-index: 1; width: fit-content; }
+  & .release-name { overflow-wrap: anywhere; user-select: all; }
+  & .ep { flex: none; font: var(--label-medium); }
+}
+.history-title { display: flex; align-items: baseline; gap: .75rem; min-width: 0; }
+.history-show { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--title-small); line-height: 1.5rem; color: var(--on-surface); transition: color var(--fade-t) var(--fade); }
+.history-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "status time" "feed feed"; column-gap: .75rem; font: var(--body-small); line-height: 1.375rem; color: var(--on-surface-variant); }
+.history-status { grid-area: status; display: flex; align-items: center; justify-content: flex-end; gap: .25rem; white-space: nowrap; & .icon { width: 1.125rem; height: 1.125rem; }
+  &.grabbed { color: var(--primary); } &.replaced { color: var(--info); } &.failed { color: var(--error); } &.missed { color: var(--warn); } &.done .icon { color: var(--ok); } }
+.history-reason { font: var(--body-small); color: var(--on-surface); }
+.history-time { grid-area: time; min-width: 2.5rem; text-align: right; }
+.history-feed { grid-area: feed; text-align: right; }
+/* Narrow: the title gets the width, and status, feed and time share a third line. */
+@container (max-width: 36rem) {
+  .history-row { grid-template-columns: 2.5rem minmax(0, 1fr); align-items: start; column-gap: .75rem; padding-block: .75rem; & > :first-child { grid-row: span 2; } }
+  .history-show { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; line-height: 1.25rem; }
+  .history-meta { grid-column: 2; display: flex; align-items: center; gap: .75rem; margin-top: .25rem; }
+  .history-feed { flex: 1; min-width: 0; text-align: left; }
+}
+
+/* ---- Logs ----------------------------------------------------------------------------------- */
+
+.page:has(.log-pane) { display: flex; flex-direction: column; height: 100%; gap: 1rem; }
+.log-pane { flex: 1; display: flex; flex-direction: column; min-height: 20rem; overflow: hidden; border-radius: var(--large-increased); background: var(--surface-container-low); }
+.log-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: .5rem .5rem .25rem 1.25rem; }
+.log-lines { flex: 1; padding: .25rem 1.25rem 1.25rem; overflow-y: auto; user-select: text; &:focus-visible { outline-offset: -3px; border-radius: var(--large-increased); } & .empty { font-family: var(--sans); } }
+.log-line { display: flex; align-items: flex-start; gap: 1rem; padding: .125rem 0; }
+.log-time { flex: none; color: var(--on-surface-variant); user-select: none; }
+.log-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; & b { font-weight: 500; } }
+.requests-wrap { position: relative; }
+/* Laid over the end of the summary, whose padding keeps the text clear of it. */
+.requests-reset { position: absolute; top: .5rem; right: .5rem; z-index: 1; }
+.requests-card { padding: .5rem; & summary { width: auto; flex-wrap: wrap; padding-block: .5rem; padding-right: 5rem; gap: 0 .25rem; } & p { padding: .5rem 1rem; } }
+.requests-table { display: block; overflow-x: auto; padding: 0 .75rem .75rem; font: var(--body-small);
+  & th, & td { padding: .5rem .75rem; text-align: left; white-space: nowrap; font-weight: inherit; }
+  & thead th { font: var(--label-medium); color: var(--on-surface-variant); }
+  & .num { text-align: right; }
+}
+
+/* ---- Settings ------------------------------------------------------------------------------- */
+
+.settings { container-type: inline-size; padding-bottom: 1rem; & .adv { display: block; } }
+.section-gap { margin-bottom: .75rem; }
+.settings .section-title { color: var(--primary); }
+.version-tag { margin-left: .25rem; font: var(--body-medium); }
+.form-grid { container-type: inline-size; }
+.settings-cols { display: grid; gap: 2rem; align-items: start; }
+.settings-col { display: contents; }
+.sec-downloads { order: 1; } .sec-connections { order: 2; } .sec-appearance { order: 3; } .sec-backup { order: 4; } .sec-version { order: 5; }
+/* The sections side by side when there is room; on one column they keep their natural order. */
+@container (min-width: 56rem) {
+  .settings-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; }
+  .settings-col { display: grid; gap: 2rem; align-content: start; min-width: 0; }
+}
+.set-row:has(.set-stack) { flex-direction: column; align-items: stretch; & .set-text { flex: none; } & .field-hint { padding: 0 1rem; } & .row { flex-wrap: wrap; gap: .75rem; } }
+.adv > .card + .danger-zone { margin-top: 1rem; background: none; & .set-row { border-radius: var(--large); } }
+.danger-zone .btn.danger { --box: var(--error-container); --on: var(--on-error-container); }
+.test-ok { color: var(--ok); font: var(--label-large); }
+.mono.test-bad { font: var(--body-medium); }
+.test-bad { color: var(--error); overflow-wrap: anywhere; }
+.test-wait { color: var(--on-surface-variant); }
+.backup-compare { font: var(--body-medium);
+  & th, & td { padding: .5rem .5rem .5rem 0; text-align: left; vertical-align: top; font-weight: inherit; }
+  & thead th, & tbody th { color: var(--on-surface-variant); }
+  & tbody td { color: var(--on-surface); }
+}
+
+/* ---- Setup ---------------------------------------------------------------------------------- */
+
+.setup { display: grid; place-items: center; padding: 1.5rem; overflow-y: auto; }
+.setup-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; width: min(38rem, 100%); padding: 2rem; border-radius: var(--extra-large); background: var(--surface); animation: setup-in var(--spring-t) var(--spring), fade-in var(--fade-t) var(--fade);
+  & h1 { font: var(--headline-medium); }
+  & .page-sub { font: var(--body-large); }
+  & .stack { gap: .75rem; }
+  & .card-divided { margin-top: 0 !important; }
+  & > .card { margin-top: 0 !important; }
+  & .field-hint { padding: 0; }
+  & .field-row .field-hint { padding: .25rem 1rem 0; }
+}
+@keyframes setup-in { from { transform: translateX(2rem); } }
+.setup .set-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.setup .row { flex-wrap: wrap; }
+.setup .swatches { gap: 2px; }
+.setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; & .btn:not(.primary) { --box: transparent; --on: var(--primary); } & > .row { margin-left: auto; } }
+/* The steps as one progress line, done and left. */
+.setup-steps { display: grid; gap: .5rem; font: var(--body-small); color: var(--on-surface-variant); }
+.setup-dots { order: 1; display: flex; gap: .25rem; width: 10rem; & span { flex: 1; height: .25rem; border-radius: 2px; background: var(--secondary-container); &.past, &.on { background: var(--primary); } } }
+.setup-error { color: var(--error); overflow-wrap: anywhere; }
+.setup-bar { display: flex; gap: .25rem; height: .25rem; overflow: hidden;
+  & > div { flex: none; min-width: .25rem; border-radius: 2px; background: var(--primary); transition: width var(--spring-t) var(--fade); }
+  &::after { content: ""; flex: 1; border-radius: 2px; background: var(--secondary-container); }
+  &.busy { position: relative; border-radius: 2px; background: var(--secondary-container); &::after { display: none; } & > div { width: 35%; animation: setup-run 1.6s cubic-bezier(.4, 0, .2, 1) infinite; } }
+}
+@keyframes setup-run { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+@media (prefers-reduced-motion: reduce) { .setup-bar.busy > div { width: 100%; animation: none; opacity: .6; } .setup-card { animation: none; } }
+.setup-bar-meta { display: flex; justify-content: space-between; gap: 1rem; font: var(--body-small); color: var(--on-surface-variant); }
+/* What the first downloads will be. */
+.setup-search { display: grid; gap: .5rem; }
+.setup-total { font: var(--body-large); color: var(--on-surface-variant); & strong { color: var(--on-surface); } }
+.setup-shows { max-height: min(22rem, 50dvh); overflow-y: auto; background: none; border-radius: var(--large); }
+.setup-show { flex: none; display: flex; align-items: center; gap: 1rem; padding: .5rem 1rem .5rem .75rem; & .sr-poster { width: 2rem; } }
+.setup-show-title { flex: 1; min-width: 0; font: var(--title-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-show-eps { flex: none; font: var(--body-small); color: var(--on-surface-variant); }
+.setup-idle .setup-shows { max-height: 14rem; }
+@media (max-width: 599px) { .setup { padding: 0; place-items: stretch; } .setup-card { align-content: start; width: 100%; padding: 1.5rem 1rem; border-radius: 0; } }
+
+/* ---- Adding a show by hand ------------------------------------------------------------------ */
+
+.add-step { grid-template-columns: minmax(0, 1fr); align-content: start; }
+.add-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.add-hint { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .75rem; padding: 0 1.25rem; }
+.add-hint .btn, .add-note .btn { min-height: 2rem; padding: 0 .75rem; border-radius: 1rem; }
+.add-entry { display: flex; align-items: center; gap: 1rem; width: 100%; min-height: 4.75rem; padding: .5rem 1rem .5rem .75rem; text-align: left; font: var(--body-small); & > .muted { flex: none; } & > .icon { flex: none; color: var(--on-surface-variant); } }
+.add-entry-title { font: var(--title-small); color: var(--on-surface); }
+.add-entry-meta { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+.add-entry-meta .pill, .add-release .pill, .add-feed .pill { color: var(--on-surface); }
+@media (max-width: 639px) { .add-entry-meta { align-items: baseline; & .truncate { white-space: normal; overflow: visible; } } }
+.add-empty { padding: 1.5rem; text-align: center; font: var(--body-medium); color: var(--on-surface-variant); & .loading { vertical-align: middle; margin-right: .5rem; } & .field-hint { max-width: 34rem; margin-inline: auto; padding-top: .5rem; } }
+.add-picked { display: flex; align-items: center; gap: 1.25rem; font: var(--body-medium); & .sr-poster { width: 4.5rem; & .poster { border-radius: var(--medium); } } & .section-title { font: var(--headline-small); white-space: normal; text-wrap: balance; } & .add-entry-meta { margin-top: .25rem; } }
+.add-note, .add-note.warn, .add-note.info { display: flex; align-items: flex-start; gap: .75rem; padding: .75rem 1rem; border-radius: var(--large); background: var(--surface-container); color: var(--on-surface); font: var(--body-medium); & span { flex: 1; min-width: 0; } & .mono { overflow-wrap: anywhere; } & .icon { flex: none; color: var(--info); } &.warn .icon { color: var(--warn); } & .btn { margin-block: -.375rem; } }
+.modal .add-note { padding: 0; background: none; }
+/* A picked show gets the page's full width for Feed beside Releases; narrower, they stack. */
+.page.add-two { max-width: 48rem; }
+.add-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+@media (min-width: 1024px) { .page.add-two { max-width: 78rem; } .add-cols { grid-template-columns: clamp(20rem, 32%, 26rem) minmax(0, 1fr); &.solo { grid-template-columns: minmax(0, 36rem); } } }
+.add-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; min-height: 2.5rem; font: var(--body-small); & .section-title { font: var(--title-large); color: var(--primary); } & .add-all { margin-left: auto; display: flex; gap: .25rem; } }
+.add-feed { align-items: flex-start; gap: 1rem; padding: .875rem 1rem; cursor: pointer; & input { margin-top: .125rem; }
+  & .feed-name { overflow-wrap: anywhere; }
+  & .add-feed-facts { display: flex; flex-wrap: wrap; gap: 0 1rem; font: var(--body-small); color: var(--on-surface-variant); }
+  & .add-feed-diff { margin-top: .25rem; font: var(--body-small); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  &.selected { & .add-feed-facts, & .add-feed-diff, & .state, & .pill { color: var(--on-secondary-container); } }
+}
+.add-release { display: flex; align-items: center; gap: 1rem; min-height: 3.25rem; padding: .5rem 1rem; font: var(--body-small); cursor: pointer; & .state, & .pill { flex: none; } }
+.add-hidden { padding: .75rem 1rem; font: var(--body-small); color: var(--on-surface-variant); }
+/* Stays at the bottom of the window on a long list, and is just the last block on a short one. */
+.add-bar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 1rem; justify-self: center; width: min(100%, 34rem); min-height: 4.5rem; padding: .75rem .75rem .75rem 1.75rem; border-radius: 2.25rem; background: var(--surface-container-highest); box-shadow: var(--shadow-3);
+  & .add-outcome { min-width: 0; } & .add-summary { font: var(--title-small); } & .add-summary-feed { font: var(--body-small); color: var(--on-surface-variant); } & .btn { min-height: 3rem; padding-inline: 1.25rem; border-radius: 1.5rem; } }
+/* On a phone the name needs its second line, or every row reads the same. */
+@media (max-width: 599px) {
+  .add-bar { gap: .75rem; padding-left: 1.5rem; & .btn .icon { display: none; } & .add-summary-feed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+  .add-release { gap: .75rem; & .ep-no { width: 3.5rem; } & .release-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; } }
+}

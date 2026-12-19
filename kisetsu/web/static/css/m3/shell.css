@@ -1,0 +1,113 @@
+/* The page frame: the navigation rail (a bar on a compact window), the app bar, and the pane the view scrolls in. */
+
+.backdrop { position: fixed; inset: 0; z-index: 35; background: rgb(0 0 0 / .4); animation: fade-in var(--fade-t) var(--fade) both; }
+.rail-slot { flex: none; width: 4.5rem; &.expanded { width: 13rem; } }
+.rail {
+  position: relative; z-index: 40; display: flex; flex-direction: column; width: 4.5rem; height: 100dvh; background: var(--surface-container); user-select: none;
+  &.expanded { width: 13rem; & nav { padding-inline: .5rem; } }
+  &.over { border-radius: 0 var(--extra-large) var(--extra-large) 0; background: var(--surface-container-high); box-shadow: var(--shadow-3); animation: rail-in var(--spring-t) var(--fade) both; }
+  & nav { flex: 1; display: flex; flex-direction: column; gap: .25rem; padding: .5rem .25rem; overflow-y: auto; }
+}
+@keyframes rail-in { from { transform: translateX(-10rem); opacity: 0; } }
+.rail-head { display: flex; flex-direction: column; align-items: center; gap: .25rem; padding: .75rem 0 0; }
+.rail.expanded .rail-head { flex-direction: row; gap: .5rem; height: 4rem; padding: 0 .5rem 0 1rem; & .theme { margin-left: auto; } }
+.brand { display: none; font: var(--title-large); .rail.expanded & { display: block; } }
+
+.nav-item {
+  --on: var(--on-surface-variant);
+  display: flex; flex-direction: column; align-items: center; gap: .25rem; width: 100%; padding: .25rem 0; color: var(--on); font: var(--label-small); transition: color var(--fade-fast-t) var(--fade-fast);
+  & .nav-icon { position: relative; isolation: isolate; display: grid; place-items: center; width: 3.5rem; height: 2rem; border-radius: 1rem; transition: var(--tone); }
+  /* The mark of the open view grows out from its middle. */
+  & .nav-icon::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--secondary-container); opacity: 0; transform: scaleX(.4); transition: transform var(--spring-fast-t) var(--spring-fast), opacity var(--fade-fast-t) var(--fade-fast); }
+  & .badge { display: none; }
+  &:hover .nav-icon { background: color-mix(in srgb, var(--on) 8%, transparent); }
+  &:active .nav-icon { background: color-mix(in srgb, var(--on) 10%, transparent); }
+  &[aria-current="page"] { color: var(--secondary); & .nav-icon { color: var(--on-secondary-container); &::before { opacity: 1; transform: none; } } }
+  &:focus-visible { outline: none; & .nav-icon { outline: 3px solid var(--secondary); outline-offset: 2px; } }
+}
+.rail.expanded .nav-item {
+  position: relative; isolation: isolate; flex-direction: row; gap: .75rem; min-height: 2.5rem; padding: 0 1rem; border-radius: 1.25rem; font: var(--label-large); font-weight: 500; transition: var(--morph), var(--tone);
+  & .nav-icon { position: static; isolation: auto; width: 1.5rem; height: 1.5rem; border-radius: inherit; background: none; }
+  & .badge { display: block; margin-left: auto; font: var(--label-medium); }
+  &:hover { background: color-mix(in srgb, var(--on) 8%, transparent); }
+  &:active { border-radius: var(--large); background: color-mix(in srgb, var(--on) 10%, transparent); }
+  &[aria-current="page"] { --on: var(--on-secondary-container); color: var(--on); font-weight: 600; }
+  &:focus-visible { outline: 3px solid var(--secondary); outline-offset: -3px; & .nav-icon { outline: none; } }
+}
+
+.rail-foot { display: grid; justify-items: center; gap: .5rem; padding: .75rem .5rem 1rem; }
+.next-check { text-align: center; font: var(--label-small); color: var(--on-surface-variant); & > :first-child { display: none; } }
+.rail-actions { display: flex; flex-direction: column; align-items: center; gap: .25rem; }
+.rail:not(.expanded) .sync:has(> .icon:first-child) { width: 3.5rem; padding: 0; & span { display: none; } & .icon { width: 1.5rem; height: 1.5rem; } }
+.rail.expanded {
+  & .rail-foot { justify-items: stretch; }
+  & .next-check { display: flex; justify-content: space-between; gap: .5rem; padding: 0 .75rem; font: var(--body-small); & > :first-child { display: inline; } & > :last-child { color: var(--on-surface); } }
+  & .rail-actions { flex-direction: row; }
+  & .sync { flex: 1; padding-inline: .5rem; }
+}
+@media (pointer: coarse) { .rail.expanded { & .rail-head { gap: 0; padding-left: .75rem; } & .nav-item { min-height: 3rem; border-radius: 1.5rem; } } }
+
+main { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow: hidden; }
+.topbar {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 1rem; height: 4rem; padding: 0 2rem 0 1.5rem;
+  & h1 { min-width: 0; font: var(--headline-medium); }
+  & .notes { display: flex; flex: none; align-items: center; gap: .25rem 1.25rem; font: var(--label-large); color: var(--on-surface-variant); &:empty { display: none; } }
+  & .note-warn { color: var(--warn); }
+  & .note-bad { color: var(--error); }
+  & .note-info { color: var(--info); }
+  /* A note that opens the view with its details is a text button. */
+  & button:is(.note-warn, .note-bad, .note-info) { min-height: 2.5rem; margin: 0 -.75rem; padding: 0 .75rem; border-radius: 1.25rem; transition: var(--morph), var(--tone); &:hover { background: color-mix(in srgb, currentColor 8%, transparent); } &:active { border-radius: var(--small); } }
+}
+.bar-menu, .nav-bar { display: none; }
+/* On a show's page the app bar leads back to where it was opened from; the show names itself below. */
+.crumbs {
+  & .crumb { display: flex; align-items: center; gap: .5rem; min-height: 2.5rem; margin-left: -.5rem; padding: 0 1rem 0 .5rem; border-radius: 1.25rem; transition: var(--morph), var(--tone); &:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); } &:active { border-radius: var(--small); } }
+  & > .icon { display: none; }
+  & > .truncate { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); }
+}
+
+.content { flex: 1; margin: 0 .75rem .75rem 0; padding: 1.5rem; overflow-y: auto; border-radius: var(--extra-large); background: var(--surface); }
+@media (max-width: 599px) {
+  body { flex-direction: column; background: var(--surface); }
+  .rail-slot { display: none; }
+  .topbar { flex-wrap: wrap; row-gap: 0; height: auto; min-height: 4rem; padding: 0 .5rem 0 1rem; & > .row { flex: 1; min-height: 4rem; } & .notes { order: 1; flex: 1 1 100%; flex-wrap: wrap; padding-bottom: .5rem; } & button:is(.note-warn, .note-bad, .note-info) { min-height: 2rem; } }
+  .bar-menu { display: block; }
+  .topbar h1 { font: var(--headline-small); }
+  .content { margin: 0; padding: .5rem 1rem 1rem; border-radius: 0; }
+  .nav-bar { display: flex; flex: none; padding: .375rem .25rem max(.375rem, env(safe-area-inset-bottom)); background: var(--surface-container); & .nav-item { flex: 1; min-width: 0; } }
+}
+
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-content: start; }
+.page.narrow { max-width: 60rem; }
+.page.medium { max-width: 48rem; }
+.page.wide { max-width: 78rem; }
+.page.full { max-width: 1900px; }
+.page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; min-height: 2.5rem; }
+
+/* Opening or closing a show: the view rises or drops while the poster moves between its two places. */
+.content { view-transition-name: content; }
+@keyframes vt-rise { from { opacity: 0; transform: translateY(1.5rem); } }
+@keyframes vt-drop { to { opacity: 0; transform: translateY(1.5rem); } }
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+.toasts { view-transition-name: toasts; }
+::view-transition-group(toasts) { animation: none; }
+::view-transition-old(toasts) { display: none; }
+::view-transition-new(toasts) { animation: none; }
+html.vt-open::view-transition-old(content) { animation: vt-fade-out var(--fade-t) var(--fade) both; }
+html.vt-open::view-transition-new(content) { animation: vt-rise .38s var(--spring) both; }
+html.vt-close::view-transition-old(content) { animation: vt-drop var(--fade-t) var(--fade) both; }
+html.vt-close::view-transition-new(content) { animation: vt-fade-in var(--fade-t) var(--fade) both; }
+::view-transition-group(show-poster) { animation-duration: .38s; animation-timing-function: var(--spring); }
+/* The snapshots are square, as the card's poster is rounded by its frame, so the pair is clipped and its corners change
+   between the two posters. */
+::view-transition-image-pair(show-poster) { overflow: hidden; animation: vt-round .38s var(--fade) both; }
+@keyframes vt-round { from { border-radius: var(--vt-r-from, 0px); } to { border-radius: var(--vt-r-to, var(--vt-r-from, 0px)); } }
+::view-transition-group(root) { animation: none; }
+::view-transition-old(root) { animation: none; }
+/* The frame's colours fade from the user's to the show's. */
+::view-transition-new(root) { animation: vt-fade-in var(--fade-t) var(--fade) both; }
+::view-transition-image-pair(root) { isolation: auto; }
+::view-transition-old(root), ::view-transition-new(root), ::view-transition-old(content), ::view-transition-new(content) { mix-blend-mode: normal; }
+::view-transition-old(show-poster), ::view-transition-new(show-poster) { height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }

@@ -49,7 +49,7 @@ function FeedForm({ feed, close }) {
   return html`<form onSubmit=${submit}>
     <h2>${feed ? `Edit '${feed.name}'` : 'Add RSS feed'}</h2>
     <div class="body">
-      <div><label class="field-label" for="feed-name">Name</label><input id="feed-name" class="field" required autocomplete="off" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
+      <div><label class="field-label" for="feed-name">Name</label><input id="feed-name" class="field" placeholder=" " required autocomplete="off" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
       <div>
         <label class="field-label" for="feed-url">RSS URL</label>
         <input id="feed-url" class="field mono" type="url" required autocomplete="off" placeholder="https://…" value=${url} onInput=${(e) => setUrl(e.target.value)} />

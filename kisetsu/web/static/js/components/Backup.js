@@ -60,7 +60,7 @@ export async function restoreBackup(setBusy) {
       <${Compare} backup=${plan.backup} current=${plan.current} />
       ${plan.password_needed ? html`<div>
         <label class="set-name" for="restore-password">qBittorrent password</label>
-        <input id="restore-password" class="field" type="password" autocomplete="new-password" style="margin-top:.375rem" onInput=${(e) => { password = e.target.value; }} />
+        <input id="restore-password" class="field" placeholder=" " type="password" autocomplete="new-password" style="margin-top:.375rem" onInput=${(e) => { password = e.target.value; }} />
         <p class="field-hint">Backups don't include it. Leave it blank if qBittorrent doesn't ask for one.</p>
       </div>` : null}`,
   });

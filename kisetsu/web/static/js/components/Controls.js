@@ -1,9 +1,15 @@
 import { html, useLayoutEffect, useRef } from '../ui.js';
 import { ACCENT_PRESETS, KISETSU_ACCENT, swatchColor } from '../color.js';
+import { isM3 } from '../interface.js';
+import { Seg as M3Seg, SetRow as M3SetRow, Swatches as M3Swatches } from '../m3/controls.js';
 import { Icon } from './Icon.js';
 
+export const Seg = isM3 ? M3Seg : ClassicSeg;
+export const Swatches = isM3 ? M3Swatches : ClassicSwatches;
+export const SetRow = isM3 ? M3SetRow : ClassicSetRow;
+
 // A row of mutually exclusive choices. `options` are [value, label] or [value, label, icon].
-export function Seg({ value, options, onChange, small = false, icons = false, label }) {
+function ClassicSeg({ value, options, onChange, small = false, icons = false, label }) {
   const box = useRef(null);
   // The highlight is one element that slides to the pressed button.
   useLayoutEffect(() => {
@@ -30,7 +36,7 @@ export function Seg({ value, options, onChange, small = false, icons = false, la
 }
 
 // Kisetsu, the accent presets and a custom colour picker, each drawn in the accent's bright colour.
-export function Swatches({ value, onPick, onPreview }) {
+function ClassicSwatches({ value, onPick, onPreview }) {
   const kisetsu = value === KISETSU_ACCENT;
   const preset = kisetsu || ACCENT_PRESETS.some(p => p[1] === value);
   const shown = ACCENT_PRESETS.map(([name, hex]) => [name, hex, swatchColor(hex)]);
@@ -57,7 +63,7 @@ export function SaveBar({ open, onDiscard, onSave, saving = false, label = 'Save
 }
 
 // One labelled settings line: name and hint on the left, the control on the right.
-export function SetRow({ name, hint, htmlFor, size, children }) {
+function ClassicSetRow({ name, hint, htmlFor, size, children }) {
   return html`<div class="set-row">
     <div class="set-text">
       ${htmlFor ? html`<label class="set-name" for=${htmlFor}>${name}</label>` : html`<div class="set-name">${name}</div>`}

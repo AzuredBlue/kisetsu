@@ -214,14 +214,14 @@ export function Settings() {
               <div class="set-stack">
                 <div><label class="field-label" for="set-qbit-host">Address</label><input id="set-qbit-host" class="field" placeholder="http://localhost:8080" ...${bind('qbit_host')} /></div>
                 <div class="set-pair">
-                  <div><label class="field-label" for="set-qbit-user">Username</label><input id="set-qbit-user" class="field" ...${bind('qbit_username')} /></div>
-                  <div><label class="field-label" for="set-qbit-pass">Password</label><input id="set-qbit-pass" class="field" type="password" autocomplete="new-password" ...${bind('qbit_password')} /></div>
+                  <div><label class="field-label" for="set-qbit-user">Username</label><input id="set-qbit-user" class="field" placeholder=" " ...${bind('qbit_username')} /></div>
+                  <div><label class="field-label" for="set-qbit-pass">Password</label><input id="set-qbit-pass" class="field" placeholder=" " type="password" autocomplete="new-password" ...${bind('qbit_password')} /></div>
                 </div>
                 <p class="field-hint">Leave the password blank to keep the saved one.</p>
                 <div class="row"><button type="button" class="btn sm" onClick=${testConnection}>Test connection</button><span class=${`test-${test.state}`}>${test.text}</span></div>
               </div>
             <//>
-            <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Kisetsu follows what airs this season or next on your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" ...${bind('anilist_username')} /><//>
+            <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Kisetsu follows what airs this season or next on your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" placeholder=" " ...${bind('anilist_username')} /><//>
           </div>
         </section>
         <section class="sec-appearance">

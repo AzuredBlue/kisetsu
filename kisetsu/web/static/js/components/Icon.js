@@ -1,4 +1,7 @@
 import { html } from '../ui.js';
+import { isM3 } from '../interface.js';
+import { symbol } from '../m3/icons.js';
+import { Loading } from '../m3/Loading.js';
 
 const PATHS = {
   shows: 'M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z',
@@ -41,12 +44,15 @@ const SOLID = {
   play: 'M8 5v14l11-7z',
 };
 
-export function Icon({ name, small = false, class: extra = '' }) {
+// `filled` is the Material symbol's filled form, for the view that is open.
+export function Icon({ name, small = false, filled, class: extra = '' }) {
+  if (isM3) return html`<svg class=${`icon${small ? ' icon-sm' : ''}${extra ? ` ${extra}` : ''}`} viewBox="0 -960 960 960" aria-hidden="true"><path d=${symbol(name, filled)} /></svg>`;
   const solid = SOLID[name];
   const cls = `icon${small ? ' icon-sm' : ''}${solid ? ' icon-fill' : ''}${extra ? ` ${extra}` : ''}`;
   return html`<svg class=${cls} viewBox="0 0 24 24" aria-hidden="true"><path d=${solid || PATHS[name]} /></svg>`;
 }
 
 export function Spinner({ small = false }) {
+  if (isM3) return html`<${Loading} small=${small} />`;
   return html`<svg class=${`icon spin${small ? ' icon-sm' : ''}`} viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity=".25" /><path d="M21 12a9 9 0 00-9-9" /></svg>`;
 }

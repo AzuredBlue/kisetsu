@@ -1,0 +1,59 @@
+/* The colour roles, type, shapes and springs every rule draws from. The colours are what m3/scheme.js gives Kisetsu with a
+   subtle tint; another colour or tint replaces them, as does a show's page while it is open. */
+@font-face { font-family: 'Google Sans Flex'; font-weight: 400 700; font-stretch: 100% 115%; font-display: swap; src: url('../../fonts/google-sans-flex-latin.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Google Sans Flex'; font-weight: 400 700; font-stretch: 100% 115%; font-display: swap; src: url('../../fonts/google-sans-flex-latin-ext.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400 500; font-display: swap; src: url('../../fonts/plex-mono-latin-400.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400 500; font-display: swap; src: url('../../fonts/plex-mono-latin-ext-400.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+
+:root {
+  color-scheme: dark;
+  --primary: #b7c4ff; --on-primary: #0b2978; --primary-container: #294190; --on-primary-container: #dce1ff;
+  --secondary: #bdc5eb; --on-secondary: #272f4d; --secondary-container: #3e4565; --on-secondary-container: #dce1ff;
+  --tertiary: #edb6e2; --on-tertiary: #492245; --tertiary-container: #62385d; --on-tertiary-container: #ffd7f5;
+  --ok: #6cdba4; --warn: #ffb873; --info: #a8c8ff; --surface: #0f1321; --surface-container-low: #171b29;
+  --surface-container: #1b1f2e; --surface-container-high: #262938; --surface-container-highest: #313444;
+  --on-surface: #e2e1ec; --on-surface-variant: #c1c5e0; --outline: #8b8fa9; --outline-variant: #41465c;
+  --inverse-surface: #e2e1ec; --inverse-on-surface: #2f3038;
+  --error: #ffb4ab; --on-error: #690005; --error-container: #93000a; --on-error-container: #ffdad6;
+  --shadow-3: 0 4px 8px 3px rgb(0 0 0 / .15), 0 1px 3px rgb(0 0 0 / .3);
+
+  /* Type: names are the Material roles. Headings are wider than text. 13px is the floor, 12px for a label under an icon. */
+  --sans: 'Google Sans Flex', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --display-small: semi-expanded 600 2.25rem/2.75rem var(--sans);
+  --headline-medium: semi-expanded 600 1.75rem/2.25rem var(--sans);
+  --headline-small: semi-expanded 600 1.5rem/2rem var(--sans);
+  --title-large: semi-expanded 600 1.375rem/1.75rem var(--sans);
+  --title-medium: 600 1rem/1.5rem var(--sans);
+  --title-small: 600 .875rem/1.25rem var(--sans);
+  --body-large: 400 1rem/1.5rem var(--sans);
+  --body-medium: 400 .875rem/1.25rem var(--sans);
+  --body-small: 400 .8125rem/1.125rem var(--sans);
+  --label-large: 600 .875rem/1.25rem var(--sans);
+  --label-medium: 500 .8125rem/1.125rem var(--sans);
+  --label-small: 500 .75rem/1rem var(--sans);
+
+  /* Corners. A control rounded in full takes half its height, so it can change into a squarer one evenly. */
+  --extra-small: .25rem; --small: .5rem; --medium: .75rem; --large: 1rem; --large-increased: 1.25rem; --extra-large: 1.75rem;
+
+  /* Springs for what moves or changes shape (they may overshoot) and for colour and opacity (they do not). */
+  --spring-fast: linear(0, .012 1.8%, .047 3.5%, .115 5.8%, .223 8.5%, .62 17.2%, .759 20.8%, .866 24%, .951 27.3%, 1.014 30.5%, 1.059 34%, 1.087 38%, 1.095 42.8%, 1.077 49.8%, 1.014 65.8%, .994 77%, 1); --spring-fast-t: 330ms;
+  --spring: linear(0, .01 2%, .046 4.5%, .114 7.5%, .252 12.2%, .513 20.8%, .646 25.8%, .751 30.5%, .838 35.5%, .906 40.8%, .957 46.8%, .992 53.8%, 1.012 63%, 1.013 80%, 1); --spring-t: 380ms;
+  --fade-fast: linear(0, .012 2.2%, .054 5%, .138 8.8%, .448 20.5%, .578 26.2%, .68 31.8%, .768 37.8%, .838 44.2%, .897 52%, .941 61.5%, .973 74.2%, .993 94.5%, 1); --fade-fast-t: 120ms;
+  --fade: linear(0, .01 2%, .047 4.5%, .125 8%, .455 20.2%, .582 25.8%, .686 31.2%, .771 37%, .842 43.5%, .899 51%, .943 60.2%, .974 72.8%, .993 92.8%, 1); --fade-t: 190ms;
+  --morph: border-radius var(--spring-fast-t) var(--spring-fast);
+  --tone: background-color var(--fade-fast-t) var(--fade-fast), color var(--fade-fast-t) var(--fade-fast);
+}
+@media (prefers-reduced-motion: reduce) { :root { --spring-fast-t: 0ms; --spring-t: 0ms; } }
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --primary: #4359a9; --on-primary: #ffffff; --primary-container: #dce1ff; --on-primary-container: #294190;
+  --secondary: #555d7e; --on-secondary: #ffffff; --secondary-container: #dce1ff; --on-secondary-container: #3e4565;
+  --tertiary: #7c4f76; --on-tertiary: #ffffff; --tertiary-container: #ffd7f5; --on-tertiary-container: #62385d;
+  --ok: #006c47; --warn: #8c5000; --info: #2b5fa3; --surface: #faf8ff; --surface-container-low: #f3f2fd;
+  --surface-container: #eeedf8; --surface-container-high: #e8e7f2; --surface-container-highest: #e2e1ec;
+  --on-surface: #1a1b23; --on-surface-variant: #444654; --outline: #747685; --outline-variant: #c4c5d6;
+  --inverse-surface: #2f3038; --inverse-on-surface: #f1f0fa;
+  --error: #ba1a1a; --on-error: #ffffff; --error-container: #ffdad6; --on-error-container: #93000a;
+}

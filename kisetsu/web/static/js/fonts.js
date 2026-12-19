@@ -1,8 +1,18 @@
-// Inter is one variable font: the first text drawn at a size and weight not drawn before makes the browser build
+import { isM3 } from './interface.js';
+
+// The text face is one variable font: the first text drawn at a size and weight not drawn before makes the browser build
 // that instance, several milliseconds each, and a page that brings new ones (a show's page has its title, bold
 // counts and the mono release names) paid for them all in the frame it opened in. They are built here while the
 // browser is idle, so the views open without it.
-const FACES = [
+const FACES = isM3 ? [
+  ['Google Sans Flex', 13, [400, 500, 600]],
+  ['Google Sans Flex', 14, [400, 500, 600]],
+  ['Google Sans Flex', 16, [400, 500, 600]],
+  ['Google Sans Flex', 22, ['600 semi-expanded']],
+  ['Google Sans Flex', 28, ['600 semi-expanded']],
+  ['Google Sans Flex', 36, ['600 semi-expanded']],
+  ['IBM Plex Mono', 13, [400]],
+] : [
   ['Inter', 13, [450, 500, 600, 700]],
   ['Inter', 14, [400, 450, 500, 600, 700]],
   ['Inter', 15, [450, 500, 600]],

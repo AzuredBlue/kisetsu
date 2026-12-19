@@ -2,8 +2,10 @@ import { html, render, useEffect, useState } from './ui.js';
 import { setErrorHandler, apiFetch } from './api.js';
 import { connect, useResource } from './store.js';
 import { applyTheme, applyUserAccent, toggleTheme, resolvedTheme, useTheme } from './theme.js';
-import { leaveTarget, requestLeave, useNow, useRoute } from './router.js';
-import { wait } from './format.js';
+import { leaveTarget, requestLeave, useRoute } from './router.js';
+import { isM3 } from './interface.js';
+import { isCurrent, NAV, NextCheck, useDownloads } from './nav.js';
+import { BarMenu, NavBar, NavRail } from './m3/Navigation.js';
 import { warmFonts } from './fonts.js';
 import { addList, settings, setupStatus, showPage, status } from './data.js';
 import { Icon, Spinner } from './components/Icon.js';
@@ -20,16 +22,7 @@ import { Logs } from './views/Logs.js';
 import { Settings } from './views/Settings.js';
 import { Setup } from './views/Setup.js';
 
-const NAV = [
-  ['shows', 'Shows', 'shows'],
-  ['calendar', 'Calendar', 'calendar'],
-  ['history', 'History', 'history'],
-  ['feeds', 'RSS Feeds', 'feeds'],
-  ['settings', 'Settings', 'settings'],
-  ['logs', 'Logs', 'logs'],
-];
 const TITLES = { ...Object.fromEntries(NAV.map(([id, label]) => [id, label])), add: 'Add show' };
-const CHECK_JOBS = ['startup', 'refresh_feeds', 'sync_anilist', 'backfill'];
 
 function Notes({ info }) {
   if (!info) return null;
@@ -56,34 +49,9 @@ function Notes({ info }) {
   </div>`;
 }
 
-function NextCheck({ info, at }) {
-  const now = useNow();
-  if (!info) return html`<span>…</span>`;
-  const running = (info.running || []).some(name => CHECK_JOBS.includes(name));
-  if (running) return html`<span>Checking…</span>`;
-  if (info.next_feed_read_in === null || info.next_feed_read_in === undefined) {
-    return html`<span>${info.feeds === 0 ? 'No feeds' : !info.ready ? 'Starting…' : 'Idle'}</span>`;
-  }
-  const left = info.next_feed_read_in - (now - at) / 1000;
-  return html`<span>${left <= 0 ? 'Checking…' : wait(left)}</span>`;
-}
-
 function Sidebar({ route, open, onClose, info, at }) {
   useTheme();
-  const [busy, setBusy] = useState(false);
-  const running = (info && (info.running || []).some(name => CHECK_JOBS.includes(name))) || busy;
-  const paused = info && info.all_paused;
-  const sync = async () => {
-    setBusy(true);
-    try { await apiFetch('/api/refresh', { method: 'POST' }); } catch (err) { /* shown by apiFetch */ }
-    setBusy(false);
-  };
-  const togglePause = async () => {
-    try {
-      await apiFetch(paused ? '/api/shows/resume-all' : '/api/shows/pause-all', { method: 'POST' });
-      toast(paused ? 'All downloads resumed.' : 'All downloads paused. Torrents already added carry on.', 'success');
-    } catch (err) { /* shown by apiFetch */ }
-  };
+  const { running, paused, sync, togglePause } = useDownloads(info);
   const badge = (id) => {
     if (!info) return null;
     if (id === 'shows') return info.shows;
@@ -100,7 +68,7 @@ function Sidebar({ route, open, onClose, info, at }) {
         </button>
       </div>
       <nav aria-label="Views">
-        ${NAV.map(([id, label, icon]) => html`<button type="button" class="nav-item" key=${id} aria-current=${route.name === id || (route.name === 'show' && id === leaveTarget()) || (id === 'shows' && route.name === 'add') ? 'page' : undefined} onClick=${async () => { if (await requestLeave(id) !== false) onClose(); }}>
+        ${NAV.map(([id, label, icon]) => html`<button type="button" class="nav-item" key=${id} aria-current=${isCurrent(id, route) ? 'page' : undefined} onClick=${async () => { if (await requestLeave(id) !== false) onClose(); }}>
           <${Icon} name=${icon} /><span>${label}</span>
           ${badge(id) !== null && badge(id) !== undefined ? html`<span class="badge">${badge(id)}</span>` : null}
         </button>`)}
@@ -119,18 +87,21 @@ function Sidebar({ route, open, onClose, info, at }) {
     </aside>`;
 }
 
+// The way back has an arrow in the Material 3 app bar.
+const backIcon = isM3 ? html`<${Icon} name="exit" />` : null;
+
 // On a show's page the title is a trail: Shows, which leads back, then the show.
 function ShowTitle({ id }) {
   const page = useResource(showPage(id));
   const name = page.data ? page.data.title : '';
-  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => requestLeave()} title="Back (Esc)">${TITLES[leaveTarget()] || 'Shows'}</button>${name ? html`<${Icon} name="forward" small /><span class="truncate">${name}</span>` : null}</h1>`;
+  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => requestLeave()} title="Back (Esc)">${backIcon}${TITLES[leaveTarget()] || 'Shows'}</button>${name ? html`<${Icon} name="forward" small /><span class="truncate">${name}</span>` : null}</h1>`;
 }
 
 // A picked entry on the Add show page is titled the same way: Add show, which leads back to the list, then the show.
 function AddTitle({ id }) {
   const list = useResource(addList);
   const entry = list.data && list.data.entries.find(e => e.anilist_id === id);
-  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => requestLeave('add')} title="Back (Esc)">${TITLES.add}</button>${entry ? html`<${Icon} name="forward" small /><span class="truncate">${entry.title}</span>` : null}</h1>`;
+  return html`<h1 class="crumbs"><button type="button" class="crumb" onClick=${() => requestLeave('add')} title="Back (Esc)">${backIcon}${TITLES.add}</button>${entry ? html`<${Icon} name="forward" small /><span class="truncate">${entry.title}</span>` : null}</h1>`;
 }
 
 function Shell() {
@@ -148,17 +119,19 @@ function Shell() {
   const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, logs: Logs, settings: Settings }[route.name];
   const title = TITLES[route.name];
   return html`
-    <${Sidebar} route=${route} open=${menu} onClose=${() => setMenu(false)} info=${info} at=${live.at} />
+    ${isM3 ? html`<${NavRail} route=${route} info=${info} at=${live.at} />` : html`<${Sidebar} route=${route} open=${menu} onClose=${() => setMenu(false)} info=${info} at=${live.at} />`}
     <main>
       <header class="topbar">
         <div class="row" style="min-width:0">
-          <button type="button" class="btn plain icon-only menu-btn" onClick=${() => setMenu(true)} aria-label="Open menu"><${Icon} name="menu" /></button>
+          ${isM3 ? null : html`<button type="button" class="btn plain icon-only menu-btn" onClick=${() => setMenu(true)} aria-label="Open menu"><${Icon} name="menu" /></button>`}
           ${route.name === 'show' ? html`<${ShowTitle} id=${route.id} />` : route.name === 'add' && route.id ? html`<${AddTitle} id=${route.id} />` : html`<h1 class="truncate">${title}</h1>`}
         </div>
         <${Notes} info=${info} />
+        ${isM3 ? html`<${BarMenu} info=${info} at=${live.at} />` : null}
       </header>
       <div class=${`content${route.name === 'show' ? ' flush' : ''}`} id="content"><${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} /></div>
-    </main>`;
+    </main>
+    ${isM3 ? html`<${NavBar} route=${route} />` : null}`;
 }
 
 function App() {
