@@ -104,8 +104,9 @@
 .content.flush { padding: 0; }
 .show-page { position: relative; isolation: isolate; min-height: 100%; }
 .show-page * { scrollbar-color: rgb(var(--ac) / .45) transparent; }
+/* As tall as the content area under the 3.5rem top bar, not the page, so a longer list does not stretch the art. */
 .show-backdrop {
-  position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  position: absolute; inset: 0 0 auto; height: calc(100dvh - 3.5rem); max-height: 100%; z-index: -1; overflow: hidden; pointer-events: none;
   mask-image: linear-gradient(to bottom, #000 0, rgb(0 0 0 / .5) 45%, transparent 90%);
   &::after { content: ""; position: absolute; inset: 0; background: rgb(var(--bg) / .5); }
   & img.blur { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; object-fit: cover; transform-origin: 0 0; transform: scale(8.8); filter: blur(5px) saturate(1.5); opacity: .6; }
