@@ -181,6 +181,15 @@ pub(super) fn reset_requests(_call: &mut Call<'_, '_>) -> ApiResult {
     success()
 }
 
+/// The downloads under way, with their progress as qBittorrent has it now.
+pub(super) fn downloads(call: &mut Call<'_, '_>) -> ApiResult {
+    let (body, unsettled) = call.runtime().engine.call(views::downloads)?;
+    if unsettled {
+        poke(call, "settle");
+    }
+    ok(&body)
+}
+
 pub(super) fn history(call: &mut Call<'_, '_>) -> ApiResult {
     let pairs = call.query();
     let mut problems = Problems::default();

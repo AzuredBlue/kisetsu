@@ -3,6 +3,7 @@
 
 mod attention;
 mod counts;
+mod downloads;
 mod feeds;
 mod history;
 mod shows;
@@ -23,6 +24,7 @@ pub use attention::{
     ATTENTION_DISMISSED_KEY, attention, dismissed_attention, rows as attention_rows,
 };
 pub use counts::counts;
+pub use downloads::downloads;
 pub use feeds::{feed_items, feeds};
 pub use history::{HISTORY_KINDS, history};
 pub use shows::{card_for, show_view, shows};

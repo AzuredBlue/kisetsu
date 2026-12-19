@@ -281,6 +281,8 @@ impl FakeQbit {
             added_on: Some(now),
             completion_on: seed.finished.then_some(now),
             last_activity: None,
+            speed: 0,
+            eta: None,
         };
         self.truth.insert(torrent.hash.clone(), torrent.clone());
         torrent
@@ -396,6 +398,8 @@ impl Qbit for FakeQbit {
             added_on: Some(self.clock.now()),
             completion_on: None,
             last_activity: None,
+            speed: 0,
+            eta: None,
         };
         let shelf = if self.hide_added {
             &mut self.hidden

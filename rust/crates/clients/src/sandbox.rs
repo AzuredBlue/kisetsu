@@ -231,6 +231,7 @@ impl<Q: Qbit> SandboxQbit<Q> {
         } else {
             "downloading"
         };
+        let running = status == "downloading";
         let active = if fake.running_since.is_some() {
             Some(now)
         } else {
@@ -250,6 +251,12 @@ impl<Q: Qbit> SandboxQbit<Q> {
             added_on: when(Some(fake.added_at)),
             completion_on: when(fake.completed_at),
             last_activity: when(active),
+            speed: if running {
+                (FAKE_SIZE as f64 / download_seconds) as i64
+            } else {
+                0
+            },
+            eta: running.then_some((download_seconds - done) as i64),
         }
     }
 

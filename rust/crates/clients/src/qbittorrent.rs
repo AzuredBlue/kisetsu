@@ -28,6 +28,9 @@ pub const DEFAULT_PATH_TTL_SECONDS: f64 = 300.0;
 /// The first Web API version that names its actions `stop` and `start` instead of `pause` and `resume`.
 const STOP_START_API: (u32, u32) = (2, 11);
 
+/// The time left qBittorrent gives (100 days) for a download whose end it cannot tell.
+const ETA_UNKNOWN: i64 = 8_640_000;
+
 /// Why a qBittorrent call failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum QbitError {
@@ -70,6 +73,10 @@ pub struct Torrent {
     pub completion_on: Option<Timestamp>,
     /// When data last moved; `None` for a torrent that has never been active.
     pub last_activity: Option<Timestamp>,
+    /// Bytes downloaded per second.
+    pub speed: i64,
+    /// The seconds qBittorrent expects the download to still take; `None` while it cannot tell.
+    pub eta: Option<i64>,
 }
 
 impl Torrent {
@@ -105,6 +112,8 @@ impl Torrent {
             added_on: None,
             completion_on: None,
             last_activity: None,
+            speed: 0,
+            eta: None,
         }
     }
 
@@ -137,6 +146,9 @@ impl Torrent {
         take(fields.added_on.map(timestamp), &mut self.added_on);
         take(fields.completion_on.map(timestamp), &mut self.completion_on);
         take(fields.last_activity.map(timestamp), &mut self.last_activity);
+        take(fields.dlspeed, &mut self.speed);
+        let eta = fields.eta.map(|eta| (eta < ETA_UNKNOWN).then_some(eta));
+        take(eta, &mut self.eta);
     }
 }
 
@@ -162,6 +174,8 @@ struct TorrentFields {
     added_on: Option<i64>,
     completion_on: Option<i64>,
     last_activity: Option<i64>,
+    dlspeed: Option<i64>,
+    eta: Option<i64>,
 }
 
 /// A `sync/maindata` answer.
