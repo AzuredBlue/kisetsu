@@ -1,5 +1,6 @@
-// Moves the items of a list to their new places when only their order changes.
+// Moves the items of a list to their new places when only their order changes, unless that happened while nobody was looking.
 import { useLayoutEffect, useRef } from './ui.js';
+import { catchingUp } from './store.js';
 
 const MOVE_MS = 420;
 const FAR_MS = 900;
@@ -20,7 +21,7 @@ export function useReorder(ref, ids) {
   useLayoutEffect(() => {
     const places = before.current;
     before.current = null;
-    if (!places || !ref.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!places || !ref.current || catchingUp() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     [...ref.current.children].forEach((el, i) => {
       const was = places.get(String(ids[i]));
       if (!was) return;

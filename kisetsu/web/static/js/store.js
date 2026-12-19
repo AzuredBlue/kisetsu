@@ -9,6 +9,11 @@ let connection = { online: true };
 // A resource the stream marks stale this soon after its last fetch waits out the rest, so a run of changes costs one fetch.
 const MIN_REFETCH_MS = 1000;
 
+// What happened while the page was hidden is fetched as soon as it is shown again, so a change within this long of that is old news.
+const CATCH_UP_MS = 3000;
+let shownAt = -Infinity;
+export const catchingUp = () => document.hidden || performance.now() - shownAt < CATCH_UP_MS;
+
 export class Resource {
   // `topics` are the stream topics that make the data stale; a function gives them for a keyed resource.
   constructor(path, topics) {
@@ -129,7 +134,7 @@ export function invalidate(topics, since = Infinity) {
 // was fetched before the stream opened: anything asked for since then already holds every change the stream has
 // not told of yet, so a page that has just loaded does not fetch it all twice.
 export function connect() {
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) resources.forEach(r => r.refresh()); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; shownAt = performance.now(); resources.forEach(r => r.refresh()); });
   const source = new EventSource('/api/stream');
   let opened = null;
   source.onopen = () => { opened = Date.now(); };

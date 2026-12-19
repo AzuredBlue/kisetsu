@@ -1,6 +1,7 @@
 // What the downloads under way add up to: which are new, which have just finished, and how far they are together.
 import { useEffect, useState } from './ui.js';
 import { downloads } from './data.js';
+import { catchingUp } from './store.js';
 import { flyIn } from './fly.js';
 
 // How long a finished download is shown as such.
@@ -36,7 +37,7 @@ function track() {
   run.forEach((item, id) => {
     const latest = now.get(id);
     if (item.state === 'done') return;
-    if (latest) {
+    if (latest && !(latest.state === 'done' && catchingUp())) {
       run.set(id, latest);
       if (latest.state === 'done') finish(id);
     } else run.delete(id);
