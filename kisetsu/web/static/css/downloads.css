@@ -22,6 +22,9 @@
 @keyframes ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
 
 .downloads.btn { &[aria-current="page"] { background: var(--tonal); color: rgb(var(--text)); } &.landed { animation: dl-land .5s var(--ease) both; } }
+/* How much of the history is new. */
+.downloads.btn { position: relative; }
+.unseen { position: absolute; top: -.375rem; right: -.375rem; min-width: 1.0625rem; padding: 0 .25rem; border-radius: var(--r-full); background: var(--tonal-h); color: var(--on-tonal); box-shadow: 0 0 0 2px rgb(var(--chrome)); font-size: .6875rem; font-weight: 600; line-height: 1.0625rem; text-align: center; }
 @keyframes dl-land { 20% { transform: translateY(2px) scale(.86); } 55% { transform: scale(1.1); } }
 
 .history-row.live {

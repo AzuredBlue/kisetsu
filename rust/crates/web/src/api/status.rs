@@ -204,6 +204,15 @@ pub(super) fn history(call: &mut Call<'_, '_>) -> ApiResult {
         .read(|ctx| views::history(ctx, limit))?)
 }
 
+pub(super) fn see_history(call: &mut Call<'_, '_>) -> ApiResult {
+    call.runtime().engine.call(|ctx| {
+        views::see_history(ctx)?;
+        ctx.emit(&["seen"]);
+        Ok(())
+    })?;
+    success()
+}
+
 pub(super) fn clear_history(call: &mut Call<'_, '_>) -> ApiResult {
     call.runtime().engine.call(|ctx| {
         let kinds = HISTORY_KINDS

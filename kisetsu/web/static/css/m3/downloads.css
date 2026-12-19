@@ -36,6 +36,8 @@
   &::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 50%; background: var(--ok); opacity: 0; }
   &.landed { animation: dl-land .5s var(--fade) both; &::before { animation: dl-ripple .5s var(--fade) both; } & .arrow { animation: dl-drop .5s var(--fade) both; } }
 }
+/* How much of the history is new. Its edge is the surface the button is on. */
+.unseen { position: absolute; top: -.25rem; right: -.375rem; min-width: 1.125rem; padding: 0 .25rem; border-radius: .5625rem; background: var(--primary-container); color: var(--on-primary-container); box-shadow: 0 0 0 2px var(--surface-container); font: var(--label-small); line-height: 1.125rem; text-align: center; .rail.over & { box-shadow: 0 0 0 2px var(--surface-container-high); } .bar-menu & { box-shadow: 0 0 0 2px var(--surface); } }
 /* Three controls share the expanded rail's foot, so Sync now is drawn tighter and the last one reaches into the padding. */
 .rail.expanded .rail-actions { margin-right: -.25rem; & .sync.btn { min-width: 0; padding-inline: .5rem; gap: .375rem; } }
 @media (pointer: coarse) { .rail.expanded .rail-actions .sync.btn > :is(.icon, .loading) { display: none; } }

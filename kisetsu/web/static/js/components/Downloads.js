@@ -34,12 +34,14 @@ function Ring({ state, progress, small = false }) {
 }
 
 export function DownloadsButton({ route, class: extra = 'btn plain icon-only', onGo }) {
-  useResource(downloads);
+  const { data } = useResource(downloads);
   const { state, progress } = overall();
   const done = percent(progress);
-  const label = !state ? 'Downloads' : `Downloads: ${word({ state }).toLowerCase()}${done === null || state === 'done' ? '' : `, ${done}%`}`;
+  const current = route.name === 'history';
+  const unseen = data && !current ? data.unseen : 0;
+  const label = `Downloads${state ? `: ${word({ state }).toLowerCase()}${done === null || state === 'done' ? '' : `, ${done}%`}` : ''}${unseen ? ` (${unseen} new)` : ''}`;
   const open = async () => { if (await requestLeave('history') !== false && onGo) onGo(); };
-  return html`<button type="button" class=${`${extra} downloads`} aria-current=${route.name === 'history' ? 'page' : undefined} onClick=${open} title=${label} aria-label=${label}><${Ring} state=${state} progress=${progress} /></button>`;
+  return html`<button type="button" class=${`${extra} downloads`} aria-current=${current ? 'page' : undefined} onClick=${open} title=${label} aria-label=${label}><${Ring} state=${state} progress=${progress} />${unseen ? html`<span class="unseen tabular" aria-hidden="true">${unseen > 99 ? '99+' : unseen}</span>` : null}</button>`;
 }
 
 // What a show's download is doing, over its poster.

@@ -7,7 +7,7 @@ use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{Event, EventKind, Feed, Show};
 use kisetsu_db::storage::Column;
 use kisetsu_services::Result;
-use kisetsu_services::context::Context;
+use kisetsu_services::context::{Context, get_state, set_state};
 use serde_json::{Value, json};
 
 use super::{iso, value_of};
@@ -21,6 +21,36 @@ pub const HISTORY_KINDS: [EventKind; 6] = [
     EventKind::Missed,
     EventKind::Deleted,
 ];
+
+/// When the user last saw the history, as the database keeps a time.
+const HISTORY_SEEN_KEY: &str = "history_seen_at";
+
+/// Marks every entry so far as seen.
+pub fn see_history(ctx: &Context<'_>) -> Result<()> {
+    let now = kisetsu_db::storage::format_timestamp(ctx.now);
+    set_state(ctx.conn, HISTORY_SEEN_KEY, &now)
+}
+
+/// How many downloads ended, well or not, and episodes were missed since the user last saw the
+/// history. The episodes of one release count once. Counting begins the first time it is asked for.
+pub fn unseen(ctx: &Context<'_>) -> Result<i64> {
+    let seen = get_state(ctx.conn, HISTORY_SEEN_KEY, "")?;
+    if seen.is_empty() {
+        see_history(ctx)?;
+        return Ok(0);
+    }
+    // Of a release that failed and then downloaded, only how it ended counts: SQLite takes the
+    // kind from the row MAX(at) is on.
+    Ok(ctx
+        .conn
+        .prepare_cached(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT show_id, title, kind FROM \
+             (SELECT show_id, title, kind, MAX(at) FROM events \
+             WHERE at > ? AND kind IN ('DONE', 'REPLACED', 'FAILED', 'MISSED') \
+             GROUP BY show_id, episode, title))",
+        )?
+        .query_row([seen], |row| row.get(0))?)
+}
 
 /// Only the last grab of an episode can still be queued. Even events outside the page,
 /// like an adoption, can settle it. Check just the shows with grabs on this page.

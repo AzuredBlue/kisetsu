@@ -15,7 +15,7 @@ export const autostart = resource('/api/autostart', ['autostart']);
 export const update = resource('/api/update', ['update']);
 // The downloads under way, which qBittorrent does not announce, so it is asked again while there are any: when the next
 // percent or the end is due, every other second where the speed is shown, and less often while nothing moves or another
-// window is in use. Like any resource it rests while the page is hidden.
+// window is in use. Like any resource it rests while the page is hidden. With them comes how much of the history is unseen.
 const SOONEST_MS = 2000;
 const LATEST_MS = 10000;
 const WAITING_MS = { waiting: 5000, queued: 15000, paused: 15000, stalled: 15000, retrying: 15000, offline: 15000, error: 15000 };
@@ -40,7 +40,7 @@ class LiveDownloads extends Resource {
     if (closely) this.invalidate();
   }
 }
-export const downloads = resource('/api/downloads', ['episodes', 'history'], LiveDownloads);
+export const downloads = resource('/api/downloads', ['episodes', 'history', 'seen'], LiveDownloads);
 window.addEventListener('focus', () => { if (downloads.slowed) downloads.invalidate(); });
 export const history = resource('/api/history?limit=100', ['history']);
 // Episodes across every show that need the user's eye (Shows page).

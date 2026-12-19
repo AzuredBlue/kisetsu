@@ -11,7 +11,7 @@ use kisetsu_services::context::Context;
 use kisetsu_services::downloads::is_stalled;
 use serde_json::{Value, json};
 
-use super::{bound, iso};
+use super::{bound, iso, unseen};
 
 /// How long a finished download stays listed, so a page that asks every few seconds sees it end.
 const DONE_KEEP: SignedDuration = SignedDuration::from_secs(60);
@@ -41,7 +41,8 @@ fn torrent_state(ctx: &Context<'_>, torrent: &Torrent) -> &'static str {
 }
 
 /// Every download under way and those that ended within [`DONE_KEEP`], newest first, one entry per
-/// torrent; and whether qBittorrent is further along with one than its download says.
+/// torrent, with the number of history entries the user has not seen; and whether qBittorrent is
+/// further along with one than its download says.
 pub fn downloads(ctx: &mut Context<'_>) -> Result<(Value, bool)> {
     let active = ACTIVE_DOWNLOAD_STATES
         .iter()
@@ -58,8 +59,9 @@ pub fn downloads(ctx: &mut Context<'_>) -> Result<(Value, bool)> {
         ),
         [bound(since)],
     )?;
+    let unseen = unseen(ctx)?;
     if rows.is_empty() {
-        return Ok((json!({"items": []}), false));
+        return Ok((json!({"items": [], "unseen": unseen}), false));
     }
     let answers = ctx.qbit()?.sync(false).is_ok();
     let mut groups: BTreeMap<String, Vec<Download>> = BTreeMap::new();
@@ -130,5 +132,5 @@ pub fn downloads(ctx: &mut Context<'_>) -> Result<(Value, bool)> {
     }
     items.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
     let items: Vec<Value> = items.into_iter().map(|(_, item)| item).collect();
-    Ok((json!({"items": items}), unsettled))
+    Ok((json!({"items": items, "unseen": unseen}), unsettled))
 }

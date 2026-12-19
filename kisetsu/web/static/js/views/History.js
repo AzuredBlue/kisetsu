@@ -78,9 +78,21 @@ function LiveRow({ item, mode }) {
   </div>`;
 }
 
+// Tells the server that the history was seen, once the page is in view.
+function useSeen(downloads) {
+  useEffect(() => {
+    if (!downloads || !downloads.unseen) return undefined;
+    const see = () => { if (!document.hidden) apiFetch('/api/history/seen', { method: 'POST', quiet: true }).catch(() => {}); };
+    see();
+    document.addEventListener('visibilitychange', see);
+    return () => document.removeEventListener('visibilitychange', see);
+  }, [downloads]);
+}
+
 export function History() {
   const { data, error, reload } = useResource(historyData);
-  const live = useResource(downloadsData).data ? active() : [];
+  useSeen(useResource(downloadsData).data);
+  const live = active();
   useEffect(() => { downloadsData.watch(true); return () => downloadsData.watch(false); }, []);
   const now = useNow(60000);
   const { resolved } = useTheme();

@@ -116,6 +116,7 @@ pub(crate) const ROUTES: &[Route] = &[
     route("GET", "/api/downloads", status::downloads),
     route("GET", "/api/history", status::history),
     route("DELETE", "/api/history", status::clear_history),
+    route("POST", "/api/history/seen", status::see_history),
     route("POST", "/api/refresh", status::refresh),
     route("GET", "/api/stream", status::stream),
     route("GET", "/api/backup/export", backup::export),

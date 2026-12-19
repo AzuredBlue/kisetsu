@@ -26,7 +26,7 @@ pub use attention::{
 pub use counts::counts;
 pub use downloads::downloads;
 pub use feeds::{feed_items, feeds};
-pub use history::{HISTORY_KINDS, history};
+pub use history::{HISTORY_KINDS, history, see_history, unseen};
 pub use shows::{card_for, show_view, shows};
 
 /// An air time or any other moment, as the UI reads it.
