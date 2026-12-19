@@ -33,7 +33,7 @@ export function useFirstDownloads(progress, active = true) {
 // Starts the downloads, or keeps every show paused.
 export async function decideFirstDownloads(download) {
   await apiFetch('/api/setup/review', { method: 'POST', json: { download }, quiet: true });
-  if (!download) toast('Every show is paused. Choose Resume all in the sidebar when you are ready.', 'info');
+  if (!download) toast('Every show is paused. Choose Resume all downloads when you are ready.', 'info');
 }
 
 export const totalOf = (shows) => (shows || []).reduce((n, s) => n + s.episodes.length, 0);

@@ -60,7 +60,7 @@ function Review({ shows, progress, problem }) {
       <summary>${plural(idle.length, 'show')} with nothing to download yet</summary>
       <${ShowList} shows=${idle} />
     </details>` : null}
-    <p class="field-hint">${searching ? 'Continue in background opens Kisetsu now; nothing downloads until you confirm on the Shows page. ' : ''}Not yet keeps every show paused until you choose Resume all in the sidebar.</p>`;
+    <p class="field-hint">${searching ? 'Continue in background opens Kisetsu now; nothing downloads until you confirm on the Shows page. ' : ''}Not yet keeps every show paused until you choose Resume all downloads.</p>`;
 }
 
 export function Setup({ sandbox, reviewing }) {
