@@ -1,5 +1,6 @@
 import { html, useEffect, useMemo, useRef, useState } from '../ui.js';
 import { useResource } from '../store.js';
+import { useReorder } from '../reorder.js';
 import { go, useNow } from '../router.js';
 import { shows as showsData, status as statusData } from '../data.js';
 import { Seg } from '../components/Controls.js';
@@ -34,15 +35,27 @@ function useSlashFocus(ref) {
   }, []);
 }
 
-// Soonest airing first, then A to Z; whatever has nothing coming up goes last.
+// When the newest aired episode aired, while it downloads or, for a day, while it is looked for; null otherwise.
+const ARRIVING_FOR = 86400000;
+function arriving(show, now) {
+  const newest = (show.airings || []).filter(a => Date.parse(a.at) <= now).pop();
+  if (!newest || show.paused) return null;
+  const at = Date.parse(newest.at);
+  return newest.status === 'downloading' || (newest.status === 'wanted' && now - at < ARRIVING_FOR) ? at : null;
+}
+
+// Soonest airing first, then A to Z; whatever has nothing coming up goes last. A show whose episode has aired keeps its
+// place until that is downloaded, and then goes to where its next one puts it.
 function sortShows(list, now) {
+  const placed = new Map(list.map(show => {
+    const held = arriving(show, now);
+    const next = show.next_airing ? Date.parse(show.next_airing.at) : Infinity;
+    return [show, { at: held ?? next, upcoming: held !== null || (next > now && next !== Infinity) }];
+  }));
   const copy = [...list];
   copy.sort((a, b) => {
-    const at = (s) => (s.next_airing ? Date.parse(s.next_airing.at) : Infinity);
-    const upcoming = (t) => t > now && t !== Infinity;
-    const [ta, tb] = [at(a), at(b)];
-    if (upcoming(ta) && !upcoming(tb)) return -1;
-    if (!upcoming(ta) && upcoming(tb)) return 1;
+    const [{ at: ta, upcoming: ua }, { at: tb, upcoming: ub }] = [placed.get(a), placed.get(b)];
+    if (ua !== ub) return ua ? -1 : 1;
     if (ta !== tb) return ta - tb;
     return a.title.localeCompare(b.title);
   });
@@ -51,12 +64,14 @@ function sortShows(list, now) {
 
 function Section({ title, count, tone, list, view, now, empty, tools, swap }) {
   const Item = view === 'list' ? ShowRow : ShowCard;
+  const items = useRef(null);
+  useReorder(items, list.map(show => show.id));
   return html`<section class="stack-sm show-section">
     <div class="page-head">
       <div class="row"><h2 class="section-title">${title}</h2><span class=${`count-badge ${tone}`}>${count}</span></div>
       ${tools}
     </div>
-    <div key=${swap} class=${`${view === 'list' ? 'show-list' : 'show-grid'}${swap ? ' show-swap' : ''}`}>
+    <div key=${swap} ref=${items} class=${`${view === 'list' ? 'show-list' : 'show-grid'}${swap ? ' show-swap' : ''}`}>
       ${list.length ? list.map(show => html`<${Item} key=${show.id} show=${show} now=${now} />`) : html`<div style="grid-column:1/-1">${empty}</div>`}
     </div>
   </section>`;
