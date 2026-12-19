@@ -5,6 +5,7 @@ import { requestLeave } from '../router.js';
 import { resolvedTheme, toggleTheme, useTheme } from '../theme.js';
 import { isCurrent, NAV, NextCheck, useDownloads } from '../nav.js';
 import { Icon, Spinner } from '../components/Icon.js';
+import { DownloadsButton } from '../components/Downloads.js';
 import { MenuButton } from './Menu.js';
 
 const KEY = 'kisetsu_rail';
@@ -59,6 +60,7 @@ export function NavRail({ route, info, at }) {
         <div class="next-check"><span>Next check</span><${NextCheck} info=${info} at=${at} /></div>
         <div class="rail-actions">
           <button type="button" class="btn sync" onClick=${sync} disabled=${running} title=${SYNC_TITLE}>${running ? html`<${Spinner} small />` : html`<${Icon} name="refresh" />`}<span>Sync now</span></button>
+          <${DownloadsButton} route=${route} onGo=${() => setOver(false)} />
           <button type="button" class="btn plain icon-only" onClick=${togglePause} title=${pauseLabel(paused)} aria-label=${pauseLabel(paused)}><${Icon} name=${paused ? 'play' : 'pause'} /></button>
         </div>
       </div>
@@ -78,8 +80,8 @@ export function BarMenu({ info, at }) {
   useTheme();
   const { running, paused, sync, togglePause } = useDownloads(info);
   const head = html`<span>Next check</span><${NextCheck} info=${info} at=${at} />`;
-  return html`<div class="bar-menu"><${MenuButton} label="Open menu" head=${head} groups=${[
+  return html`<${MenuButton} label="Open menu" head=${head} groups=${[
     [['refresh', 'Sync now', sync, running], [paused ? 'play' : 'pause', pauseLabel(paused), togglePause]],
     [...NAV.filter(([id]) => !inBar(id)).map(([id, text, icon]) => [icon, text, () => requestLeave(id)]), [resolvedTheme() === 'light' ? 'moon' : 'sun', themeLabel(), toggleTheme]],
-  ]} /></div>`;
+  ]} />`;
 }

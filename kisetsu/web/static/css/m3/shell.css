@@ -71,7 +71,7 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow: h
   body { flex-direction: column; background: var(--surface); }
   .rail-slot { display: none; }
   .topbar { flex-wrap: wrap; row-gap: 0; height: auto; min-height: 4rem; padding: 0 .5rem 0 1rem; & > .row { flex: 1; min-height: 4rem; } & .notes { order: 1; flex: 1 1 100%; flex-wrap: wrap; padding-bottom: .5rem; } & button:is(.note-warn, .note-bad, .note-info) { min-height: 2rem; } }
-  .bar-menu { display: block; }
+  .bar-menu { display: flex; }
   .topbar h1 { font: var(--headline-small); }
   .content { margin: 0; padding: .5rem 1rem 1rem; border-radius: 0; }
   .nav-bar { display: flex; flex: none; padding: .375rem .25rem max(.375rem, env(safe-area-inset-bottom)); background: var(--surface-container); & .nav-item { flex: 1; min-width: 0; } }

@@ -1,0 +1,59 @@
+/* What a download is doing: green while data comes in, grey while nothing is meant to move, amber when it should but does not. */
+[data-dl] { --tint: var(--ok);
+  &:is([data-dl="paused"], [data-dl="queued"], [data-dl="waiting"], [data-dl="offline"]) { --tint: var(--line-strong); }
+  &:is([data-dl="stalled"], [data-dl="retrying"]) { --tint: var(--warn); }
+  &[data-dl="error"] { --tint: var(--bad); }
+}
+
+/* A ring around a glyph that fills with the progress. --p is the percentage; both circles have a pathLength of 100. */
+.ring {
+  --p: 0;
+  position: relative; display: grid; place-items: center; width: 1.875rem; height: 1.875rem;
+  & > svg { grid-area: 1 / 1; }
+  & .ring-line { width: 100%; height: 100%; fill: none; stroke-width: 3.5; transform: rotate(-90deg); opacity: 0; transition: opacity .2s var(--ease); }
+  & .ring-rest { stroke: rgb(var(--text-3) / .28); }
+  & .ring-done { stroke: rgb(var(--tint)); stroke-dasharray: calc(var(--p) * 1px) 200px; transition: stroke-dasharray .35s var(--ease), stroke .2s var(--ease); }
+  & .icon { width: 1.125rem; height: 1.125rem; }
+  &[data-dl] { & .ring-line { opacity: 1; } & .icon { width: 1rem; height: 1rem; } }
+  &[data-dl="starting"] { --p: 22; & .ring-line { animation: ring-turn 1.4s linear infinite; } }
+  &:is([data-dl="error"], [data-dl="done"]) .icon { color: rgb(var(--tint)); }
+  &[data-dl="done"] { --p: 100; }
+}
+@keyframes ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+.downloads.btn { &[aria-current="page"] { background: var(--tonal); color: rgb(var(--text)); } &.landed { animation: dl-land .5s var(--ease) both; } }
+@keyframes dl-land { 20% { transform: translateY(2px) scale(.86); } 55% { transform: scale(1.1); } }
+
+.history-row.live {
+  row-gap: .375rem;
+  & > :first-child { grid-row: span 2; }
+  & .history-status { color: rgb(var(--text-2)); }
+  &[data-dl="error"] .history-status { color: rgb(var(--bad)); }
+  &:is([data-dl="stalled"], [data-dl="retrying"]) .history-status { color: rgb(var(--warn)); }
+  & .history-status:not(:has(~ .history-time)) { grid-column: 1 / -1; }
+  & .history-time { color: rgb(var(--text)); }
+}
+.live-progress { grid-column: 2 / -1; display: grid; gap: .25rem; }
+.live-facts { display: flex; flex-wrap: wrap; gap: 0 1rem; font-size: var(--fs-xs); color: rgb(var(--text-3)); & .push { margin-left: auto; } }
+.wavy { height: 5px; overflow: hidden; border-radius: var(--r-full); background: rgb(var(--line));
+  & > span { display: block; width: calc(var(--p) * 1%); height: 100%; border-radius: inherit; background: rgb(var(--tint)); transition: width .35s var(--ease); }
+  & svg { display: none; }
+  [data-dl="starting"] & > span { width: 30%; animation: wavy-run 1.8s ease-in-out infinite; }
+}
+@keyframes wavy-run { from { transform: translateX(-110%); } to { transform: translateX(345%); } }
+@container (max-width: 36rem) { .history-row.live { grid-template-rows: auto auto 1fr; & > :first-child { grid-row: span 3; } } .live-progress { grid-column: 2; } }
+
+/* The mark on a show that is downloading, over its poster. */
+.dl-mark {
+  position: absolute; z-index: 2; display: flex; align-items: center; gap: .375rem; padding: .25rem; border-radius: var(--r-full); background: rgb(12 14 20 / .8); color: rgb(235 236 240); font-size: var(--fs-xs); font-weight: 500;
+  --ok: 97 218 146; --warn: 255 189 88; --bad: 255 136 142; --line-strong: 150 153 162; --text-3: 199 199 199;
+  & .icon { width: .9375rem !important; height: .9375rem !important; }
+  & > .tabular { padding-right: .375rem; }
+  .poster-frame > & { left: .5rem; bottom: .5rem; }
+  .sr-poster > & { top: 50%; left: 50%; padding: .125rem; transform: translate(-50%, -50%); & .ring { width: 1.625rem; height: 1.625rem; } }
+}
+.sr-poster:has(> .dl-mark) { position: relative; }
+
+.flight { position: fixed; z-index: 60; pointer-events: none; will-change: transform; & img { width: 100%; height: 100%; object-fit: cover; will-change: transform; } }
+
+@media (prefers-reduced-motion: reduce) { .ring[data-dl="starting"] .ring-line, [data-dl="starting"] .wavy > span, .downloads.btn.landed { animation: none; } }

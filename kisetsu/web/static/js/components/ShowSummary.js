@@ -9,6 +9,7 @@ import { go, prefetch } from '../router.js';
 import { isM3 } from '../interface.js';
 import { showPrimary } from '../m3/scheme.js';
 import { useTheme } from '../theme.js';
+import { DownloadMark, DownloadWord } from './Downloads.js';
 import { Icon } from './Icon.js';
 import { ConfirmFrame, showModal } from './Modal.js';
 import { toast } from './Toast.js';
@@ -57,7 +58,7 @@ function summarize(show, now) {
   // still the one being looked for.
   const aired = (show.airings || []).filter(a => Date.parse(a.at) <= now);
   const newest = aired[aired.length - 1];
-  if (newest && newest.status === 'downloading') return { ep: `Ep ${newest.episode}`, info: 'Downloading', tone: '', at: null };
+  if (newest && newest.status === 'downloading') return { ep: `Ep ${newest.episode}`, info: 'Downloading', tone: '', at: null, live: true };
   if (newest && newest.status === 'wanted') return { ep: `Ep ${newest.episode}`, ...airedInfo(show, newest.at, now), at: newest.at };
   if (newest && newest.status === 'missed') {
     return { ep: `Ep ${newest.episode}`, info: 'Aired', tone: show.status !== 'waiting' ? 'warn' : '', at: newest.at };
@@ -258,10 +259,11 @@ export function ShowCard({ show, now }) {
     <div class="poster-frame">
       <${Poster} show=${show} />
       ${show.status !== 'waiting' ? html`<div class="tag-slot"><${StatusTag} show=${show} /></div>` : null}
+      <${DownloadMark} id=${show.id} />
     </div>
     <div class="show-text">
       ${hasAir || hasCount ? html`<div class="meta">
-        ${hasAir ? html`<div class="air"><span class="ep">${air.ep}</span>${' '}<span class=${whenClass(air.tone)} title=${air.title}>${air.info}</span>${air.expected ? html`${' '}<span class="muted air-expected" title=${air.title}>${air.expected}</span>` : null}</div>` : html`<${Problems} show=${show} />`}
+        ${hasAir ? html`<div class="air"><span class="ep">${air.ep}</span>${' '}<span class=${whenClass(air.tone)} title=${air.title}>${air.live ? html`<${DownloadWord} id=${show.id} />` : air.info}</span>${air.expected ? html`${' '}<span class="muted air-expected" title=${air.title}>${air.expected}</span>` : null}</div>` : html`<${Problems} show=${show} />`}
         ${hasCount ? html`<span class="count" title=${`${countText(show)} downloaded`}>${countText(show)}</span>` : null}
       </div>` : null}
       <h3 class="clamp-2" title=${show.title}>${show.title}</h3>
@@ -274,12 +276,12 @@ export function ShowCard({ show, now }) {
 export function ShowRow({ show, now }) {
   const air = airSummary(show, now);
   return html`<div class="show-row" role="link" tabindex="0" onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
-    <div class="sr-poster"><${Poster} show=${show} small /></div>
+    <div class="sr-poster"><${Poster} show=${show} small /><${DownloadMark} id=${show.id} small /></div>
     <div class="sr-title">
       <h3 class="truncate" title=${show.title}>${show.title}</h3>
       <div class="sr-feed-sub truncate" title=${feedName(show)}>${feedName(show)}${show.counts.failed ? html`<span class="bad"> ${show.counts.failed} failed</span>` : null}${show.counts.missed ? html`<span class="warn"> ${show.counts.missed} missed</span>` : null}</div>
     </div>
-    <div class="sr-air"><span class="ep">${air.ep}</span>${' '}<span class=${whenClass(air.tone)} title=${air.title}>${air.info}</span>${air.expected ? html`<span class="muted" title=${air.title}>, out ${air.expected}</span>` : null}</div>
+    <div class="sr-air"><span class="ep">${air.ep}</span>${' '}<span class=${whenClass(air.tone)} title=${air.title}>${air.live ? html`<${DownloadWord} id=${show.id} withPercent />` : air.info}</span>${air.expected ? html`<span class="muted" title=${air.title}>, out ${air.expected}</span>` : null}</div>
     <div class="sr-feed" title=${feedName(show)}><${Icon} name="feeds" small /><span class="truncate">${feedName(show)}</span></div>
     <div class="sr-progress" title=${doneText(show)}><${ProgressBar} show=${show} /><span class="count">${countText(show)}</span></div>
     <div class="sr-chip"><${StatusTag} show=${show} /></div>

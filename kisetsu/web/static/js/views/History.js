@@ -1,8 +1,10 @@
-import { html, useMemo } from '../ui.js';
+import { html, useEffect, useMemo } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { useNow } from '../router.js';
-import { history as historyData } from '../data.js';
+import { downloads as downloadsData, history as historyData } from '../data.js';
+import { active, percent, word } from '../downloads.js';
+import { LiveProgress } from '../components/Downloads.js';
 import { dayLabel, episodeLabel, localTime, relativeTime } from '../format.js';
 import { Icon } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
@@ -55,31 +57,60 @@ function Row({ item, now, mode }) {
   </div>`;
 }
 
+function LiveRow({ item, mode }) {
+  const done = percent(item.progress);
+  return html`<div class="history-row live" data-dl=${item.state} style=${posterVars(item, mode)}>
+    <a href=${`#show/${item.show_id}`} tabindex="-1" aria-hidden="true" onPointerEnter=${(e) => prefetch(item.show_id, e.currentTarget)}><div class="sr-poster"><${Poster} show=${{ id: item.show_id, title: item.show, cover: item.cover }} dim=${false} small /></div></a>
+    <div class="history-main">
+      <div class="history-title">
+        <a class="history-show" href=${`#show/${item.show_id}`} title=${item.show} onPointerEnter=${(e) => prefetch(item.show_id, e.currentTarget)}>${item.show}</a>
+        <span class="ep tabular">Ep ${episodeLabel(item.episodes)}</span>
+      </div>
+      ${item.message ? html`<div class="history-reason clamp-2" title=${item.message}>${item.message}</div>` : null}
+      <div class=${`release-name mono ${item.message ? 'clamp-1' : 'clamp-2'}`} title=${item.title}>${item.title}</div>
+    </div>
+    <div class="history-meta">
+      <span class="history-status">${word(item)}</span>
+      <span class="history-feed truncate" title=${item.feed}>${item.feed}</span>
+      ${done === null ? null : html`<span class="history-time tabular">${done}%</span>`}
+    </div>
+    <${LiveProgress} item=${item} />
+  </div>`;
+}
+
 export function History() {
   const { data, error, reload } = useResource(historyData);
+  const live = useResource(downloadsData).data ? active() : [];
+  useEffect(() => { downloadsData.watch(true); return () => downloadsData.watch(false); }, []);
   const now = useNow(60000);
   const { resolved } = useTheme();
   useEdges();
   const minute = Math.floor(now / 60000);
+  const liveKeys = live.map(item => `${item.show_id} ${item.title}`).join('\n');
   const groups = useMemo(() => {
     const out = [];
-    (data || []).forEach(item => {
+    // What is under way has a row of its own.
+    const listed = new Set(liveKeys.split('\n'));
+    (data || []).filter(item => item.kind !== 'grabbed' || !listed.has(`${item.show_id} ${item.title}`)).forEach(item => {
       const label = dayLabel(item.at);
       const last = out[out.length - 1];
       if (last && last.label === label) last.items.push(item); else out.push({ label, items: [item] });
     });
     return out.map(group => ({ ...group, items: collapseBatches(group.items) }));
-  }, [data, minute]);
+  }, [data, minute, liveKeys]);
   const clear = async () => {
     if (!(await confirmDialog({ title: 'Clear the history?', body: html`<p>The list of downloads is emptied. Downloads and shows are not touched.</p>`, confirm: 'Clear', danger: true }))) return;
     try { await apiFetch('/api/history', { method: 'DELETE' }); toast('History cleared.', 'success'); } catch (err) { /* shown by apiFetch */ }
   };
   return html`<div class="page narrow history">
-    ${!data ? (error ? html`<${LoadError} what="the history" error=${error} reload=${reload} />` : null) : !data.length
-      ? html`<${EmptyState} card title="Nothing here yet" hint="Episodes show up here once Kisetsu queues them." />`
-      : html`<div class="page-head"><p class="page-sub">Downloads Kisetsu sent to qBittorrent, newest first.</p><button type="button" class="btn sm danger-outline" onClick=${clear}><${Icon} name="trash" small />Clear history…</button></div>
-        ${groups.map((group) => html`<section key=${group.label}>
-          <div class="history-day"><h2 class="section-title">${group.label}</h2></div>
+    ${live.length ? html`<section key="live">
+      <div class="history-day"><h2 class="section-title">In progress</h2></div>
+      <div class="card card-divided history-card">${live.map(item => html`<${LiveRow} key=${item.id} item=${item} mode=${resolved} />`)}</div>
+    </section>` : null}
+    ${!data ? (error ? html`<${LoadError} what="the downloads" error=${error} reload=${reload} />` : null) : !groups.length
+      ? (live.length ? null : html`<${EmptyState} card title="Nothing here yet" hint="Episodes show up here once Kisetsu queues them." />`)
+      : html`${groups.map((group, i) => html`<section key=${group.label}>
+          <div class="history-day"><h2 class="section-title">${group.label}</h2>${i ? null : html`<button type="button" class="btn sm danger-outline" onClick=${clear}><${Icon} name="trash" small />Clear history…</button>`}</div>
           <div class="card card-divided history-card">${group.items.map(item => html`<${Row} key=${item.id} item=${item} now=${now} mode=${resolved} />`)}</div>
         </section>`)}`}
   </div>`;

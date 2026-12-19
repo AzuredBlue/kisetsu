@@ -128,6 +128,13 @@ export function fileSize(bytes) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 }
 
+// "58 s", "2 min" or "1 h 5 min" for a wait of `seconds`.
+export function timeLeft(seconds) {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 // [10, 9, 8, 3] -> "3, 8–10"
 export function episodeLabel(numbers) {
   const runs = [];

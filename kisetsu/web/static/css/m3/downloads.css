@@ -1,0 +1,102 @@
+/* ---- What a download is doing --------------------------------------------------------------- */
+
+/* The same colours everywhere: green while data comes in, grey while nothing is meant to move, amber when it should but does not. */
+[data-dl] { --tint: var(--ok);
+  &:is([data-dl="paused"], [data-dl="queued"], [data-dl="waiting"], [data-dl="offline"]) { --tint: var(--outline); }
+  &:is([data-dl="stalled"], [data-dl="retrying"]) { --tint: var(--warn); }
+  &[data-dl="error"] { --tint: var(--error); }
+}
+
+/* A ring around a glyph: what is done, a gap, what is left. --p is the percentage. Both circles have a pathLength of 100,
+   and the rest starts a gap after the done part, or halfway to the top once no room for two gaps is left. */
+.ring {
+  --gap: 6.5; --p: 0;
+  position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem;
+  & > svg { grid-area: 1 / 1; }
+  & .ring-line { width: 100%; height: 100%; fill: none; stroke-width: 3; stroke-linecap: round; transform: rotate(-90deg); opacity: 0; transition: opacity var(--fade-t) var(--fade); }
+  & .ring-rest { stroke: color-mix(in srgb, var(--on-surface-variant) 24%, transparent); stroke-dasharray: max(0px, calc((100 - var(--p) - 2 * var(--gap)) * 1px)) 200px; stroke-dashoffset: calc(min(var(--p) + var(--gap), (100 + var(--p)) / 2) * -1px); transition: stroke-dasharray var(--spring-t) var(--fade), stroke-dashoffset var(--spring-t) var(--fade); }
+  & .ring-done { stroke: var(--tint); stroke-dasharray: calc(var(--p) * 1px) 200px; transition: stroke-dasharray var(--spring-t) var(--fade), stroke var(--fade-t) var(--fade); }
+  & .icon { transition: transform var(--spring-fast-t) var(--spring-fast); }
+  &[data-dl] { & .ring-line { opacity: 1; } & .icon { transform: scale(.86); } }
+  /* Before there is a percentage a short piece goes round. */
+  &[data-dl="starting"] { --p: 22; & .ring-line { animation: ring-turn 1.4s linear infinite; } & .ring-rest { opacity: 0; } }
+  &:is([data-dl="error"], [data-dl="done"]) { & .icon { color: var(--tint); animation: ring-glyph var(--spring-t) var(--spring) both; } }
+  &[data-dl="done"] { --p: 100; }
+}
+@keyframes ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@keyframes ring-glyph { from { transform: scale(.3); } to { transform: scale(.9); } }
+
+/* ---- The Downloads button -------------------------------------------------------------------- */
+
+.btn.downloads {
+  position: relative; isolation: isolate;
+  & .ring { width: 100%; height: 100%; }
+  &[aria-current="page"] { --box: var(--secondary-container); --on: var(--on-secondary-container); }
+  /* The poster lands: the button gives under it and springs back, and the arrow drops into the tray. */
+  &::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 50%; background: var(--ok); opacity: 0; }
+  &.landed { animation: dl-land .5s var(--fade) both; &::before { animation: dl-ripple .5s var(--fade) both; } & .arrow { animation: dl-drop .5s var(--fade) both; } }
+}
+/* Three controls share the expanded rail's foot, so Sync now is drawn tighter and the last one reaches into the padding. */
+.rail.expanded .rail-actions { margin-right: -.25rem; & .sync.btn { min-width: 0; padding-inline: .5rem; gap: .375rem; } }
+@media (pointer: coarse) { .rail.expanded .rail-actions .sync.btn > :is(.icon, .loading) { display: none; } }
+@keyframes dl-land { 20% { transform: translateY(3px) scale(.86); } 55% { transform: translateY(-1px) scale(1.12); } 80% { transform: scale(.98); } }
+@keyframes dl-ripple { from { opacity: .4; transform: scale(.5); } to { opacity: 0; transform: scale(1.5); } }
+@keyframes dl-drop { 0% { transform: translateY(-260px); opacity: 0; } 45% { transform: translateY(60px); opacity: 1; } }
+
+/* ---- Downloads under way, above the history -------------------------------------------------- */
+
+.history-row.live {
+  grid-template: auto 1fr / 3.5rem minmax(0, 1fr) 12rem; row-gap: .375rem; align-items: start; padding-block: .75rem;
+  & .sr-poster { width: 3.5rem; }
+  & > :first-child { grid-row: span 2; }
+  & .history-status { color: var(--on-surface-variant); }
+  &[data-dl="error"] .history-status { color: var(--error); }
+  &:is([data-dl="stalled"], [data-dl="retrying"]) .history-status { color: var(--warn); }
+  & .history-status:not(:has(~ .history-time)) { grid-column: 1 / -1; }
+  & .history-time { font: var(--label-medium); line-height: inherit; color: var(--on-surface); }
+}
+.live-progress { grid-column: 2 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+.live-facts { display: flex; flex-wrap: wrap; gap: 0 1rem; font: var(--body-small); color: var(--on-surface-variant); & .push { margin-left: auto; } }
+
+/* The wavy bar. The wave is one long line behind a window as wide as the progress; it slides by one wave, so only a
+   transform changes, one pixel a step, which takes half the frames of a smooth slide. Flattening squeezes the line, not its stroke. */
+.wavy {
+  --p: 0;
+  display: flex; align-items: center; height: .625rem;
+  &::after { content: ""; flex: 1; min-width: 0; height: .25rem; border-radius: 2px; background: color-mix(in srgb, var(--on-surface-variant) 24%, transparent); }
+  & > span { flex: none; width: calc(var(--p) * 1%); max-width: 100%; height: 100%; margin-right: min(.25rem, calc(var(--p) * 1rem)); overflow: hidden; border-radius: .3125rem; transition: width var(--spring-t) var(--fade); }
+  & svg { display: block; width: 80rem; height: .625rem; margin-left: -2.5rem; fill: none; stroke: var(--tint); stroke-width: 4; animation: wavy-flow 1.6s steps(40) infinite paused; }
+  & path { vector-effect: non-scaling-stroke; transform-origin: 0 5px; transform: scaleY(.01); transition: transform var(--spring-t) var(--fade), stroke var(--fade-t) var(--fade); }
+  [data-dl="downloading"] & { & svg { animation-play-state: running; } & path { transform: none; } }
+  /* No percentage yet: a short piece runs along the track, its gaps drawn in the row's colour. */
+  [data-dl="starting"] & { position: relative; overflow: hidden; & > span { position: absolute; inset: 0 auto 0 0; width: 30%; height: .25rem; margin: auto 0; border-radius: 2px; background: var(--tint); box-shadow: 0 0 0 .25rem var(--box); animation: wavy-run 1.8s cubic-bezier(.4, 0, .4, 1) infinite; } & svg { display: none; } }
+}
+@keyframes wavy-flow { to { transform: translateX(2.5rem); } }
+@keyframes wavy-run { from { transform: translateX(-110%); } to { transform: translateX(345%); } }
+@container (max-width: 36rem) {
+  .history-row.live { grid-template: auto auto 1fr / 2.5rem minmax(0, 1fr); & .sr-poster { width: 2.5rem; } & > :first-child { grid-row: span 3; } & .history-meta { margin-top: 0; } }
+  .live-progress { grid-column: 2; }
+}
+
+/* ---- The mark on a show that is downloading --------------------------------------------------- */
+
+/* A container of its own keeps it readable on any art. */
+.dl-mark {
+  position: absolute; display: flex; align-items: center; gap: .375rem; padding: .25rem; border-radius: 1.25rem; background: var(--surface-container-high); color: var(--on-surface); font: var(--label-medium);
+  & .ring { width: 2rem; height: 2rem; --gap: 8; }
+  & .ring-line { stroke-width: 4; }
+  & .icon { width: 1.125rem; height: 1.125rem; }
+  & .ring[data-dl] .icon { transform: none; }
+  & > .tabular { padding-right: .5rem; }
+  .poster-frame > & { left: .5rem; bottom: .5rem; }
+  /* On a row's small poster only the ring fits; the air line says the percentage. */
+  .sr-poster > & { top: 50%; left: 50%; padding: .1875rem; transform: translate(-50%, -50%); & .ring { width: 1.625rem; height: 1.625rem; } & .ring-line { stroke-width: 4.5; } & .icon { width: .9375rem; height: .9375rem; } }
+}
+.sr-poster:has(> .dl-mark) { position: relative; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ring[data-dl="starting"] .ring-line, .wavy svg, [data-dl="starting"] .wavy > span, .btn.downloads.landed, .btn.downloads.landed * { animation: none; }
+}
+
+/* A poster on its way to the button, over everything. */
+.flight { position: fixed; z-index: 60; pointer-events: none; will-change: transform; & img { width: 100%; height: 100%; object-fit: cover; box-shadow: var(--shadow-3); will-change: transform; } }

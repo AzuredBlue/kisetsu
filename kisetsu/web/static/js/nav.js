@@ -8,7 +8,6 @@ import { toast } from './components/Toast.js';
 export const NAV = [
   ['shows', 'Shows', 'shows'],
   ['calendar', 'Calendar', 'calendar'],
-  ['history', 'History', 'history'],
   ['feeds', 'RSS Feeds', 'feeds'],
   ['settings', 'Settings', 'settings'],
   ['logs', 'Logs', 'logs'],

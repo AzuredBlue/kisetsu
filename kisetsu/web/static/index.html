@@ -21,7 +21,7 @@
     (function () {
       var hash = location.hash.replace(/^#\/?/, '');
       var show = /^show\/(\d+)$/.exec(hash);
-      var paths = ['/api/setup/status', '/api/status', '/api/settings'];
+      var paths = ['/api/setup/status', '/api/status', '/api/settings', '/api/downloads'];
       var byView = { '': ['/api/shows', '/api/attention'], shows: ['/api/shows', '/api/attention'], calendar: ['/api/shows'],
         history: ['/api/history?limit=100'], feeds: ['/api/feeds'], settings: ['/api/tray', '/api/update'] };
       if (show) paths.push('/api/shows/' + show[1], '/api/shows/' + show[1] + '/feed-matches', '/api/feeds', '/api/shows');
@@ -40,10 +40,10 @@
     (function () {
       var files = document.documentElement.dataset.ui === 'classic' ? {
         font: 'inter-latin-opsz-wght.woff2',
-        css: ['css/tokens.css?v=@@v:css/tokens.css@@', 'css/base.css?v=@@v:css/base.css@@', 'css/components.css?v=@@v:css/components.css@@', 'css/layout.css?v=@@v:css/layout.css@@', 'css/views.css?v=@@v:css/views.css@@']
+        css: ['css/tokens.css?v=@@v:css/tokens.css@@', 'css/base.css?v=@@v:css/base.css@@', 'css/components.css?v=@@v:css/components.css@@', 'css/layout.css?v=@@v:css/layout.css@@', 'css/views.css?v=@@v:css/views.css@@', 'css/downloads.css?v=@@v:css/downloads.css@@']
       } : {
         font: 'google-sans-flex-latin.woff2',
-        css: ['css/m3/tokens.css?v=@@v:css/m3/tokens.css@@', 'css/m3/base.css?v=@@v:css/m3/base.css@@', 'css/m3/components.css?v=@@v:css/m3/components.css@@', 'css/m3/shell.css?v=@@v:css/m3/shell.css@@', 'css/m3/views.css?v=@@v:css/m3/views.css@@']
+        css: ['css/m3/tokens.css?v=@@v:css/m3/tokens.css@@', 'css/m3/base.css?v=@@v:css/m3/base.css@@', 'css/m3/components.css?v=@@v:css/m3/components.css@@', 'css/m3/shell.css?v=@@v:css/m3/shell.css@@', 'css/m3/views.css?v=@@v:css/m3/views.css@@', 'css/m3/downloads.css?v=@@v:css/m3/downloads.css@@']
       };
       document.write('<link rel="preload" href="/static/fonts/' + files.font + '" as="font" type="font/woff2" crossorigin>' +
         files.css.map(function (path) { return '<link rel="stylesheet" href="/static/' + path + '">'; }).join(''));

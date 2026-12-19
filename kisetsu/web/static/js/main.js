@@ -6,6 +6,7 @@ import { leaveTarget, requestLeave, useRoute } from './router.js';
 import { isM3 } from './interface.js';
 import { isCurrent, NAV, NextCheck, useDownloads } from './nav.js';
 import { BarMenu, NavBar, NavRail } from './m3/Navigation.js';
+import { DownloadsButton } from './components/Downloads.js';
 import { warmFonts } from './fonts.js';
 import { addList, settings, setupStatus, showPage, status } from './data.js';
 import { Icon, Spinner } from './components/Icon.js';
@@ -22,7 +23,7 @@ import { Logs } from './views/Logs.js';
 import { Settings } from './views/Settings.js';
 import { Setup } from './views/Setup.js';
 
-const TITLES = { ...Object.fromEntries(NAV.map(([id, label]) => [id, label])), add: 'Add show' };
+const TITLES = { ...Object.fromEntries(NAV.map(([id, label]) => [id, label])), add: 'Add show', history: 'Downloads' };
 
 function Notes({ info }) {
   if (!info) return null;
@@ -43,7 +44,7 @@ function Notes({ info }) {
     ${background.length ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('logs')} title=${`${background.join('\n')}\nIt is tried again in a minute. Open the Logs to see more.`}>Background task failing</button>` : null}
     ${testing ? html`<span class="note-info" title="No release found yet for these shows. The feeds are tried by priority.">${testing} Searching</span>` : null}
     ${stuck ? html`<span class="note-bad" title=${`${stuck} episode${stuck === 1 ? ' was' : 's were'} added but qBittorrent never showed ${stuck === 1 ? 'it' : 'them'} (or kept refusing ${stuck === 1 ? 'it' : 'them'}) for over an hour, though it answers. Check that qBittorrent can download: its network or VPN, free space and the save folder. Kisetsu keeps trying.`}>qBittorrent isn't picking up new torrents</span>` : null}
-    ${failed ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('history')} title="Episodes that could not be downloaded. Open the History to see why.">${failed} Failed</button>` : null}
+    ${failed ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('history')} title="Episodes that could not be downloaded. Open Downloads to see why.">${failed} Failed</button>` : null}
     ${failing.length ? html`<button type="button" class="note-warn" onClick=${() => requestLeave('feeds')} title=${`Could not read: ${failing.join(', ')}. Open the RSS Feeds to see why.`}>${failing.length} feed${failing.length === 1 ? '' : 's'} failing</button>` : null}
     ${anilist ? html`<span class="note-warn" title="AniList is limiting requests or not answering. Downloads carry on meanwhile.">AniList paused</span>` : null}
   </div>`;
@@ -79,6 +80,7 @@ function Sidebar({ route, open, onClose, info, at }) {
           <button type="button" class="btn sm" style="flex:1" onClick=${sync} disabled=${running} title="Re-sync AniList, read the RSS feeds, grab new episodes and reconcile with qBittorrent">
             ${running ? html`<${Spinner} small />` : null}<span>Sync now</span>
           </button>
+          <${DownloadsButton} route=${route} class="btn sm icon-only" onGo=${onClose} />
           <button type="button" class="btn sm icon-only" onClick=${togglePause} title=${paused ? 'Resume all downloads' : 'Pause all downloads'} aria-label=${paused ? 'Resume all downloads' : 'Pause all downloads'}>
             <${Icon} name=${paused ? 'play' : 'pause'} small />
           </button>
@@ -127,7 +129,7 @@ function Shell() {
           ${route.name === 'show' ? html`<${ShowTitle} id=${route.id} />` : route.name === 'add' && route.id ? html`<${AddTitle} id=${route.id} />` : html`<h1 class="truncate">${title}</h1>`}
         </div>
         <${Notes} info=${info} />
-        ${isM3 ? html`<${BarMenu} info=${info} at=${live.at} />` : null}
+        ${isM3 ? html`<div class="bar-menu"><${DownloadsButton} route=${route} /><${BarMenu} info=${info} at=${live.at} /></div>` : null}
       </header>
       <div class=${`content${route.name === 'show' ? ' flush' : ''}`} id="content"><${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} /></div>
     </main>

@@ -1,5 +1,5 @@
 // Server data lives here. A resource is fetched when a view first uses it and again whenever the
-// server says (over the event stream) that its topic changed. Nothing polls.
+// server says (over the event stream) that its topic changed. Only the downloads under way are polled (data.js).
 import { useEffect, useState } from './ui.js';
 import { apiFetch, earlyAt } from './api.js';
 
