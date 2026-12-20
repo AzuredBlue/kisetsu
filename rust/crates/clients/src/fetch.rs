@@ -204,7 +204,12 @@ impl Fetcher {
             if wait > 0.0 {
                 self.clock.sleep(wait);
             }
-            let response = match self.agent.get(url).call() {
+            let mut request = self.agent.get(url);
+            if kind == RequestKind::FeedRead {
+                // A shared cache may still consider the previous poll fresh.
+                request = request.header("Cache-Control", "no-cache");
+            }
+            let response = match request.call() {
                 Ok(response) => response,
                 Err(error) => {
                     traffic::record(kind.as_str(), &host, Outcome::Error);
@@ -244,6 +249,10 @@ impl Fetcher {
             if status >= 400 {
                 traffic::record(kind.as_str(), &host, Outcome::of_status(status));
                 return Err(FeedFetchError::Status { host, status });
+            }
+            if kind == RequestKind::FeedRead {
+                let age = response.headers().get("age").and_then(|v| v.to_str().ok());
+                tracing::debug!(%host, ?age, "RSS response age in seconds");
             }
             return match response
                 .into_body()
@@ -354,6 +363,33 @@ mod tests {
     }
 
     const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
+
+    #[test]
+    fn feed_polls_request_revalidation_without_changing_the_feed_url() {
+        use std::io::{BufRead, BufReader};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/?page=rss&q=dual", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let headers = BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>();
+            stream.write_all(OK.as_bytes()).unwrap();
+            headers
+        });
+        let (fetcher, _) = fetcher(FetchConfig::default());
+        fetcher.fetch_bytes(&url, RequestKind::FeedRead).unwrap();
+        let headers = server.join().unwrap();
+        assert!(headers[0].starts_with("GET /?page=rss&q=dual "));
+        assert!(
+            headers
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case("cache-control: no-cache"))
+        );
+    }
 
     #[test]
     fn a_429_is_waited_out_for_as_long_as_the_site_asks_then_retried() {

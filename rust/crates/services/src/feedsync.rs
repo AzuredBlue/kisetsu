@@ -304,6 +304,12 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
             outcome.gaps.push(*id);
         }
         let dated = articles.iter().filter_map(|article| article.published_at);
+        tracing::debug!(
+            feed_id = *id,
+            items = articles.len(),
+            newest = ?dated.clone().max(),
+            "Parsed RSS feed"
+        );
         if let Some(oldest) = dated.min() {
             ctx.caches.read_windows.insert(*id, (oldest, ctx.now));
         }

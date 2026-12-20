@@ -353,6 +353,34 @@ fn the_hunt_polls_while_a_show_airs_and_otherwise_sleeps_until_the_next_one() {
 }
 
 #[test]
+fn the_hunt_grabs_a_release_listed_one_poll_late_without_another_list_sync() {
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    env.jobs.startup().unwrap();
+    let syncs = seasonal_fetches(&env);
+    let interval = SignedDuration::from_mins(5);
+    env.advance(interval);
+    assert_eq!(env.jobs.hunt().unwrap(), Some(Duration::from_secs(300)));
+    assert_eq!(env.statuses(1)[&1], "WANTED");
+    env.forget_pokes();
+
+    // The publish time predates the last successful read, but the feed only lists it now.
+    post(
+        &env,
+        TOP,
+        &title(1),
+        at(START, SignedDuration::from_mins(1)),
+    );
+    env.advance(interval);
+    env.jobs.hunt().unwrap();
+    assert_eq!(env.due_in("grab"), Some(Duration::ZERO));
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+    assert_eq!(seasonal_fetches(&env), syncs);
+}
+
+#[test]
 fn the_hunt_reports_when_it_will_next_read_even_past_its_hourly_recheck() {
     let env = Env::new();
     env.anilist().shows.push(ListEntry {

@@ -74,7 +74,7 @@ impl Jobs {
                     return self.sync_schedules(wait, plan);
                 }
                 info!(
-                    "AniList was synced {} min ago. Next sync in {} min.",
+                    "AniList was synced {} min ago. Next list sync in {} min.",
                     minutes(ago),
                     minutes(wait.as_secs_f64())
                 );
@@ -128,7 +128,7 @@ impl Jobs {
         })?;
         let wait = self.sync_schedules(interval, plan)?;
         info!(
-            "AniList synced: {count} shows. Next sync in {} min.",
+            "AniList synced: {count} shows. Next list sync in {} min.",
             minutes(wait.as_secs_f64())
         );
         if !applied.added_ids.is_empty() && self.is_ready() {
