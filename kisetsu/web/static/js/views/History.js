@@ -35,6 +35,7 @@ function collapseBatches(items) {
 }
 
 function Row({ item, now, mode }) {
+  useEdges(item.cover);
   const [verb, icon] = KINDS[item.kind] || [item.kind, null];
   const title = item.show || item.title || 'Unknown show';
   const problem = PROBLEMS.includes(item.kind);
@@ -58,6 +59,7 @@ function Row({ item, now, mode }) {
 }
 
 function LiveRow({ item, mode }) {
+  useEdges(item.cover);
   const done = percent(item.progress);
   return html`<div class="history-row live" data-dl=${item.state} style=${posterVars(item, mode)}>
     <a href=${`#show/${item.show_id}`} tabindex="-1" aria-hidden="true" onPointerEnter=${(e) => prefetch(item.show_id, e.currentTarget)}><div class="sr-poster"><${Poster} show=${{ id: item.show_id, title: item.show, cover: item.cover }} dim=${false} small /></div></a>
@@ -96,7 +98,6 @@ export function History() {
   useEffect(() => { downloadsData.watch(true); return () => downloadsData.watch(false); }, []);
   const now = useNow(60000);
   const { resolved } = useTheme();
-  useEdges();
   const minute = Math.floor(now / 60000);
   const liveKeys = live.map(item => `${item.show_id} ${item.title}`).join('\n');
   const groups = useMemo(() => {
@@ -114,6 +115,11 @@ export function History() {
     if (!(await confirmDialog({ title: 'Clear the history?', body: html`<p>The list of downloads is emptied. Downloads and shows are not touched.</p>`, confirm: 'Clear', danger: true }))) return;
     try { await apiFetch('/api/history', { method: 'DELETE' }); toast('History cleared.', 'success'); } catch (err) { /* shown by apiFetch */ }
   };
+  // Speed and progress updates only affect the live section.
+  const past = useMemo(() => html`${groups.map((group, i) => html`<section key=${group.label}>
+          <div class="history-day"><h2 class="section-title">${group.label}</h2>${i ? null : html`<button type="button" class="btn sm danger-outline" onClick=${clear}><${Icon} name="trash" small />Clear history…</button>`}</div>
+          <div class="card card-divided history-card">${group.items.map(item => html`<${Row} key=${item.id} item=${item} now=${now} mode=${resolved} />`)}</div>
+        </section>`)}`, [groups, now, resolved]);
   return html`<div class="page narrow history">
     ${live.length ? html`<section key="live">
       <div class="history-day"><h2 class="section-title">In progress</h2></div>
@@ -121,9 +127,6 @@ export function History() {
     </section>` : null}
     ${!data ? (error ? html`<${LoadError} what="the downloads" error=${error} reload=${reload} />` : null) : !groups.length
       ? (live.length ? null : html`<${EmptyState} card title="Nothing here yet" hint="Episodes show up here once Kisetsu queues them." />`)
-      : html`${groups.map((group, i) => html`<section key=${group.label}>
-          <div class="history-day"><h2 class="section-title">${group.label}</h2>${i ? null : html`<button type="button" class="btn sm danger-outline" onClick=${clear}><${Icon} name="trash" small />Clear history…</button>`}</div>
-          <div class="card card-divided history-card">${group.items.map(item => html`<${Row} key=${item.id} item=${item} now=${now} mode=${resolved} />`)}</div>
-        </section>`)}`}
+      : past}
   </div>`;
 }

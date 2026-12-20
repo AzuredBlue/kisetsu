@@ -49,14 +49,21 @@ export function airSummary(show, now) {
   return { ...summary, title: airTitle(show, summary.at) };
 }
 
+export function newestAired(show, now) {
+  const airings = show.airings;
+  for (let i = (airings?.length || 0) - 1; i >= 0; i--) {
+    if (Date.parse(airings[i].at) <= now) return airings[i];
+  }
+  return null;
+}
+
 function summarize(show, now) {
   if (show.status === 'completed') {
     return { ep: show.progress.total ? `${show.progress.total} eps` : '', info: 'Completed', tone: 'muted', at: null };
   }
   // AniList's next airing moves on as soon as an episode airs, so the newest aired one that is not on disk yet is
   // still the one being looked for.
-  const aired = (show.airings || []).filter(a => Date.parse(a.at) <= now);
-  const newest = aired[aired.length - 1];
+  const newest = newestAired(show, now);
   if (newest && newest.status === 'downloading') return { ep: `Ep ${newest.episode}`, info: 'Downloading', tone: '', at: null, live: true };
   if (newest && newest.status === 'wanted') return { ep: `Ep ${newest.episode}`, ...airedInfo(show, newest.at, now), at: newest.at };
   if (newest && newest.status === 'missed') {
@@ -243,6 +250,7 @@ export function posterVars({ cover, cover_color }, mode) {
   const edge = posterEdgeColors(edgeHex, mode);
   const text = (edge && edge.text) || posterTextColor(cover_color, mode);
   const vars = [text && `--show-text:rgb(${text})`, edge && `--show-panel:${edge.panel}`].filter(Boolean).join(';') || undefined;
+  if (posterVarsMade.size >= 1000) posterVarsMade.delete(posterVarsMade.keys().next().value);
   posterVarsMade.set(key, vars);
   return vars;
 }
@@ -253,10 +261,10 @@ export function ShowCard({ show, now }) {
   const hasCount = show.progress.done > 0 || show.progress.total > 0;
   const hasAir = !!(air.ep || air.info);
   const { resolved } = useTheme();
-  useEdges(show.cover || '');
+  useEdges(show.cover);
   return html`<div class="show-card" role="link" tabindex="0" style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
     <div class="poster-frame">
-      <${Poster} show=${show} />
+      <${Poster} show=${show} sizes="auto, (min-width: 1024px) 15rem, 11rem" />
       ${show.status !== 'waiting' ? html`<div class="tag-slot"><${StatusTag} show=${show} /></div>` : null}
       <${DownloadMark} id=${show.id} />
     </div>

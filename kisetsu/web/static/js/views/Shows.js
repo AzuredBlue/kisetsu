@@ -6,7 +6,7 @@ import { shows as showsData, status as statusData } from '../data.js';
 import { Seg } from '../components/Controls.js';
 import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
-import { ShowCard, ShowRow } from '../components/ShowSummary.js';
+import { newestAired, ShowCard, ShowRow } from '../components/ShowSummary.js';
 import { NeedsAttention } from '../components/Attention.js';
 import { PendingFirstDownloads } from '../components/FirstDownloads.js';
 import { EmptyState } from '../components/EmptyState.js';
@@ -38,8 +38,9 @@ function useSlashFocus(ref) {
 // When the newest aired episode aired, while it downloads or, for a day, while it is looked for; null otherwise.
 const ARRIVING_FOR = 86400000;
 function arriving(show, now) {
-  const newest = (show.airings || []).filter(a => Date.parse(a.at) <= now).pop();
-  if (!newest || show.paused) return null;
+  if (show.paused) return null;
+  const newest = newestAired(show, now);
+  if (!newest) return null;
   const at = Date.parse(newest.at);
   return newest.status === 'downloading' || (newest.status === 'wanted' && now - at < ARRIVING_FOR) ? at : null;
 }
@@ -47,22 +48,29 @@ function arriving(show, now) {
 // Soonest airing first, then A to Z; whatever has nothing coming up goes last. A show whose episode has aired keeps its
 // place until that is downloaded, and then goes to where its next one puts it.
 function sortShows(list, now) {
-  const placed = new Map(list.map(show => {
+  const placed = list.map(show => {
     const held = arriving(show, now);
     const next = show.next_airing ? Date.parse(show.next_airing.at) : Infinity;
-    return [show, { at: held ?? next, upcoming: held !== null || (next > now && next !== Infinity) }];
-  }));
-  const copy = [...list];
-  copy.sort((a, b) => {
-    const [{ at: ta, upcoming: ua }, { at: tb, upcoming: ub }] = [placed.get(a), placed.get(b)];
-    if (ua !== ub) return ua ? -1 : 1;
-    if (ta !== tb) return ta - tb;
-    return a.title.localeCompare(b.title);
+    return { show, at: held ?? next, upcoming: held !== null || (next > now && next !== Infinity) };
   });
-  return copy;
+  placed.sort((a, b) => {
+    if (a.upcoming !== b.upcoming) return a.upcoming ? -1 : 1;
+    if (a.at !== b.at) return a.at - b.at;
+    return a.show.title.localeCompare(b.show.title);
+  });
+  return placed.map(item => item.show);
 }
 
-function Section({ title, count, tone, list, view, now, empty, tools, swap }) {
+// Finished shows with no pending releases have neither countdowns nor timed moves.
+function needsClock(show) {
+  return show.next_airing || (show.status !== 'completed' && show.airings?.length)
+    || show.airings?.some(a => a.status === 'wanted' || a.status === 'downloading');
+}
+
+function Section({ title, count, tone, list: shows, view, empty, tools, swap }) {
+  const ticking = useMemo(() => shows.some(needsClock), [shows]);
+  const now = useNow(60000, ticking ? Infinity : 0);
+  const list = useMemo(() => sortShows(shows, Math.floor(now / 60000) * 60000), [shows, now]);
   const Item = view === 'list' ? ShowRow : ShowCard;
   const items = useRef(null);
   useReorder(items, list.map(show => show.id));
@@ -77,26 +85,26 @@ function Section({ title, count, tone, list, view, now, empty, tools, swap }) {
   </section>`;
 }
 
+function FirstDownloads() {
+  const { data } = useResource(statusData);
+  return html`<${PendingFirstDownloads} info=${data} />`;
+}
+
 export function Shows() {
   const { data, loading, error, reload } = useResource(showsData);
-  const info = useResource(statusData).data;
   const [view, setView] = useState(read('show_view_mode', 'grid') === 'list' ? 'list' : 'grid');
   const [swap, setSwap] = useState(0);
   const [query, setQuery] = useState(lastQuery);
   const filter = useRef(null);
   useSlashFocus(filter);
-  const now = useNow(60000);
-  const minute = Math.floor(now / 60000);
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const list = (data || []).filter(show => !needle || matches(show, needle));
-    const at = minute * 60000;
-    return {
-      releasing: sortShows(list.filter(s => s.section === 'releasing'), at),
-      planned: sortShows(list.filter(s => s.section === 'planned'), at),
-      completed: sortShows(list.filter(s => s.section === 'completed'), at),
-    };
-  }, [data, minute, query]);
+    const groups = { releasing: [], planned: [], completed: [] };
+    for (const show of data || []) {
+      if (!needle || matches(show, needle)) groups[show.section]?.push(show);
+    }
+    return groups;
+  }, [data, query]);
   if (loading) return html`<div class="page"><div class="empty"><${Spinner} /></div></div>`;
   if (!data) return html`<div class="page"><${LoadError} what="your shows" error=${error} reload=${reload} /></div>`;
 
@@ -116,10 +124,10 @@ export function Shows() {
     <${Seg} small icons label="View" value=${view} onChange=${changeView} options=${[['grid', 'Grid view', 'grid', 'Poster grid'], ['list', 'List view', 'list', 'Compact list']]} />
   </div>`;
   return html`<div class="page full">
-    <${PendingFirstDownloads} info=${info} />
+    <${FirstDownloads} />
     <${NeedsAttention} />
-    <${Section} title="Releasing" tone="" count=${groups.releasing.length} list=${groups.releasing} view=${view} swap=${swap} now=${now} empty=${filtering ? html`<${EmptyState} title=${`No releasing show matches "${query.trim()}"`} />` : html`<${EmptyState} title="Nothing airing right now" hint="Shows on your AniList Watching list that air this season appear here after a sync. Use Add show for anything else." />`} tools=${tools} />
-    ${groups.completed.length ? html`<${Section} title="Completed" tone="done" count=${groups.completed.length} list=${groups.completed} view=${view} swap=${swap} now=${now} />` : null}
-    ${groups.planned.length ? html`<${Section} title="Planned" tone="info" count=${groups.planned.length} list=${groups.planned} view=${view} swap=${swap} now=${now} />` : null}
+    <${Section} title="Releasing" tone="" count=${groups.releasing.length} list=${groups.releasing} view=${view} swap=${swap} empty=${filtering ? html`<${EmptyState} title=${`No releasing show matches "${query.trim()}"`} />` : html`<${EmptyState} title="Nothing airing right now" hint="Shows on your AniList Watching list that air this season appear here after a sync. Use Add show for anything else." />`} tools=${tools} />
+    ${groups.completed.length ? html`<${Section} title="Completed" tone="done" count=${groups.completed.length} list=${groups.completed} view=${view} swap=${swap} />` : null}
+    ${groups.planned.length ? html`<${Section} title="Planned" tone="info" count=${groups.planned.length} list=${groups.planned} view=${view} swap=${swap} />` : null}
   </div>`;
 }

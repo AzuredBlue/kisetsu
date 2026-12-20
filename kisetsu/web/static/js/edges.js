@@ -12,8 +12,7 @@ const SAMPLE_H = 12;
 const MIN_WEIGHT = 0.02;
 
 const known = new Map(load());
-// Listeners for every edge, and for one cover's.
-const listeners = new Set();
+// Only the rows using a cover need to redraw when its colour arrives.
 const listenersOf = new Map();
 // Covers loaded and waiting to be read while the browser is idle, so a page full of new covers does not stall.
 const queued = new Map();
@@ -35,16 +34,16 @@ const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { tim
 // The edge colour of a cover: "#rrggbb", "" for none, undefined while not read yet.
 export function edgeOf(url) { return url ? known.get(url) : undefined; }
 
-// Re-render when an edge is read: only that cover's when `url` is given, else any.
 export function useEdges(url) {
   const [, rerender] = useState(0);
   useEffect(() => {
+    if (!url) return;
     const fn = () => rerender(n => n + 1);
-    const set = url === undefined ? listeners : (listenersOf.get(url) || listenersOf.set(url, new Set()).get(url));
+    const set = listenersOf.get(url) || listenersOf.set(url, new Set()).get(url);
     set.add(fn);
     return () => {
       set.delete(fn);
-      if (url !== undefined && !set.size) listenersOf.delete(url);
+      if (!set.size) listenersOf.delete(url);
     };
   }, [url]);
 }
@@ -61,12 +60,20 @@ async function readQueued() {
   while (queued.size) {
     await new Promise(idle);
     const [url, img] = queued.entries().next().value;
+    if (document.hidden) {
+      await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }));
+      continue;
+    }
+    if (!img.isConnected) {
+      queued.delete(url);
+      continue;
+    }
     let color = '';
     try { color = (await edgeColor(img, url)) || ''; } catch (err) { /* a cover that may not be read (no CORS) has no edge */ }
     queued.delete(url);
+    if (known.size >= STORE_LIMIT) known.delete(known.keys().next().value);
     known.set(url, color);
     (listenersOf.get(url) || []).forEach(fn => fn());
-    listeners.forEach(fn => fn());
   }
   if (!saving) saving = setTimeout(() => { saving = null; save(); }, 1000);
 }

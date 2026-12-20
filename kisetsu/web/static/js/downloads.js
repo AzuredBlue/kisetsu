@@ -20,15 +20,17 @@ const MOVING = ['downloading', 'starting', 'checking', 'waiting', 'queued'];
 export const word = (item) => (item.replacing && item.state === 'downloading' ? 'Replacing' : WORDS[item.state]);
 export const percent = (progress) => (progress === null ? null : Math.floor(progress * 100));
 
-// Every download seen; those since the last time nothing was under way, by id; and the shows whose poster has not landed yet.
+// Recent downloads seen; those since the last time nothing was under way, by id; and the shows whose poster has not landed yet.
 const seen = new Set();
+const byShow = new Map();
+const watchers = new Map();
 const run = new Map();
 const finished = new Set();
 const arriving = new Set();
 
 function finish(id) {
   finished.add(id);
-  setTimeout(() => { finished.delete(id); track(); downloads.notify(); }, FINISHED_MS);
+  setTimeout(() => { finished.delete(id); downloads.notify(); }, FINISHED_MS);
 }
 
 function track() {
@@ -49,12 +51,29 @@ function track() {
     if (!seen.has(id) && MOVING.includes(item.state)) fresh.push(item);
     seen.add(id);
   });
+  // Once a download leaves both the response and the current run it need not be remembered.
+  for (const id of seen) if (!now.has(id) && !run.has(id)) seen.delete(id);
   if (!finished.size && [...run.values()].every(item => item.state === 'done')) run.clear();
+  // Group once per answer, and notify only shows with a current or previous download.
+  const changed = new Set(byShow.keys());
+  byShow.clear();
+  for (const item of run.values()) {
+    if (item.state === 'done' && !finished.has(item.id)) continue;
+    if (!byShow.has(item.show_id)) byShow.set(item.show_id, []);
+    byShow.get(item.show_id).push(item);
+    changed.add(item.show_id);
+  }
   // Several episodes of a show are one poster.
-  fresh.filter((item, i) => fresh.findIndex(other => other.show_id === item.show_id) === i).slice(0, MAX_FLIGHTS).forEach((item, i) => {
+  const flights = new Set();
+  for (const item of fresh) {
+    if (flights.size === MAX_FLIGHTS) break;
+    if (flights.has(item.show_id) || catchingUp()) continue;
+    const i = flights.size;
+    flights.add(item.show_id);
     arriving.add(item.show_id);
     setTimeout(() => flyIn(item).then(() => { arriving.delete(item.show_id); downloads.notify(); }), i * FLIGHT_GAP_MS);
-  });
+  }
+  for (const id of changed) watchers.get(id)?.forEach(look => look());
 }
 downloads.listeners.add(track);
 
@@ -71,20 +90,23 @@ function together(items) {
 // The finished ones of this run count as well, so the progress does not fall when one of several finishes.
 export const overall = () => together([...run.values()].filter(item => !arriving.has(item.show_id)));
 export const active = () => (downloads.data ? downloads.data.items.filter(item => item.state !== 'done') : []);
-const ofShow = (id) => [...run.values()].filter(item => item.show_id === id && (item.state !== 'done' || finished.has(item.id)));
-
 const sameShow = (a, b) => a.state === b.state && percent(a.progress) === percent(b.progress);
 
 // How a show's own downloads are doing: once its poster has `landed`, so a mark on it appears together with the button's
 // ring, or from the start. A card using it is drawn again only when what it shows changes.
 export function useShowDownload(id, landed = false) {
-  const read = () => together(landed && arriving.has(id) ? [] : ofShow(id));
+  const read = () => together(landed && arriving.has(id) ? [] : byShow.get(id) || []);
   const [held, setHeld] = useState(read);
   useEffect(() => {
     const look = () => setHeld(was => { const next = read(); return sameShow(was, next) ? was : next; });
     look();
-    downloads.listeners.add(look);
-    return () => downloads.listeners.delete(look);
-  }, [id]);
+    if (!watchers.has(id)) watchers.set(id, new Set());
+    const listeners = watchers.get(id);
+    listeners.add(look);
+    return () => {
+      listeners.delete(look);
+      if (!listeners.size) watchers.delete(id);
+    };
+  }, [id, landed]);
   return held;
 }
