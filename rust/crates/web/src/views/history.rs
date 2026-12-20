@@ -33,23 +33,30 @@ pub fn see_history(ctx: &Context<'_>) -> Result<()> {
 
 /// How many downloads ended, well or not, and episodes were missed since the user last saw the
 /// history. The episodes of one release count once. Counting begins the first time it is asked for.
-pub fn unseen(ctx: &Context<'_>) -> Result<i64> {
+pub fn unseen(ctx: &Context<'_>) -> Result<(i64, Vec<i64>)> {
     let seen = get_state(ctx.conn, HISTORY_SEEN_KEY, "")?;
     if seen.is_empty() {
         see_history(ctx)?;
-        return Ok(0);
+        return Ok((0, Vec::new()));
     }
     // Of a release that failed and then downloaded, only how it ended counts: SQLite takes the
     // kind from the row MAX(at) is on.
-    Ok(ctx
-        .conn
-        .prepare_cached(
-            "SELECT COUNT(*) FROM (SELECT DISTINCT show_id, title, kind FROM \
-             (SELECT show_id, title, kind, MAX(at) FROM events \
-             WHERE at > ? AND kind IN ('DONE', 'REPLACED', 'FAILED', 'MISSED') \
-             GROUP BY show_id, episode, title))",
-        )?
-        .query_row([seen], |row| row.get(0))?)
+    let mut statement = ctx.conn.prepare_cached(
+        "SELECT kind, MAX(id) FROM \
+         (SELECT id, show_id, title, kind, MAX(at) FROM events \
+         WHERE at > ? AND kind IN ('DONE', 'REPLACED', 'FAILED', 'MISSED') \
+         GROUP BY show_id, episode, title) GROUP BY show_id, title, kind ORDER BY MAX(id) DESC",
+    )?;
+    let mut rows = statement.query([seen])?;
+    let mut count = 0;
+    let mut completed = Vec::new();
+    while let Some(row) = rows.next()? {
+        count += 1;
+        if matches!(row.get::<_, String>(0)?.as_str(), "DONE" | "REPLACED") {
+            completed.push(row.get(1)?);
+        }
+    }
+    Ok((count, completed))
 }
 
 /// Only the last grab of an episode can still be queued. Even events outside the page,
@@ -168,6 +175,25 @@ mod tests {
     use kisetsu_services::context::Caches;
     use kisetsu_services::fakes::{START, anilist_show};
     use kisetsu_services::shows::show_from_entry;
+
+    #[test]
+    fn unseen_counts_failures_but_only_announces_completed_releases() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let ctx = Context::new(&conn, START, &mut caches).unwrap();
+        set_state(ctx.conn, HISTORY_SEEN_KEY, "2026-09-10 10:00:00").unwrap();
+        conn.execute_batch(
+            "INSERT INTO events(id, at, kind, episode, title, message) VALUES
+             (1, '2026-09-10 09:00:00', 'DONE', 1, 'Old', ''),
+             (2, '2026-09-10 10:01:00', 'FAILED', 2, 'Batch', ''),
+             (3, '2026-09-10 10:02:00', 'DONE', 2, 'Batch', ''),
+             (4, '2026-09-10 10:02:00', 'DONE', 3, 'Batch', ''),
+             (5, '2026-09-10 10:03:00', 'REPLACED', 4, 'Upgrade', ''),
+             (6, '2026-09-10 10:04:00', 'MISSED', 5, 'Miss', '');",
+        )
+        .unwrap();
+        assert_eq!(unseen(&ctx).unwrap(), (3, vec![5, 4]));
+    }
 
     #[test]
     fn history_keeps_only_current_grabs_and_lists_deletions_separately() {

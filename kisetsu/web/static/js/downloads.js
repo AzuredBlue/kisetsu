@@ -1,7 +1,9 @@
 // What the downloads under way add up to: which are new, which have just finished, and how far they are together.
 import { useEffect, useState } from './ui.js';
-import { downloads } from './data.js';
+import { downloads, history } from './data.js';
 import { catchingUp } from './store.js';
+import { toast } from './components/Toast.js';
+import { episodeLabel } from './format.js';
 import { flyIn } from './fly.js';
 
 // How long a finished download is shown as such.
@@ -33,8 +35,51 @@ function finish(id) {
   setTimeout(() => { finished.delete(id); downloads.notify(); }, FINISHED_MS);
 }
 
+// A live completion already had its own animation. Remember it across reloads too.
+const NOTICE_KEY = 'kisetsu.downloads.lastCompletion';
+let lastCompletion;
+let previousAnswer;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && downloads.data) queueMicrotask(() => checkReturn(downloads.data));
+});
+
+export function completionMessage(items, ids) {
+  const item = items.find(row => row.id === ids[0]);
+  if (!item) return ids.length === 1 ? '1 download ready' : `${ids.length} downloads ready`;
+  const episodes = items.filter(row => row.show_id === item.show_id && row.title === item.title && row.kind === item.kind && row.episode).map(row => row.episode);
+  return `Downloaded ${item.show || item.title}${episodes.length ? ` · Ep ${episodeLabel(episodes)}` : ''}${ids.length > 1 ? ` +${ids.length - 1} more` : ''}`;
+}
+
+function checkReturn(answer) {
+  if (document.hidden || answer === previousAnswer) return;
+  const returning = !previousAnswer || catchingUp();
+  previousAnswer = answer;
+  const ids = answer.unseen_completed || [];
+  const latest = ids[0] || 0;
+  let previous = lastCompletion;
+  try {
+    previous = Number(localStorage.getItem(NOTICE_KEY));
+    if (previous !== latest) localStorage.setItem(NOTICE_KEY, latest);
+  } catch { /* Storage is optional. */ }
+  const announce = returning && latest > (previous || 0);
+  lastCompletion = latest;
+  if (!announce) return;
+  const fresh = ids.filter(id => id > (previous || 0));
+  requestAnimationFrame(async () => {
+    const button = [...document.querySelectorAll('.downloads .unseen')].find(el => el.getClientRects().length)?.closest('.downloads');
+    if (!button || document.hidden) return;
+    button.classList.add('ready');
+    setTimeout(() => button.classList.remove('ready'), 700);
+    await (history.inflight || history.load());
+    if (!document.hidden && button.querySelector('.unseen') && lastCompletion === latest) {
+      toast(completionMessage(history.data || [], fresh), 'success');
+    }
+  });
+}
+
 function track() {
   if (!downloads.data) return;
+  checkReturn(downloads.data);
   const now = new Map(downloads.data.items.map(item => [item.id, item]));
   run.forEach((item, id) => {
     const latest = now.get(id);

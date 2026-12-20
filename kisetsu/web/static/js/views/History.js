@@ -1,4 +1,4 @@
-import { html, useEffect, useMemo } from '../ui.js';
+import { html, useEffect, useMemo, useRef } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { useNow } from '../router.js';
@@ -28,7 +28,10 @@ function collapseBatches(items) {
   items.forEach(item => {
     const last = out[out.length - 1];
     const same = last && last.show_id === item.show_id && last.kind === item.kind && last.feed === item.feed && last.title === item.title && (!PROBLEMS.includes(item.kind) || last.message === item.message);
-    if (same && item.episode && last.episodes.length) last.episodes.push(item.episode);
+    if (same && item.episode && last.episodes.length) {
+      last.episodes.push(item.episode);
+      last.fresh ||= item.fresh;
+    }
     else out.push({ ...item, episodes: item.episode ? [item.episode] : [] });
   });
   return out;
@@ -40,7 +43,7 @@ function Row({ item, now, mode }) {
   const title = item.show || item.title || 'Unknown show';
   const problem = PROBLEMS.includes(item.kind);
   const poster = html`<div class="sr-poster"><${Poster} show=${{ id: item.show_id, title, cover: item.cover }} dim=${false} small /></div>`;
-  return html`<div class="history-row" style=${posterVars(item, mode)}>
+  return html`<div class=${item.fresh ? 'history-row fresh' : 'history-row'} style=${posterVars(item, mode)}>
     ${item.show_id ? html`<a href=${`#show/${item.show_id}`} tabindex="-1" aria-hidden="true" onPointerEnter=${(e) => prefetch(item.show_id, e.currentTarget)}>${poster}</a>` : poster}
     <div class="history-main">
       <div class="history-title">
@@ -93,7 +96,12 @@ function useSeen(downloads) {
 
 export function History() {
   const { data, error, reload } = useResource(historyData);
-  useSeen(useResource(downloadsData).data);
+  const downloads = useResource(downloadsData).data;
+  // Keep the opening snapshot while the seen acknowledgement clears the badge.
+  const opening = useRef(null);
+  if (!opening.current && downloads) opening.current = new Set(downloads.unseen_completed);
+  const completed = opening.current;
+  useSeen(downloads);
   const live = active();
   useEffect(() => { downloadsData.watch(true); return () => downloadsData.watch(false); }, []);
   const now = useNow(60000);
@@ -109,8 +117,8 @@ export function History() {
       const last = out[out.length - 1];
       if (last && last.label === label) last.items.push(item); else out.push({ label, items: [item] });
     });
-    return out.map(group => ({ ...group, items: collapseBatches(group.items) }));
-  }, [data, minute, liveKeys]);
+    return out.map(group => ({ ...group, items: collapseBatches(group.items.map(item => ({ ...item, fresh: completed?.has(item.id) }))) }));
+  }, [data, minute, liveKeys, completed]);
   const clear = async () => {
     if (!(await confirmDialog({ title: 'Clear the history?', body: html`<p>The list of downloads is emptied. Downloads and shows are not touched.</p>`, confirm: 'Clear', danger: true }))) return;
     try { await apiFetch('/api/history', { method: 'DELETE' }); toast('History cleared.', 'success'); } catch (err) { /* shown by apiFetch */ }

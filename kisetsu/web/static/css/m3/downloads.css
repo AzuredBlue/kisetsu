@@ -99,3 +99,12 @@
 
 /* A poster on its way to the button, over everything. */
 .flight { position: fixed; z-index: 60; pointer-events: none; will-change: transform; & img { width: 100%; height: 100%; object-fit: cover; box-shadow: var(--shadow-3); will-change: transform; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .downloads.ready .ring { animation: dl-ready .55s ease-in-out; }
+  .downloads.ready .unseen { animation: dl-count .35s .1s var(--spring) backwards; }
+  .history-row.fresh { animation: dl-highlight 2.4s ease-out; }
+}
+@keyframes dl-ready { 40% { transform: translateY(-3px) scale(1.08); } }
+@keyframes dl-count { from { opacity: 0; transform: scale(.6); } }
+@keyframes dl-highlight { 0%, 30% { background-color: color-mix(in srgb, var(--ok) 15%, transparent); } }

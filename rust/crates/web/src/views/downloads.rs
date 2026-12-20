@@ -59,9 +59,12 @@ pub fn downloads(ctx: &mut Context<'_>) -> Result<(Value, bool)> {
         ),
         [bound(since)],
     )?;
-    let unseen = unseen(ctx)?;
+    let (unseen, completed) = unseen(ctx)?;
     if rows.is_empty() {
-        return Ok((json!({"items": [], "unseen": unseen}), false));
+        return Ok((
+            json!({"items": [], "unseen": unseen, "unseen_completed": completed}),
+            false,
+        ));
     }
     let answers = ctx.qbit()?.sync(false).is_ok();
     let mut groups: BTreeMap<String, Vec<Download>> = BTreeMap::new();
@@ -132,5 +135,8 @@ pub fn downloads(ctx: &mut Context<'_>) -> Result<(Value, bool)> {
     }
     items.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
     let items: Vec<Value> = items.into_iter().map(|(_, item)| item).collect();
-    Ok((json!({"items": items, "unseen": unseen}), unsettled))
+    Ok((
+        json!({"items": items, "unseen": unseen, "unseen_completed": completed}),
+        unsettled,
+    ))
 }
