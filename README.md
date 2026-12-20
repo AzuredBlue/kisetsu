@@ -21,6 +21,7 @@ The WebUI is available at `http://localhost:8085`.
 - **AniList Sync**: Automatically imports your seasonal anime watchlist.
 - **RSS Feeds Ranking**: Give priority to certain RSS feeds for downloading your seasonal anime. Falls back automatically to other feeds if needed. Kisetsu reads the feeds itself, so qBittorrent's RSS does not need to be set up.
 - **Direct Downloads**: Adds each new episode to qBittorrent itself and replaces a release when a v2 appears (see [How it downloads](#how-it-downloads)).
+- **Rename files**: Automatically rename files downloaded to match a format of your preference.
 - **Windows and Linux**: Runs on both; settings and the database live in `%APPDATA%\kisetsu` on Windows and `~/.config/kisetsu` on Linux.
 - **Calendar**: Creates a calendar for your seasonal anime.
 - **Backup and Restore**: Export your settings, shows, feeds and history to one file from Settings, and restore it there or in the first-run setup on another machine. Your qBittorrent password stays out of the file, so you type it again when moving to a different qBittorrent.
@@ -56,9 +57,11 @@ After syncing with your AniList and making sure it can connect to qBit's WebUI, 
 
 ### Episode filenames
 
-In **Settings → Downloads**, save a filename format and turn on **Rename files** to rename new episodes and fully matched batches when they finish. This is off by default. The switch shows one example per affected series and lets you rename the reviewed files now or limit renaming to new downloads. Kisetsu uses qBittorrent’s file rename API so seeding can continue. The folder, extension and original release details stay intact.
+Files downloaded can be renamed automatically using **Rename files** in **Settings**.
 
-The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue Box S02 - 03.mkv` for episode 3. If the season is unknown, the season token is omitted. To include the release group and quality, try `[{group}] {name} {season} - {episode} [{resolution}]`.
+The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue Box S02 - 03.mkv` for episode 3. To include the release group and quality, try `[{group}] {name} {season} - {episode} [{resolution}]`.
+
+Other options include:
 
 | Token | Meaning |
 | --- | --- |
@@ -74,15 +77,9 @@ The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue B
 | `{media_source}` | Source such as WEB-DL, WEBRip or BluRay |
 | `{year}`, `{anilist}` | AniList season year and media ID |
 
-Include `{episode}` or `{source}`. Both support the same padding options. For example, `{source:03}{version}` gives `002` for release 2 and `002v2` for its second revision. Choose a preset or edit the format to see a live example. In a show’s **Naming** tab, override the format, title, season or signed episode offset. An offset of 1 turns episode 01 into 02. An explicit season takes precedence over detection. These settings affect filenames only. Leave the format blank to inherit the global format. Missing tags and ambiguous episode titles are omitted.
+Must include `{episode}` or `{source}`. This can be overriden by a show's custom filename. 
 
-The review uses saved settings and highlights episode number changes. A progress bar tracks existing videos during renaming and restoration. Kisetsu skips conflicting numbers and requires one uniquely matched video per current episode in a batch. Matching subtitles in the same folder or in Subs or Subtitles follow the video, keeping language and flag suffixes. Extras stay untouched.
-
-If two qBittorrent installations use the same files, only the connected installation learns the new paths. Matching templates alone will not keep the two installations in sync.
-
-Turning off **Rename files** queues restoration of the original names for all still-managed torrents with recorded originals. **History and undo** shows changes and lets you restore one download or retry a failed restoration. Kisetsu checks paths before restoring a torrent and refuses occupied destinations. Torrents removed from qBittorrent cannot be restored this way.
-
-**Automatic quality upgrades** is off by default. If you raise **Preferred quality**, Kisetsu can replace finished, unwatched episodes below that resolution when the same feed offers a qualifying release of the same version. Both resolutions must be known. The previous download stays until the new one finishes. Shared, batch, adopted and unmanaged downloads are excluded.
+You can always revert by turning off the feature.
 
 ## Updating
 

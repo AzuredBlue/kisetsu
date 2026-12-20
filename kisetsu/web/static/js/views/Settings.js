@@ -300,10 +300,10 @@ export function Settings() {
             <${SetRow} name="Save to" htmlFor="set-base-dir" hint="{name} becomes the show name. Blank uses qBittorrent's default." size="wide"><input id="set-base-dir" class="field mono" placeholder="~/Anime/{name}" title="A folder as qBittorrent sees it (with Docker, the path inside the container)" ...${bind('base_dir')} /><//>
             <${SetRow} name="Category" htmlFor="set-category" size="mid"><input id="set-category" class="field" placeholder="(none)" ...${bind('default_category')} /><//>
             <${SetRow} name="Seed ratio" htmlFor="set-ratio" hint="Stop seeding at this ratio. Shows can set their own." size="num"><input id="set-ratio" type="number" step="0.1" min="0" class="field num" ...${bind('default_seed_ratio')} /><//>
-            <${SetRow} name="Delete watched" hint="Skip episodes your AniList progress has passed, and delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${SetRow} name="Delete watched" hint="Delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
             <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
-            <${SetRow} name="Automatic quality upgrades" hint="Upgrade finished, unwatched episodes when the same feed offers a higher resolution that meets your preferred quality. The old file stays until the new download finishes."><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
-            <${SetRow} name="Notifications" hint="A desktop popup when an episode finishes."><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution"><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
+            <${SetRow} name="Notifications"><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
           </div>
         </section>
         <section class="sec-downloads">
@@ -317,8 +317,8 @@ export function Settings() {
         <section class="sec-backup">
           <h2 class="section-title section-gap">Backup</h2>
           <div class="card card-divided form-grid">
-            <${SetRow} name="Export" hint="Settings, shows, feeds and history. Keep it private: feed addresses can hold keys."><button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export backup'}</button><//>
-            <${SetRow} name="Restore" hint="Replaces your settings, shows, feeds and history after a preview. Kisetsu saves the current data first."><button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Choose file…'}</button><//>
+            <${SetRow} name="Export" hint="Settings, shows, feeds and history"><button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export backup'}</button><//>
+            <${SetRow} name="Restore" hint="Replaces your settings, shows, feeds and history after a preview"><button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Choose file…'}</button><//>
           </div>
         </section>
         ${updateState ? html`<section class="sec-version">
@@ -345,7 +345,7 @@ export function Settings() {
                 <div class="row"><button type="button" class="btn sm" onClick=${testConnection}>Test connection</button><span class=${`test-${test.state}`}>${test.text}</span></div>
               </div>
             <//>
-            <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Kisetsu follows what airs this season or next on your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" placeholder=" " ...${bind('anilist_username')} /><//>
+            <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Follows your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" placeholder=" " ...${bind('anilist_username')} /><//>
           </div>
         </section>
         <section class="sec-appearance">
@@ -354,8 +354,8 @@ export function Settings() {
             <${SetRow} name="Theme"><${Seg} label="Theme" value=${themeMode()} onChange=${setThemeMode} options=${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]} /><//>
             <${SetRow} name="Anime names"><${Seg} label="Anime names" value=${data.title_language} onChange=${setLanguage} options=${[['english', 'English'], ['romaji', 'Romaji']]} /><//>
             <${SetRow} name="Colour"><${Swatches} value=${accent.color} onPick=${(color) => setAccent(color.toLowerCase(), accent.tint)} onPreview=${(color) => applyUserAccent(color.toLowerCase(), accent.tint, { persist: false })} /><//>
-            <${SetRow} name="Colour tint" hint="How much of the colour goes into backgrounds and panels."><${Seg} label="Colour tint" value=${accent.tint} onChange=${(tint) => setAccent(accent.color, tint)} options=${[['off', 'Off'], ['subtle', 'Subtle'], ['full', 'Full']]} /><//>
-            ${trayState ? html`<${SetRow} name="Tray icon" hint=${trayState.available ? 'The icon in the notification area: open Kisetsu, pause all, quit.' : 'Not available in this run (Windows only, and not with --no-tray).'}><div inert=${!trayState.available} style=${trayState.available ? undefined : 'opacity:.55'}><${Seg} label="Tray icon" value=${trayState.visible} onChange=${setTray} options=${[[true, 'On'], [false, 'Off']]} /></div><//>` : null}
+            <${SetRow} name="Colour tint"><${Seg} label="Colour tint" value=${accent.tint} onChange=${(tint) => setAccent(accent.color, tint)} options=${[['off', 'Off'], ['subtle', 'Subtle'], ['full', 'Full']]} /><//>
+            ${trayState ? html`<${SetRow} name="Tray icon"><div inert=${!trayState.available} style=${trayState.available ? undefined : 'opacity:.55'}><${Seg} label="Tray icon" value=${trayState.visible} onChange=${setTray} options=${[[true, 'On'], [false, 'Off']]} /></div><//>` : null}
             ${autostartState && autostartState.available ? html`<${SetRow} name="Start with Windows" hint="Adds Kisetsu, with the options it was started with, to the Startup apps in Task Manager."><${Seg} label="Start with Windows" value=${autostartState.enabled} onChange=${setAutostart} options=${[[true, 'On'], [false, 'Off']]} /><//>` : null}
           </div>
         </section>
@@ -366,7 +366,7 @@ export function Settings() {
       <summary class="section-title">Advanced</summary>
       <div class="card card-divided form-grid">
         <${SetRow} name="AniList sync (min)" htmlFor="set-sync" hint="How often your AniList list is read." size="num"><input id="set-sync" type="number" min="1" max="10080" class="field num" ...${bind('anilist_sync_minutes')} /><//>
-        <${SetRow} name="Feed check (min)" htmlFor="set-feeds" hint="How often a show's feed is read while an episode that aired in the last 3 days is still missing. Feeds no show needs are read every 6 hours." size="num"><input id="set-feeds" type="number" min="5" max="240" class="field num" ...${bind('feed_refresh_minutes')} /><//>
+        <${SetRow} name="Feed check (min)" htmlFor="set-feeds" hint="How often a show's feed is read while an episode that aired in the last 3 days is still missing." size="num"><input id="set-feeds" type="number" min="5" max="240" class="field num" ...${bind('feed_refresh_minutes')} /><//>
         <${SetRow} name="Check after airing (min)" htmlFor="set-hunt" hint="Right after an episode airs, how often its show's feed is read until the release turns up." size="num"><input id="set-hunt" type="number" min="2" max="60" class="field num" ...${bind('hunt_interval_minutes')} /><//>
         <${SetRow} name="Look early for new shows (h)" htmlFor="set-early" hint="For a show's first episodes only: start looking this long before AniList's air time. 0 waits for the stated time." size="num"><input id="set-early" type="number" min="0" max="168" class="field num" ...${bind('early_air_tolerance_hours')} /><//>
       </div>
