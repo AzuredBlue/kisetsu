@@ -199,10 +199,18 @@ impl Column for String {
     }
 }
 
+/// Borrow a text column for parsing or lookup without allocating a string.
+pub fn text_at<'a>(row: &'a Row<'_>, index: usize) -> rusqlite::Result<&'a str> {
+    let value = row.get_ref(index)?;
+    value
+        .as_str()
+        .map_err(|error| conversion_failed(index, value.data_type(), Box::new(error)))
+}
+
 impl Column for Timestamp {
     fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
-        let text: String = row.get(index)?;
-        parse_timestamp(&text).ok_or_else(|| {
+        let text = text_at(row, index)?;
+        parse_timestamp(text).ok_or_else(|| {
             conversion_failed(
                 index,
                 Type::Text,
@@ -217,14 +225,14 @@ impl Column for Timestamp {
 
 impl<T: StoredEnum> Column for T {
     fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
-        let name: String = row.get(index)?;
-        T::from_name(&name).ok_or_else(|| {
+        let name = text_at(row, index)?;
+        T::from_name(name).ok_or_else(|| {
             conversion_failed(
                 index,
                 Type::Text,
                 Box::new(UnknownName {
                     kind: T::KIND,
-                    name,
+                    name: name.to_owned(),
                 }),
             )
         })

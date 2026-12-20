@@ -1288,11 +1288,12 @@ fn tracked_ids(ctx: &mut Context<'_>) -> Result<(Vec<i64>, usize)> {
     let mut tracked = Vec::new();
     let mut missing = 0;
     while let Some(row) = rows.next()? {
-        if let Some(hash) = row.get::<_, Option<String>>(2)? {
-            if !ctx.qbit()?.torrents().contains_key(&hash) {
+        if !matches!(row.get_ref(2)?, kisetsu_db::rusqlite::types::ValueRef::Null) {
+            let hash = kisetsu_db::storage::text_at(row, 2)?;
+            if !ctx.qbit()?.torrents().contains_key(hash) {
                 missing += 1;
             } else if row.get::<_, bool>(1)? {
-                ctx.caches.absent.remove(&hash);
+                ctx.caches.absent.remove(hash);
                 continue;
             }
         }
@@ -1354,7 +1355,7 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
             loading,
             observe_only,
         )?;
-        if (dl.state, dl.info_hash.clone()) != before {
+        if dl.state != before.0 || dl.info_hash != before.1 {
             result.changed = true;
             touched.insert(episode.show_id);
         }
