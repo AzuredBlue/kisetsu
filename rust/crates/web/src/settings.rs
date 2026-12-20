@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kisetsu_db::schema::{Settings, Show};
 use kisetsu_domain::patterns::compress_home_path;
-use kisetsu_services::context::{Context, setup_completed};
+use kisetsu_services::context::{Context, set_state, setup_completed};
 use kisetsu_services::{Error, Result, library, tags, watched};
 use serde_json::{Value, json};
 
@@ -53,13 +53,15 @@ pub struct SettingsPatch {
     pub accent_tint: Option<String>,
     pub desktop_notifications: Option<bool>,
     pub min_resolution: Option<i64>,
+    pub rename_files: Option<bool>,
+    pub rename_template: Option<String>,
     pub delete_watched: Option<bool>,
     /// With `delete_watched` turned on: also delete the torrents of the episodes already
     /// watched.
     pub delete_watched_now: Option<bool>,
 }
 
-const PATCH_FIELDS: [&str; 19] = [
+const PATCH_FIELDS: [&str; 21] = [
     "qbit_host",
     "qbit_username",
     "qbit_password",
@@ -79,6 +81,8 @@ const PATCH_FIELDS: [&str; 19] = [
     "min_resolution",
     "delete_watched",
     "delete_watched_now",
+    "rename_files",
+    "rename_template",
 ];
 
 fn in_range(
@@ -119,6 +123,8 @@ impl SettingsPatch {
             anilist_username: reader.optional_string(body, "anilist_username"),
             move_existing: reader.optional_flag(body, "move_existing"),
             desktop_notifications: reader.optional_flag(body, "desktop_notifications"),
+            rename_files: reader.optional_flag(body, "rename_files"),
+            rename_template: reader.optional_string(body, "rename_template"),
             delete_watched: reader.optional_flag(body, "delete_watched"),
             delete_watched_now: reader.optional_flag(body, "delete_watched_now"),
             ..Self::default()
@@ -207,6 +213,8 @@ impl SettingsPatch {
                 self.desktop_notifications.is_some(),
             ),
             ("min_resolution", self.min_resolution.is_some()),
+            ("rename_files", self.rename_files.is_some()),
+            ("rename_template", self.rename_template.is_some()),
             ("delete_watched", self.delete_watched.is_some()),
             ("delete_watched_now", self.delete_watched_now.is_some()),
         ];
@@ -359,6 +367,9 @@ fn patch_moves(
 
 /// Stores the patch; returns the log lines of a folder move the title language asked for.
 pub fn apply_settings(ctx: &mut Context<'_>, patch: &SettingsPatch) -> Result<Vec<String>> {
+    if let Some(template) = &patch.rename_template {
+        kisetsu_services::downloads::naming::validate(template.trim())?;
+    }
     let (plan, unreachable) = patch_moves(ctx, patch)?;
     if let Some(host) = &patch.qbit_host {
         let host = host.trim().to_owned();
@@ -412,6 +423,12 @@ pub fn apply_settings(ctx: &mut Context<'_>, patch: &SettingsPatch) -> Result<Ve
     if let Some(name) = &patch.anilist_username {
         s.anilist_username = name.trim().to_owned();
     }
+    if let Some(template) = &patch.rename_template {
+        set_state(ctx.conn, "rename_template", template.trim())?;
+    }
+    if let Some(on) = patch.rename_files {
+        kisetsu_services::downloads::naming::set_enabled(ctx, on)?;
+    }
     if let Some(on) = patch
         .delete_watched
         .filter(|on| *on != ctx.settings.delete_watched)
@@ -449,4 +466,33 @@ pub fn apply_settings(ctx: &mut Context<'_>, patch: &SettingsPatch) -> Result<Ve
         ));
     }
     Ok(done.logs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::Problems;
+    use kisetsu_services::context::Caches;
+
+    #[test]
+    fn rename_settings_validate_before_enabling_and_persist() {
+        use kisetsu_services::downloads::naming;
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, jiff::Timestamp::UNIX_EPOCH, &mut caches).unwrap();
+        let mut problems = Problems::default();
+        let mut patch = SettingsPatch::read(
+            &mut Reader::new(&mut problems, "body"),
+            &json!({"rename_files":true,"rename_template":"../{episode}"}),
+        );
+        assert!(problems.is_empty());
+        assert!(apply_settings(&mut ctx, &patch).is_err());
+        assert!(!naming::enabled(&ctx).unwrap());
+        assert_eq!(naming::template(&ctx).unwrap(), naming::DEFAULT);
+        patch.rename_template = Some("{episode} - {name}".into());
+        apply_settings(&mut ctx, &patch).unwrap();
+        let ctx = Context::new(&conn, jiff::Timestamp::UNIX_EPOCH, &mut caches).unwrap();
+        assert!(naming::enabled(&ctx).unwrap());
+        assert_eq!(naming::template(&ctx).unwrap(), "{episode} - {name}");
+    }
 }

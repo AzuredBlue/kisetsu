@@ -9,12 +9,14 @@ import { LoadError } from '../components/LoadError.js';
 import { confirmDialog, showModal } from '../components/Modal.js';
 import { episodeLabel, fileSize, plural } from '../format.js';
 import { toast } from '../components/Toast.js';
+import { FilenameChange, FilenameEditor, renameHistory, trackRestoration } from '../components/Filenames.js';
 import { useDraft } from '../components/useDraft.js';
 
 const NUMBER_FIELDS = ['default_seed_ratio', 'anilist_sync_minutes', 'feed_refresh_minutes', 'hunt_interval_minutes', 'early_air_tolerance_hours'];
 
 function initialForm(s) {
   return {
+    rename_template: s.rename_template,
     qbit_host: s.qbit_host, qbit_username: s.qbit_username, qbit_password: '', base_dir: s.base_dir, default_category: s.default_category,
     default_seed_ratio: s.default_seed_ratio, anilist_username: s.anilist_username, anilist_sync_minutes: s.anilist_sync_minutes,
     feed_refresh_minutes: s.feed_refresh_minutes, hunt_interval_minutes: s.hunt_interval_minutes, early_air_tolerance_hours: s.early_air_tolerance_hours,
@@ -58,6 +60,84 @@ async function applyNow(patch, undo) {
   try { return await apiFetch('/api/settings', { method: 'POST', json: patch }); } catch (err) { if (undo) undo(); return null; }
 }
 
+async function applyRenames(selected, setStatus) {
+  const total = selected.length;
+  const pending = new Map();
+  const errors = [];
+  let confirmed = 0;
+  const progress = label => setStatus({ label, done: confirmed + errors.length, total });
+  progress('Renaming');
+  for (const plan of selected) {
+    try {
+      const result = await apiFetch('/api/settings/rename', { method: 'POST', json: plan, quiet: true });
+      if (result.confirmed) confirmed++;
+      else pending.set(plan.id, plan);
+    } catch (err) { errors.push(`${plan.old} — ${err.message}`); }
+    progress('Renaming');
+  }
+  // qBittorrent updates its file list asynchronously. Only read the journal here.
+  const deadline = Date.now() + 45000;
+  while (pending.size && Date.now() < deadline) {
+    progress('Confirming filenames');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    let rows;
+    try { rows = await apiFetch('/api/settings/rename-history', { quiet: true }); }
+    catch { break; }
+    for (const row of rows) {
+      const plan = pending.get(row.id);
+      if (!plan || row.status === 'Requested' || row.queued) continue;
+      pending.delete(row.id);
+      if (row.status === 'Renamed' && row.changes.at(-1)?.files[0][1] === plan.new) confirmed++;
+      else errors.push(`${plan.old} — ${row.status}`);
+    }
+  }
+  if (pending.size) toast(`${confirmed} of ${total} confirmed. ${pending.size} still awaiting confirmation. Check Rename history.`, 'info');
+  else toast(`Confirmed ${confirmed} of ${total} renames.`, errors.length ? 'info' : 'success');
+  if (errors.length) await showModal(close => html`
+    <h2>Renames to review</h2><div class="body">${errors.map(msg => html`<p style="overflow-wrap:anywhere">${msg}</p>`)}</div>
+    <div class="actions"><button class="btn" onClick=${() => close()}>Close</button></div>`);
+}
+
+function renameSeriesDialog({ plans, skipped, warnings }) {
+  const groups = new Map();
+  for (const plan of plans) {
+    if (!groups.has(plan.series_id)) groups.set(plan.series_id, []);
+    groups.get(plan.series_id).push(plan);
+  }
+  const series = [...groups.values()].sort((a, b) => a[0].series.localeCompare(b[0].series));
+  const subtitles = plans.reduce((n, p) => n + p.subtitles.length, 0);
+  return showModal(close => html`
+    <h2>Turn on file renaming?</h2>
+    <div class="body">
+      <p>New downloads will be renamed when they finish.</p>
+      ${plans.length ? html`
+        <p>You can also rename ${plural(plans.length, 'existing video')}${subtitles ? ' and ' + plural(subtitles, 'subtitle') : ''} across ${series.length} series. One example per series is shown below.</p>
+        ${series.map(group => {
+          const p = group.find(item => item.numbering) || group[0];
+          return html`<div key=${p.series_id} class="rename-record">
+            <div class="filename-choices"><strong>${p.series}</strong><span class="muted">${plural(group.length, 'video')}</span></div>
+            <${FilenameChange} from=${p.old} to=${p.new} />
+            ${p.numbering && html`<small>${p.numbering}</small>`}
+          </div>`;
+        })}` : html`<p>No existing files need a rename or are eligible.</p>`}
+      ${skipped > 0 && html`<p class="muted">${skipped} unchanged or ineligible.</p>`}
+      ${warnings.length > 0 && html`<details><summary>Why files were skipped</summary>${warnings.map(w => html`<p style="overflow-wrap:anywhere">${w}</p>`)}</details>`}
+    </div>
+    <div class="actions">
+      <button class="btn" onClick=${() => close(null)}>Cancel</button>
+      <button class=${plans.length ? 'btn' : 'btn primary'} onClick=${() => close('later')}>New downloads only</button>
+      ${plans.length > 0 && html`<button class="btn primary" onClick=${() => close('now')}>Turn on and rename ${plans.length} videos</button>`}
+    </div>`, { wide: true });
+}
+
+function RenameProgress({ label, done, total }) {
+  const percent = 100 * done / total;
+  return html`<span class="rename-progress" role="progressbar" aria-label=${label} aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${done}>
+    <span class="tabular">${label} · ${done} of ${total}</span>
+    <span class="rename-track" style=${`--complete:${percent}%`}><span /></span>
+  </span>`;
+}
+
 export function Settings() {
   const { data, error, reload } = useResource(settingsData);
   const { data: trayState, reload: reloadTray } = useResource(trayData);
@@ -68,6 +148,7 @@ export function Settings() {
   const initial = useMemo(() => (data ? initialForm(data) : {}), [data]);
   const form = useDraft(initial, 'settings');
   const [saving, setSaving] = useState(false);
+  const [renaming, setRenaming] = useState('');
   const [test, setTest] = useState({ state: '', text: '' });
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -90,6 +171,40 @@ export function Settings() {
     (result.logs || []).forEach(line => toast(line, 'info'));
     form.reset();
     reload();
+  };
+
+  const setRenamingEnabled = async on => {
+    if (renaming || on === data.rename_files) return;
+    if (on && 'rename_template' in form.changed()) {
+      toast('Save your filename format before turning on renaming.', 'info');
+      return;
+    }
+    setRenaming('Checking files…');
+    try {
+      if (!on) {
+        const rows = await apiFetch('/api/settings/rename-history');
+        const ids = rows.filter(r => r.status !== 'Restored').map(r => r.id);
+        const count = ids.length;
+        if (count && !await confirmDialog({
+          title: 'Turn off file renaming?',
+          body: html`<p>Kisetsu will restore the original names of ${plural(count, 'video')} and matching subtitles. Files with conflicts will be skipped.</p>`,
+          confirm: 'Turn off and restore',
+        })) return;
+        if (await applyNow({ rename_files: false })) {
+          reload();
+          if (count) await trackRestoration(ids, setRenaming);
+        }
+        return;
+      }
+      const preview = await apiFetch('/api/settings/rename-preview');
+      const choice = await renameSeriesDialog(preview);
+      if (!choice || !await applyNow({ rename_files: true })) return;
+      reload();
+      if (choice === 'now') {
+        // Only the switch changed since preview. The server rechecks every path and format.
+        await applyRenames(preview.plans.map(p => ({ ...p, automatic: true })), setRenaming);
+      }
+    } catch { /* apiFetch reports errors */ } finally { setRenaming(''); }
   };
 
   const testConnection = async () => {
@@ -188,6 +303,14 @@ export function Settings() {
             <${SetRow} name="Delete watched" hint="Skip episodes your AniList progress has passed, and delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
             <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
             <${SetRow} name="Notifications" hint="A desktop popup when an episode finishes."><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
+          </div>
+        </section>
+        <section class="sec-downloads">
+          <h2 class="section-title section-gap">Filenames</h2>
+          <div class="card card-divided form-grid">
+            <${SetRow} name="Rename files" hint=${renaming?.total ? html`<${RenameProgress} ...${renaming} />` : renaming || "Review existing series before turning this on. Turning it off restores original names for managed torrents."}><${Seg} label="Rename files" value=${data.rename_files} onChange=${setRenamingEnabled} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${SetRow} name="Filename format" htmlFor="set-rename" size="wide" hint="The example updates as you type. Shows can override this format."><${FilenameEditor} id="set-rename" name=${data.title_language === 'romaji' ? 'Ao no Hako Season 2' : 'Blue Box Season 2'} value=${form.value('rename_template')} onChange=${v => form.set('rename_template',v)} /><//>
+            <${SetRow} name="Rename history" hint="Review results or restore individual downloads."><button type="button" class="btn sm" disabled=${!!renaming} onClick=${() => renameHistory(setRenaming)}>History and undo</button><//>
           </div>
         </section>
         <section class="sec-backup">

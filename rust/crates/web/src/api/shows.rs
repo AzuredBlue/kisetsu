@@ -143,6 +143,11 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
         change.seed_ratio = reader.optional_float(body, "seed_ratio");
         change.feed_id = reader.optional_integer(body, "feed_id");
         change.release_lock = reader.flag(body, "release_lock");
+        if let Some(value) = body.get("filenames") {
+            change.filenames = Some(serde_json::from_value(value.clone()).map_err(|_| {
+                ApiError::Invalid("Use whole numbers for the season and episode offset.".into())
+            })?);
+        }
         change.episode_offset = reader.optional_integer(body, "episode_offset");
         reader.forbid_others(
             body,
@@ -154,10 +159,15 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
                 "feed_id",
                 "release_lock",
                 "episode_offset",
+                "filenames",
             ],
         );
     }
     checked(problems)?;
+    let fetch_titles = change
+        .filenames
+        .as_ref()
+        .is_some_and(|rules| rules.template.contains("{title}"));
     let (result, feed_changed) = call.runtime().engine.call(move |ctx| {
         let mut show = show_or_404(ctx, id)?;
         let before = show.feed_id;
@@ -165,6 +175,9 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
         Ok((result, show.feed_id.is_some() && show.feed_id != before))
     })?;
     poke(call, "grab");
+    if fetch_titles {
+        call.runtime().jobs.refresh_episode_titles()?;
+    }
     if feed_changed {
         // The new feed's RSS may have lost the show's older episodes: search its site for the ones
         // still missing.

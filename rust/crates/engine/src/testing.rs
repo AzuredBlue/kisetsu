@@ -70,6 +70,10 @@ impl Qbit for SharedQbit {
         self.with(|fake| fake.files(info_hash))
     }
 
+    fn rename_file(&mut self, hash: &str, old: &str, new: &str) -> QbitResult<()> {
+        self.with(|fake| fake.rename_file(hash, old, new))
+    }
+
     fn add_torrent(&mut self, add: &AddTorrent) -> QbitResult<()> {
         self.with(|fake| fake.add_torrent(add))
     }

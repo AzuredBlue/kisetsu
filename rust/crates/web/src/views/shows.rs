@@ -594,6 +594,10 @@ pub fn show_view(ctx: &mut Context<'_>, show: &Show) -> Result<Value> {
         ("episodes".to_owned(), Value::Array(rows)),
         ("matched_season".to_owned(), json!(matched_season)),
         ("episode_offsets".to_owned(), Value::Array(offsets)),
+        (
+            "filenames".to_owned(),
+            json!(kisetsu_services::downloads::naming::rules(ctx, show)?),
+        ),
     ]
     .into_iter()
     .collect();

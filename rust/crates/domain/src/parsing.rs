@@ -120,6 +120,21 @@ const NON_GROUP_TAGS: &[&str] = &[
     "dual-audio",
     "batch",
     "dl",
+    "audio",
+    "bit",
+    "bits",
+    "joc",
+    "ac3",
+    "aac2",
+    "av1",
+    "dual",
+    "jpn",
+    "ddp",
+    "web",
+    "rip",
+    "10bit",
+    "8bit",
+    "multi",
 ];
 /// Widths of a frame and the lines a full frame that wide has.
 const LINES_BY_WIDTH: &[(i64, i64)] = &[(3840, 2160), (1920, 1080), (1280, 720)];
@@ -146,7 +161,35 @@ regexes! {
     GROUP_AT_START = r"^\[(.*?)\]", Sensitive;
     /// A scene group ends the name ("...H.264-VARYG.mkv"); a hyphen earlier belongs to the title
     /// or to "WEB-DL".
-    SCENE_GROUP = r"-([A-Za-z0-9_]+)(?:\s*\(|\s*\[|\s*\.|\s*$)", Sensitive;
+    SCENE_GROUP = r"-([A-Za-z0-9_]+)(?:\s*\[[0-9a-f]{8}\])?(?:\.(?:mkv|mp4|avi|webm|mov|m4v|ts|torrent))?\s*$", Insensitive;
+    EXTRA_FILE = r"\b(?:ncop|nced|op|ed|pv|ova|oad|sp|specials?|trailer|sample|extras?|preview|creditless)\s*\d*\b|\d+\.\d+\s*(?:\[|\(|$)", Insensitive;
+    NUMBER_ONLY = r"^(?:E|Ep(?:isode)?[ ._-]*)?([0-9]{1,4})(?:v\d+)?$", Insensitive;
+    SEASON_X_EPISODE = r"\b([0-9]{1,2})x([0-9]{2,3})\b", Insensitive;
+    HEVC_TAG = r"\b(?:[xh][. -]?265|hevc)\b", Insensitive;
+    AVC_TAG = r"\b(?:[xh][. -]?264|avc)\b", Insensitive;
+    AV1_TAG = r"\bav1\b", Insensitive;
+    VP9_TAG = r"\bvp9\b", Insensitive;
+    DDP_TAG = r"\b(?:ddp|dd\+|e-?ac-?3)(?:\d|\b|$)", Insensitive;
+    AC3_TAG = r"\b(?:ac-?3|dd)(?:\d|\b)", Insensitive;
+    AAC_TAG = r"\baac(?:\d|\b)", Insensitive;
+    FLAC_TAG = r"\bflac(?:\d|\b)", Insensitive;
+    OPUS_TAG = r"\bopus(?:\d|\b)", Insensitive;
+    DTS_TAG = r"\bdts\b", Insensitive;
+    TRUEHD_TAG = r"\btruehd(?:\d|\b)", Insensitive;
+    JAPANESE = r"\b(?:jpn|japanese|jap)\b", Insensitive;
+    ENGLISH = r"\b(?:eng|english)\b", Insensitive;
+    SPANISH = r"\b(?:spa|esp|spanish)\b", Insensitive;
+    FRENCH = r"\b(?:fra|fre|french)\b", Insensitive;
+    GERMAN = r"\b(?:deu|ger|german)\b", Insensitive;
+    CHINESE = r"\b(?:zho|chi|chinese)\b", Insensitive;
+    KOREAN = r"\b(?:kor|korean)\b", Insensitive;
+    DUAL_TAG = r"\bdual\b", Insensitive;
+    MULTI_TAG = r"\bmulti[ .-]?audio\b", Insensitive;
+    WEBDL_TAG = r"\bweb[. -]?dl\b", Insensitive;
+    WEBRIP_TAG = r"\bweb[. -]?rip\b", Insensitive;
+    BD_TAG = r"\b(?:blu[. -]?ray|bd(?:rip|remux)?)\b", Insensitive;
+    HDTV_TAG = r"\bhdtv\b", Insensitive;
+    DVD_TAG = r"\bdvd(?:rip)?\b", Insensitive;
     BRACKET_CONTENT = r"\[(.*?)\]", Sensitive;
     VERSION_TAG = r"(?:E[0-9０-９]+|\b[0-9０-９]+)v([0-9０-９]+)\b|[\[(]v([0-9０-９]+)[\])]|\b(?:v|ver\.?|version)\s*([0-9０-９]+)\b", Insensitive;
     REPACK_OR_PROPER = r"\bREPACK[0-9０-９]*\b|\bPROPER[0-9０-９]*\b", Insensitive;
@@ -341,6 +384,74 @@ fn is_checksum(text: &str) -> bool {
     matches!(text.len(), 4 | 8) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Technical tags from the release name. A dual track does not imply a particular language.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MediaTags {
+    pub codec: &'static str,
+    pub audio: &'static str,
+    pub language: String,
+    pub media_source: &'static str,
+}
+
+pub fn media_tags(title: &str) -> MediaTags {
+    // A word in the series title (for example "English") isn't a language tag.
+    let title = EPISODE_TOKEN
+        .find(title)
+        .map_or(title, |marker| &title[marker.end()..]);
+    let title = match SCENE_GROUP.find(title).and_then(|m| m.group(1)) {
+        Some(group) if !is_non_group_tag(group) => SCENE_GROUP.replace_all(title, ""),
+        _ => Cow::Borrowed(title),
+    };
+    let first = |choices: &[(&Regex, &'static str)]| {
+        choices
+            .iter()
+            .find(|(re, _)| re.is_match(&title))
+            .map_or("", |(_, label)| *label)
+    };
+    let languages = [
+        (&JAPANESE, "JPN"),
+        (&ENGLISH, "ENG"),
+        (&SPANISH, "SPA"),
+        (&FRENCH, "FRA"),
+        (&GERMAN, "DEU"),
+        (&CHINESE, "ZHO"),
+        (&KOREAN, "KOR"),
+    ]
+    .into_iter()
+    .filter(|(re, _)| re.is_match(&title))
+    .map(|(_, code)| code)
+    .collect::<Vec<_>>();
+    MediaTags {
+        codec: first(&[
+            (&HEVC_TAG, "HEVC"),
+            (&AVC_TAG, "H.264"),
+            (&AV1_TAG, "AV1"),
+            (&VP9_TAG, "VP9"),
+        ]),
+        audio: first(&[
+            (&DDP_TAG, "DDP"),
+            (&AC3_TAG, "AC3"),
+            (&AAC_TAG, "AAC"),
+            (&FLAC_TAG, "FLAC"),
+            (&OPUS_TAG, "Opus"),
+            (&DTS_TAG, "DTS"),
+            (&TRUEHD_TAG, "TrueHD"),
+        ]),
+        language: if languages.is_empty() {
+            first(&[(&DUAL_TAG, "Dual"), (&MULTI_TAG, "Multi")]).to_owned()
+        } else {
+            languages.join("+")
+        },
+        media_source: first(&[
+            (&WEBDL_TAG, "WEB-DL"),
+            (&WEBRIP_TAG, "WEBRip"),
+            (&BD_TAG, "BluRay"),
+            (&HDTV_TAG, "HDTV"),
+            (&DVD_TAG, "DVD"),
+        ]),
+    }
+}
+
 /// The release group, whether at the start ("[SubsPlease]"), at the end ("[Varyg]") or a scene
 /// suffix ("-VARYG").
 pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
@@ -350,18 +461,31 @@ pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
         if candidate.is_empty() {
             return None;
         }
-        if !is_non_group_tag(candidate) && !is_number(candidate) {
+        if !is_non_group_tag(candidate)
+            && !is_number(candidate)
+            && !is_checksum(candidate)
+            && !SEASON_EPISODE.is_match(candidate)
+        {
             return Some(candidate.to_owned());
         }
     }
 
-    let scene: Vec<&str> = SCENE_GROUP
-        .find_iter(raw_title)
-        .filter_map(|found| found.group(1))
-        .collect();
-    if let Some(candidate) = scene.into_iter().rev().find(|candidate| {
-        !is_non_group_tag(candidate) && candidate.chars().count() >= 2 && !is_number(candidate)
-    }) {
+    if let Some(candidate) = SCENE_GROUP
+        .find(raw_title)
+        .filter(|m| {
+            let prefix = &raw_title[..m.start()];
+            QUALITY_TAGS.is_match(prefix)
+                || RESOLUTION.is_match(prefix)
+                || AVC_TAG.is_match(prefix)
+                || HEVC_TAG.is_match(prefix)
+                || AV1_TAG.is_match(prefix)
+                || VP9_TAG.is_match(prefix)
+        })
+        .and_then(|found| found.group(1))
+        .filter(|candidate| {
+            !is_non_group_tag(candidate) && candidate.len() >= 2 && !is_number(candidate)
+        })
+    {
         return Some(candidate.to_owned());
     }
 
@@ -487,6 +611,23 @@ fn remove_tags(text: &str, tag: &str, at_word_end: bool) -> String {
     out
 }
 
+/// Bare episode filenames are meaningful inside a known batch, never for feed matching.
+pub fn batch_file_episode(name: &str) -> Option<i64> {
+    let stem = VIDEO_EXTENSION.replace_all(name, "");
+    if EXTRA_FILE.is_match(&stem) || is_batch(&stem) || episode_pair(&stem).is_some() {
+        return None;
+    }
+    let n = NUMBER_ONLY
+        .find(stem.trim())
+        .and_then(|m| m.group(1))
+        .map(number)
+        .or_else(|| parse_release_title(name).episode)?;
+    (n > 0
+        && !(1950..=2039).contains(&n)
+        && !matches!(n, 360 | 480 | 540 | 720 | 1080 | 1440 | 2160))
+    .then_some(n)
+}
+
 /// The part of a title before its episode and season numbers, with the episode and season.
 fn episode_and_season(segment: &str) -> (&str, Option<i64>, Option<i64>) {
     let before = |found: &Match<'_>| (segment[..found.start()]).trim();
@@ -499,7 +640,10 @@ fn episode_and_season(segment: &str) -> (&str, Option<i64>, Option<i64>) {
             group_number(&found, 2),
         );
     }
-    if let Some(found) = SEASON_EPISODE.find(segment) {
+    if let Some(found) = SEASON_EPISODE
+        .find(segment)
+        .or_else(|| SEASON_X_EPISODE.find(segment))
+    {
         return (
             before(&found),
             group_number(&found, 2),
@@ -863,6 +1007,18 @@ fn name_season(name: &str) -> Option<i64> {
         .map(|&(_, season)| season)
 }
 
+/// Avoid repeating an explicit season marker when the template supplies it.
+pub fn without_season(title: &str) -> String {
+    let name = SEASON_MARKERS.replace_all(title, "");
+    let name = TRAILING_ROMAN.replace_all(&name, "");
+    let name = name.trim_matches([' ', '-', ':']);
+    if name.is_empty() {
+        title.to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
 /// The season a release names for itself, or None when it names none: from the series name in
 /// front of the episode number ("Link Click S3", "Foo 2nd Season", "Mob Psycho 100 III"), then
 /// from an "S03E05" tag.
@@ -1037,6 +1193,56 @@ pub fn same_release(first: &str, second: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_metadata_and_batch_numbers() {
+        assert_eq!(
+            extract_release_group_tag("Show S01E05 Desert-Born.mkv"),
+            None
+        );
+        assert_eq!(media_tags("English Class - 12 [1080p].mkv").language, "");
+        let scene = "Show.S06E03.The.Desert-Born.Outlaws.1080p.WEB-DL.DUAL.DDP5.1.H.264-VARYG.mkv";
+        assert_eq!(extract_release_group_tag(scene).as_deref(), Some("VARYG"));
+        assert_eq!(
+            extract_release_group_tag("Show.S06E03.The.Desert-Born.Outlaws.1080p.WEB-DL.mkv"),
+            None
+        );
+        assert_eq!(
+            media_tags(scene),
+            MediaTags {
+                codec: "H.264",
+                audio: "DDP",
+                language: "Dual".into(),
+                media_source: "WEB-DL"
+            }
+        );
+        assert_eq!(
+            media_tags("[Grp] Show - 01 [JPN ENG] [BluRay x265 FLAC].mkv"),
+            MediaTags {
+                codec: "HEVC",
+                audio: "FLAC",
+                language: "JPN+ENG".into(),
+                media_source: "BluRay"
+            }
+        );
+        for name in [
+            "02.mkv",
+            "Show 3x02.mkv",
+            "Show S03E02.mkv",
+            "Episode 02.mkv",
+        ] {
+            assert_eq!(batch_file_episode(name), Some(2), "{name}");
+        }
+        for name in [
+            "1080.mkv",
+            "Show - 01-02.mkv",
+            "NCOP 01.mkv",
+            "Show - 12.5.mkv",
+            "Show OVA 01.mkv",
+        ] {
+            assert_eq!(batch_file_episode(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn every_regex_written_in_the_code_compiles() {

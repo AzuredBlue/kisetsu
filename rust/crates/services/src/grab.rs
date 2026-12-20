@@ -1310,8 +1310,20 @@ mod tests {
     // download it starts; what the pass writes afterwards must keep those changes.
     #[test]
     fn a_grab_keeps_the_lock_the_tag_and_the_episode_it_set_while_the_pass_goes_on() {
+        grab_episode(false);
+    }
+
+    #[test]
+    fn managed_rename_and_retroactive_preview() {
+        grab_episode(true);
+    }
+
+    fn grab_episode(rename: bool) {
         let conn = store::open_in_memory().unwrap();
         let now = START;
+        if rename {
+            crate::context::set_state(&conn, "rename_files", "1").unwrap();
+        }
         let mut feed = Feed {
             id: None,
             name: "Top".to_owned(),
@@ -1363,11 +1375,15 @@ mod tests {
 
         let mut caches = Caches::default();
         let mut qbit = FakeQbit::new(FakeClock::new(now));
+        let folder = tempfile::tempdir().unwrap();
+        let url = item.torrent_url.clone().unwrap();
+        qbit.names.insert(url.clone(), item.title.clone());
         let mut tags = CountedTags::default();
         let mut ctx = Context::new(&conn, now, &mut caches)
             .unwrap()
             .with_qbit(&mut qbit)
             .with_download_tags(&mut tags);
+        ctx.settings.base_dir = format!("{}/{{name}}", folder.path().display());
         let result = grab_pass(&mut ctx, None, None).unwrap();
         assert_eq!((result.started, result.errors.len()), (1, 0));
 
@@ -1387,5 +1403,102 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(dl.state, DownloadState::Downloading);
+        let settings = ctx.settings.clone();
+        qbit.finish(&url);
+        let file = std::path::PathBuf::from(&qbit.torrent_for(&url).unwrap().content_path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut ctx = Context::new(&conn, now, &mut caches)
+            .unwrap()
+            .with_qbit(&mut qbit);
+        ctx.settings = settings;
+        downloads::settle(&mut ctx, false).unwrap();
+        assert_eq!(ctx.qbit().unwrap().torrents().len(), 1);
+        downloads::settle(&mut ctx, true).unwrap();
+        downloads::settle(&mut ctx, false).unwrap();
+        let dl = Download::find(&conn, "WHERE id = ?", [dl.id])
+            .unwrap()
+            .unwrap();
+        assert_eq!(dl.state, DownloadState::Done);
+        assert!(dl.info_hash.is_some());
+        if !rename {
+            let hash = dl.info_hash.as_deref().unwrap();
+            assert_eq!(
+                ctx.qbit().unwrap().files(hash).unwrap(),
+                [item.title.clone()]
+            );
+        }
+        if rename {
+            use crate::context::set_state;
+            use downloads::naming::{Plan, apply, preview};
+            let hash = dl.info_hash.as_deref().unwrap();
+            assert_eq!(
+                ctx.qbit().unwrap().files(hash).unwrap(),
+                ["Sousou no Frieren - 01.mkv"]
+            );
+            assert_eq!(preview(&mut ctx).unwrap()["plans"], serde_json::json!([]));
+            set_state(
+                &conn,
+                "rename_template",
+                "[{group}] {name} {season} - {episode} {resolution} {version}",
+            )
+            .unwrap();
+            let list = preview(&mut ctx).unwrap();
+            let plan: Plan = serde_json::from_value(list["plans"][0].clone()).unwrap();
+            assert_eq!(plan.new, "[Grp] Sousou no Frieren - 01 1080p.mkv");
+            let mut changed = plan.clone();
+            changed.new = "../wrong.mkv".into();
+            assert!(apply(&mut ctx, changed).is_err());
+            let target = file.with_file_name(&plan.new);
+            std::fs::write(&target, b"existing").unwrap();
+            assert!(apply(&mut ctx, plan.clone()).is_err());
+            assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+            std::fs::remove_file(target).unwrap();
+            apply(&mut ctx, plan.clone()).unwrap();
+            assert!(apply(&mut ctx, plan).is_err());
+            assert_eq!(dl.title, item.title);
+            let mut series = show.clone();
+            series.title_english = Some("Sousou no Frieren 2nd Season".into());
+            series.update(&conn).unwrap();
+            set_state(
+                &conn,
+                "rename_template",
+                "{name} {season} - {episode} [{source}]",
+            )
+            .unwrap();
+            let mut release = dl.clone();
+            release.source_episode = Some(29);
+            release.title = "[Grp] Sousou no Frieren S02E01 (1080p).mkv".into();
+            release.update(&conn).unwrap();
+            let list = preview(&mut ctx).unwrap();
+            assert_eq!(
+                list["plans"][0]["new"], "Sousou no Frieren S02 - 01 [29].mkv",
+                "{list}"
+            );
+            set_state(&conn, "rename_template", "{name} - {source}{version}").unwrap();
+            release.version = 2;
+            release.update(&conn).unwrap();
+            let list = preview(&mut ctx).unwrap();
+            assert_eq!(
+                list["plans"][0]["new"],
+                "Sousou no Frieren 2nd Season - 29v2.mkv"
+            );
+            assert!(list["plans"][0]["numbering"].is_null());
+            assert_eq!(list["plans"][0]["series_id"], series.anilist_id);
+            release.title = "[Grp] Sousou no Frieren S02E09.mkv".into();
+            release.update(&conn).unwrap();
+            assert_eq!(preview(&mut ctx).unwrap()["plans"], serde_json::json!([]));
+            release.title = "[Grp] Sousou no Frieren S03E01.mkv".into();
+            release.update(&conn).unwrap();
+            let list = preview(&mut ctx).unwrap();
+            assert_eq!(list["plans"], serde_json::json!([]));
+            assert!(
+                list["warnings"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("Conflicting season")
+            );
+        }
+        assert_eq!(qbit.truth.len(), 1);
+        assert!(qbit.deleted_with_files.is_empty());
     }
 }

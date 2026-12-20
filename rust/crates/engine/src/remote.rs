@@ -43,6 +43,10 @@ pub trait Remote: Send + Sync {
         reuse_within: Option<f64>,
     ) -> Result<Vec<ListEntry>, AniListError>;
 
+    fn episode_titles(&self, _ids: &[i64]) -> Result<Vec<(i64, Vec<String>)>, AniListError> {
+        Ok(Vec::new())
+    }
+
     /// Whether AniList knows the user. The list it read is kept for [`Self::user_list`], and for a
     /// sync that follows soon.
     fn user_exists(&self, username: &str) -> Result<bool, AniListError>;
@@ -125,6 +129,10 @@ impl Remote for WebRemote {
     ) -> Result<Vec<ListEntry>, AniListError> {
         self.anilist
             .fetch_user_seasonal_anime(username, monitored, reuse_within)
+    }
+
+    fn episode_titles(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<String>)>, AniListError> {
+        self.anilist.episode_titles(ids)
     }
 
     fn user_exists(&self, username: &str) -> Result<bool, AniListError> {

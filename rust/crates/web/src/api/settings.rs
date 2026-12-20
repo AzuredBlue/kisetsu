@@ -2,6 +2,7 @@
 
 use kisetsu_db::schema::Show;
 use kisetsu_domain::patterns::compress_home_path;
+use kisetsu_services::downloads::naming;
 use kisetsu_services::shows::{self, Delete};
 use kisetsu_services::watched;
 use serde_json::{Value, json};
@@ -28,13 +29,15 @@ const GRAB_FIELDS: [&str; 6] = [
 const HUNT_FIELDS: [&str; 2] = ["hunt_interval_minutes", "early_air_tolerance_hours"];
 const FEED_FIELDS: [&str; 1] = ["feed_refresh_minutes"];
 const CONNECTION_FIELDS: [&str; 3] = ["qbit_host", "qbit_username", "qbit_password"];
-const WATCHED_FIELDS: [&str; 1] = ["delete_watched"];
+const WATCHED_FIELDS: [&str; 2] = ["delete_watched", "rename_files"];
 
 pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
-    ok(&call
-        .runtime()
-        .engine
-        .read(|ctx| Ok(settings_view(&ctx.settings)))?)
+    ok(&call.runtime().engine.read(|ctx| {
+        let mut view = settings_view(&ctx.settings);
+        view["rename_files"] = json!(naming::enabled(ctx)?);
+        view["rename_template"] = json!(naming::template(ctx)?);
+        Ok(view)
+    })?)
 }
 
 pub(super) fn update(call: &mut Call<'_, '_>) -> ApiResult {
@@ -64,6 +67,14 @@ pub(super) fn update(call: &mut Call<'_, '_>) -> ApiResult {
         if touched(fields) {
             poke(call, job);
         }
+    }
+    if patch
+        .rename_template
+        .as_ref()
+        .is_some_and(|p| p.contains("{title}"))
+        || patch.rename_files == Some(true)
+    {
+        call.runtime().jobs.refresh_episode_titles()?;
     }
     ok(&json!({"message": "Settings saved.", "logs": logs}))
 }
@@ -177,4 +188,63 @@ pub(super) fn clear_all(call: &mut Call<'_, '_>) -> ApiResult {
         Ok(everything.len())
     })?;
     ok(&json!({"message": format!("Cleared all {count} shows.")}))
+}
+
+pub(super) fn rename_preview(call: &mut Call<'_, '_>) -> ApiResult {
+    call.runtime().jobs.refresh_episode_titles()?;
+    ok(&call.runtime().engine.call(naming::preview)?)
+}
+
+pub(super) fn rename(call: &mut Call<'_, '_>) -> ApiResult {
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems);
+    checked(problems)?;
+    let plan = serde_json::from_value(body.unwrap_or_default())
+        .map_err(|_| ApiError::Invalid("Expected a rename preview.".into()))?;
+    let confirmed = call
+        .runtime()
+        .engine
+        .call(move |ctx| naming::apply(ctx, plan))?;
+    poke(call, "settle");
+    ok(&json!({"confirmed": confirmed}))
+}
+
+pub(super) fn rename_history(call: &mut Call<'_, '_>) -> ApiResult {
+    ok(&call
+        .runtime()
+        .engine
+        .read(|ctx| naming::undo::history(ctx))?)
+}
+
+pub(super) fn rename_undo(call: &mut Call<'_, '_>) -> ApiResult {
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems);
+    let id = body
+        .as_ref()
+        .and_then(|b| Reader::new(&mut problems, "body").optional_integer(b, "id"));
+    checked(problems)?;
+    if id.is_none() && !body.is_some_and(|b| b["all"] == true) {
+        return Err(ApiError::Invalid("Choose a download to restore.".into()));
+    }
+    let count = call
+        .runtime()
+        .engine
+        .call(move |ctx| naming::undo::enqueue(ctx, id))?;
+    poke(call, "settle");
+    ok(&json!({"queued":count}))
+}
+
+pub(super) fn filename_sample(call: &mut Call<'_, '_>) -> ApiResult {
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems).unwrap_or_default();
+    checked(problems)?;
+    let field = |key: &str| body[key].as_str().unwrap_or_default();
+    let sample = naming::sample(
+        field("pattern"),
+        field("name"),
+        field("season"),
+        field("offset"),
+    )
+    .map_err(|e| ApiError::Invalid(e.to_string()))?;
+    ok(&json!({"sample":sample}))
 }

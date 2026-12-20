@@ -10,6 +10,7 @@ import { LoadError } from '../components/LoadError.js';
 import { confirmDialog } from '../components/Modal.js';
 import { SaveBar, Seg } from '../components/Controls.js';
 import { Select } from '../m3/Menu.js';
+import { FilenameEditor } from '../components/Filenames.js';
 import { useDraft } from '../components/useDraft.js';
 import { toast } from '../components/Toast.js';
 import { EpisodeList, ReleaseList, useRowAction } from '../components/Episodes.js';
@@ -19,6 +20,10 @@ import { airSummary, deleteShow, dimmed, doneText, Poster, ProgressBar, StatusTa
 function initialForm(page) {
   return {
     feed_id: page.feed && ['pinned', 'locked'].includes(page.feed.state) ? page.feed.id : 0,
+    filename_template: page.filenames?.template || '',
+    filename_name: page.filenames?.name || '',
+    filename_season: String(page.filenames?.season ?? ''),
+    filename_offset: String(page.filenames?.offset || ''),
     save_folder: page.save_folder || page.save_path || '',
     category: page.category || '',
     seed_ratio: page.seed_ratio === null || page.seed_ratio === undefined ? '' : String(page.seed_ratio),
@@ -120,6 +125,15 @@ export function Show({ route }) {
     const body = {};
     let movesFeed = false;
     if ('feed_id' in changed) { body.feed_id = changed.feed_id; movesFeed = true; }
+    if (Object.keys(changed).some(k => k.startsWith('filename_'))) {
+      const season = form.value('filename_season');
+      const offset = Number(form.value('filename_offset'));
+      if ((season !== '' && !/^\d{1,3}$/.test(season)) || !Number.isInteger(offset) || Math.abs(offset) > 9999) {
+        toast('Enter a season from 0 to 999 and a whole episode offset from −9999 to 9999.', 'error');
+        return;
+      }
+      body.filenames = { template: form.value('filename_template').trim(), name: form.value('filename_name').trim(), season: season === '' ? null : Number(season), offset };
+    }
     if ('save_folder' in changed) body.save_folder = String(changed.save_folder).trim();
     if ('category' in changed) body.category = String(changed.category).trim();
     if ('seed_ratio' in changed) body.seed_ratio = changed.seed_ratio === '' ? -1 : parseFloat(changed.seed_ratio);
@@ -214,10 +228,34 @@ export function Show({ route }) {
       </section>
       <aside class="show-side" aria-label="Show settings">
         <div class="pane-head">
-          <${Seg} label="Settings" value=${sideTab} onChange=${setSideTab} options=${[['feed', 'Feed'], ['download', 'Download']]} />
+          <${Seg} label="Settings" value=${sideTab} onChange=${setSideTab} options=${[['feed', 'Feed'], ['download', 'Download'], ['naming', 'Naming']]} />
         </div>
         <div class="card side-card">
-          ${sideTab === 'feed' ? html`
+          ${sideTab === 'naming' ? html`
+            <div>
+              <label for="filename-name" class="field-label">Filename title</label>
+              <input id="filename-name" class="field" placeholder=${data.title} ...${form.bind('filename_name')} />
+              <p class="field-hint">Replaces {name} in the filename only. Leave blank for the AniList title.</p>
+            </div>
+            <div class="pair">
+              <div>
+                <label for="filename-season" class="field-label">Season</label>
+                <input id="filename-season" type="number" min="0" max="999" class="field num" placeholder="Auto" ...${form.bind('filename_season')} />
+              </div>
+              <div>
+                <label for="filename-offset" class="field-label">Episode offset</label>
+                <input id="filename-offset" type="number" min="-9999" max="9999" class="field num" placeholder="0" ...${form.bind('filename_offset')} />
+              </div>
+            </div>
+            <p class="field-hint">Season overrides detection for {season}. An offset of 1 names episode 01 as 02. Feed matching, AniList progress and {source} stay unchanged.</p>
+            <div>
+              <label for="show-filename" class="field-label">Filename format</label>
+              <${FilenameEditor} id="show-filename" value=${value('filename_template')} fallback=${settings.data?.rename_template || '{name} {season} - {episode}'} name=${value('filename_name') || data.title} season=${value('filename_season') || String(data.matched_season ?? '')} offset=${value('filename_offset')} onChange=${v => form.set('filename_template',v)} />
+              <p class="field-hint">Leave blank to follow the global format.</p>
+            </div>
+            <p class="field-hint">Save before turning on Rename files in Settings to review existing episodes.</p>
+            <button type="button" class="btn sm" onClick=${() => ['filename_name', 'filename_season', 'filename_offset', 'filename_template'].forEach(k => form.set(k, ''))}>Reset to automatic</button>
+          ` : sideTab === 'feed' ? html`
             <div>
               <label for="show-feed-id" class="field-label">Feed</label>
               <${Select} id="show-feed-id" value=${value('feed_id')} onChange=${(feedId) => form.set('feed_id', feedId)} options=${[[0, 'Auto-discover'], ...feedList.map(f => [f.id, `#${f.priority} ${f.name}`])]} />

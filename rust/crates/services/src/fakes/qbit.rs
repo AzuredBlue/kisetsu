@@ -138,6 +138,8 @@ pub struct FakeQbit {
     pub reject_adds: Option<QbitError>,
     pub hide_added: bool,
     pub hold_checks: bool,
+    pub hold_renames: bool,
+    pub deferred_renames: Vec<(String, String, String)>,
     /// The name of a torrent added from an address.
     pub names: BTreeMap<String, String>,
     /// The size of a torrent added from an address.
@@ -169,6 +171,8 @@ impl FakeQbit {
             reject_adds: None,
             hide_added: false,
             hold_checks: false,
+            hold_renames: false,
+            deferred_renames: vec![],
             names: BTreeMap::new(),
             sizes: BTreeMap::new(),
             article_titles: BTreeMap::new(),
@@ -351,6 +355,26 @@ impl Qbit for FakeQbit {
             Some(torrent) => Ok(vec![torrent.name.clone()]),
             None => Err(QbitError::Other(format!("no torrent {info_hash}"))),
         }
+    }
+
+    fn rename_file(&mut self, hash: &str, old: &str, new: &str) -> QbitResult<()> {
+        if self.hold_renames {
+            self.deferred_renames
+                .push((hash.into(), old.into(), new.into()));
+            return Ok(());
+        }
+        let mut files = self.files(hash)?;
+        let Some(index) = files.iter().position(|file| file == old) else {
+            return Err(QbitError::Conflict(old.into()));
+        };
+        files[index] = new.into();
+        if files.len() == 1 {
+            self.update(hash, |t| {
+                t.content_path = format!("{}/{}", t.save_path, new)
+            });
+        }
+        self.file_names.insert(hash.into(), files);
+        Ok(())
     }
 
     fn add_torrent(&mut self, add: &AddTorrent) -> QbitResult<()> {

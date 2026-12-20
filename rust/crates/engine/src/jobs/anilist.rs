@@ -42,6 +42,27 @@ fn minutes(seconds: f64) -> i64 {
 }
 
 impl Jobs {
+    pub fn refresh_episode_titles(&self) -> Result<()> {
+        use kisetsu_services::downloads::naming::titles;
+        let ids = self.engine.read(|ctx| titles::due(ctx))?;
+        for chunk in ids.chunks(40) {
+            let entries = match self.remote.episode_titles(chunk) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    warn!("Episode titles unavailable: {error}");
+                    break;
+                }
+            };
+            self.engine.call(move |ctx| {
+                for (id, lines) in entries {
+                    titles::store(ctx, id, &lines)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn sync_anilist(&self, startup: bool) -> Result<Duration> {
         let _syncing = locked(&self.anilist_lock);
         self.sync(startup)
@@ -127,6 +148,7 @@ impl Jobs {
             Ok((applied, plan))
         })?;
         let wait = self.sync_schedules(interval, plan)?;
+        self.refresh_episode_titles()?;
         info!(
             "AniList synced: {count} shows. Next list sync in {} min.",
             minutes(wait.as_secs_f64())

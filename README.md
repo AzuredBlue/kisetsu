@@ -54,6 +54,34 @@ The UI only listens on `127.0.0.1` by default. Run `kisetsu --host 0.0.0.0` to e
 
 After syncing with your AniList and making sure it can connect to qBit's WebUI, it will automatically download each new episode of your seasonal shows, picking the best release based on your RSS feed ranking.
 
+### Episode filenames
+
+In **Settings → Downloads**, save a filename format and turn on **Rename files** to rename new episodes and fully matched batches when they finish. This is off by default. The switch shows one example per affected series and lets you rename the reviewed files now or limit renaming to new downloads. Kisetsu uses qBittorrent’s file rename API so seeding can continue. The folder, extension and original release details stay intact.
+
+The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue Box S02 - 03.mkv` for episode 3. If the season is unknown, the season token is omitted. To include the release group and quality, try `[{group}] {name} {season} - {episode} [{resolution}]`.
+
+| Token | Meaning |
+| --- | --- |
+| `{name}` | AniList title in the selected language |
+| `{season}` | Season from the titles, release or original filename, such as S02 |
+| `{episode}` | Matched episode, such as 03 or 112 |
+| `{episode:1}`, `{episode:02}`, `{episode:03}` | Minimum width of 1, 2 or 3 digits |
+| `{title}` | Episode title from AniList when an explicitly numbered entry is available |
+| `{source}` | Release episode number before mapping, falling back to the matched number |
+| `{group}`, `{resolution}`, `{version}` | Release group, resolution such as 1080p, and version starting at v2 (v1 is omitted) |
+| `{codec}`, `{audio}` | Video and audio codecs, such as HEVC and AAC |
+| `{language}` | Language tags such as JPN+ENG, or Dual or Multi when languages are unspecified |
+| `{media_source}` | Source such as WEB-DL, WEBRip or BluRay |
+| `{year}`, `{anilist}` | AniList season year and media ID |
+
+Include `{episode}` or `{source}`. Both support the same padding options. For example, `{source:03}{version}` gives `002` for release 2 and `002v2` for its second revision. Choose a preset or edit the format to see a live example. In a show’s **Naming** tab, override the format, title, season or signed episode offset. An offset of 1 turns episode 01 into 02. An explicit season takes precedence over detection. These settings affect filenames only. Leave the format blank to inherit the global format. Missing tags and ambiguous episode titles are omitted.
+
+The review uses saved settings and highlights episode number changes. A progress bar tracks existing videos during renaming and restoration. Kisetsu skips conflicting numbers and requires one uniquely matched video per current episode in a batch. Matching subtitles in the same folder or in Subs or Subtitles follow the video, keeping language and flag suffixes. Extras stay untouched.
+
+If two qBittorrent installations use the same files, only the connected installation learns the new paths. Matching templates alone will not keep the two installations in sync.
+
+Turning off **Rename files** queues restoration of the original names for all still-managed torrents with recorded originals. **History and undo** shows changes and lets you restore one download or retry a failed restoration. Kisetsu checks paths before restoring a torrent and refuses occupied destinations. Torrents removed from qBittorrent cannot be restored this way.
+
 ## Updating
 
 A release checks GitHub for a newer version once a day. When there is one, **Settings** shows it with an **Update** button: Kisetsu downloads the new program, checks its signature, and restarts into it. Kisetsu needs to be able to write to its own folder for this; otherwise, download the new release and replace the program yourself while Kisetsu is stopped.

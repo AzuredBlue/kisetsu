@@ -441,3 +441,40 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   .add-bar { gap: .75rem; padding-left: 1.5rem; & .btn .icon { display: none; } & .add-summary-feed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
   .add-release { gap: .75rem; & .ep-no { width: 3.5rem; } & .release-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; } }
 }
+
+.filename-editor { display: grid; gap: .65rem; min-width: 0; }
+.filename-choices { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .85rem; }
+.filename-choices button[aria-pressed="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
+.filename-editor output, .rename-record { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; }
+.filename-editor summary, .rename-record summary { cursor: pointer; font-size: .875rem; }
+.rename-record { padding: .8rem 0; border-bottom: 1px solid var(--outline-variant); }
+.rename-record .filename-choices { justify-content: space-between; }
+
+.filename-change {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: .35rem .7rem;
+  margin-block: .5rem;
+  color: var(--on-surface-variant);
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  & .mono { white-space: pre-wrap; }
+  & .change-before, & .change-after:not(.mono) { font: var(--label-medium); }
+  & .change-before { color: var(--info); }
+  & .change-after { color: var(--ok); }
+  & .mono.change-after { font-weight: 600; }
+}
+
+.rename-progress { display: grid; gap: .45rem; color: var(--primary); }
+.rename-track {
+  display: flex;
+  align-items: center;
+  height: .375rem;
+  gap: .25rem;
+  & > span { width: var(--complete); transition: width 100ms linear; }
+  & > span, &::after { height: 100%; border-radius: 1rem; background: var(--primary); }
+  &::after { content: ""; flex: 1; background: var(--secondary-container); }
+}
+@media (prefers-reduced-motion: reduce) { .rename-track > span { transition: none; } }

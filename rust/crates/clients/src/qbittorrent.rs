@@ -466,6 +466,9 @@ pub trait Qbit {
     }
     /// The torrent's files, as paths within its save folder.
     fn files(&mut self, info_hash: &str) -> QbitResult<Vec<String>>;
+    fn rename_file(&mut self, _hash: &str, _old: &str, _new: &str) -> QbitResult<()> {
+        Err(QbitError::Other("File renaming is unavailable".into()))
+    }
     fn add_torrent(&mut self, add: &AddTorrent) -> QbitResult<()>;
     fn pause(&mut self, hashes: &[String]) -> QbitResult<()>;
     fn resume(&mut self, hashes: &[String]) -> QbitResult<()>;
@@ -890,6 +893,14 @@ impl Qbit for QbitClient {
         let files: Vec<File> =
             self.json(&Request::get("torrents/files").query("hash", info_hash))?;
         Ok(files.into_iter().map(|file| file.name).collect())
+    }
+
+    fn rename_file(&mut self, hash: &str, old: &str, new: &str) -> QbitResult<()> {
+        let request = Request::post("torrents/renameFile")
+            .field("hash", hash)
+            .field("oldPath", old)
+            .field("newPath", new);
+        self.send(true, &request).map(drop)
     }
 
     fn add_torrent(&mut self, add: &AddTorrent) -> QbitResult<()> {

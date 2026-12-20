@@ -78,6 +78,7 @@ pub struct Edit {
     pub feed_id: Option<i64>,
     pub release_lock: bool,
     pub episode_offset: Option<i64>,
+    pub filenames: Option<downloads::naming::Rules>,
 }
 
 /// What deleting a show may also remove.
@@ -471,6 +472,7 @@ pub fn delete_show(
         }
         None => {}
     }
+    downloads::naming::save_rules(ctx, show, &Default::default())?;
     // SQLite can give the next show the same id.
     if let Some(id) = show.id {
         ctx.caches.held.remove(&id);
@@ -883,6 +885,9 @@ fn plan_folder_move(
 
 /// Applies the user's changes to a show.
 pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<EditResult> {
+    if let Some(rules) = &edit.filenames {
+        downloads::naming::save_rules(ctx, show, rules)?;
+    }
     let feed = match edit.feed_id.filter(|id| *id > 0) {
         Some(id) => Some(feeds::feed_by_id(ctx, Some(id))?.ok_or(Refusal::FeedNotFound)?),
         None => None,

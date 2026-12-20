@@ -79,6 +79,23 @@ pub(crate) const ROUTES: &[Route] = &[
     route("POST", "/api/feeds/sync", feeds::sync_from_qbit),
     route("PATCH", "/api/feeds/{feed_id}", feeds::edit),
     route("DELETE", "/api/feeds/{feed_id}", feeds::delete),
+    route(
+        "POST",
+        "/api/settings/filename-sample",
+        settings::filename_sample,
+    ),
+    route(
+        "GET",
+        "/api/settings/rename-history",
+        settings::rename_history,
+    ),
+    route("POST", "/api/settings/rename-undo", settings::rename_undo),
+    route(
+        "GET",
+        "/api/settings/rename-preview",
+        settings::rename_preview,
+    ),
+    route("POST", "/api/settings/rename", settings::rename),
     route("GET", "/api/settings", settings::get),
     route("POST", "/api/settings", settings::update),
     route(

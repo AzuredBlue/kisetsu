@@ -96,11 +96,13 @@ enum Query {
     UserList,
     FullSchedule,
     UpcomingSchedule,
+    EpisodeTitles,
 }
 
 impl Query {
     fn kind(self) -> &'static str {
         match self {
+            Self::EpisodeTitles => "AniList episode titles",
             Self::UserList => "AniList list sync",
             Self::FullSchedule => "AniList full schedule",
             Self::UpcomingSchedule => "AniList upcoming schedule",
@@ -417,6 +419,29 @@ impl AniListClient {
     }
 
     // -- the user's list --
+
+    /// Optional public streaming metadata, fetched only for filename formats using titles.
+    pub fn episode_titles(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<String>)>, AniListError> {
+        let response = self.post_query::<Value>(
+            "query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { id streamingEpisodes { title } } } }",
+            &json!({"ids":ids}), 1, false, Query::EpisodeTitles, 1,
+        )?;
+        let data = response.data.unwrap_or_default();
+        Ok(data["Page"]["media"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|show| {
+                let id = show["id"].as_i64()?;
+                let titles = show["streamingEpisodes"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|entry| entry["title"].as_str().map(str::to_owned))
+                    .collect();
+                Some((id, titles))
+            })
+            .collect())
+    }
 
     /// Whether AniList knows this user name, told by asking for the user's list.
     ///
@@ -984,6 +1009,18 @@ mod tests {
             Arc::<SystemClock>::default(),
             cache_path,
         )
+    }
+
+    #[test]
+    fn streaming_metadata_keeps_the_show_id_and_ignores_missing_titles() {
+        let client = client(
+            r#"{"data":{"Page":{"media":[{"id":42,"streamingEpisodes":[{"title":"Episode 1 - First"},{"title":null}]}]}}}"#,
+            None,
+        );
+        assert_eq!(
+            client.episode_titles(&[42]).unwrap(),
+            vec![(42, vec!["Episode 1 - First".to_owned()])]
+        );
     }
 
     #[test]

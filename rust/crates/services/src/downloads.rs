@@ -16,18 +16,21 @@ use kisetsu_db::schema::{
     ACTIVE_DOWNLOAD_STATES, Download, DownloadState, EndReason, Episode, EventKind, Feed, FeedItem,
     Show,
 };
+use kisetsu_db::storage::format_timestamp;
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::parsing::{episode_pair, is_batch, same_release};
 use kisetsu_domain::patterns::sanitize_folder_name;
 use tracing::{info, warn};
 
-use crate::context::{Context, PendingAdd};
+use crate::context::{Context, PendingAdd, get_state, set_state};
 use crate::error::{Error, Result};
 use crate::events::{self, Subject};
 use crate::feeds::{self, Evidence};
 use crate::library::{self, same_dir};
 use crate::older_files;
 use crate::tags;
+
+pub mod naming;
 
 /// Marks every torrent Kisetsu added.
 pub const MANAGED_TAG: &str = "kisetsu-managed";
@@ -856,6 +859,15 @@ fn exposed(
 }
 
 fn complete(ctx: &mut Context<'_>, dl: &mut Download, episode: &mut Episode) -> Result<()> {
+    if let Some(id) = dl.id.filter(|_| !dl.adopted) {
+        if naming::enabled(ctx)? {
+            set_state(
+                ctx.conn,
+                &format!("rename:{id}"),
+                &format_timestamp(dl.created_at),
+            )?;
+        }
+    }
     dl.state = DownloadState::Done;
     dl.completed_at = dl.completed_at.or(Some(ctx.now));
     dl.last_error = None;
@@ -1405,6 +1417,11 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
     }
     if !observe_only {
         older_files::settle(ctx)?;
+        result.busy |= naming::verify(ctx)?;
+        naming::pending(ctx)?;
+        if naming::undo::run(ctx)? {
+            result.busy = true;
+        }
     }
     if result.changed {
         let mut topics = vec!["episodes".to_owned(), "history".to_owned()];
@@ -1412,6 +1429,15 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
         ctx.emit(&topics.iter().map(String::as_str).collect::<Vec<_>>());
     }
     Ok(result)
+}
+
+// SQLite may reuse a download id after the show is deleted.
+fn video_key(dl: &Download) -> String {
+    format!(
+        "video:{}:{}",
+        dl.id.unwrap_or_default(),
+        format_timestamp(dl.created_at)
+    )
 }
 
 /// What a torrent's state means for a download that is not a replacement.
