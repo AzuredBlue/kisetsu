@@ -3,7 +3,7 @@
 // contrast whatever the seed.
 import { hexToRgb, hslToRgb, KISETSU_ACCENT } from '../color.js';
 
-// Kisetsu's own seed, the periwinkle of its classic primary button.
+// Kisetsu's own seed, periwinkle.
 const KISETSU_SEED = '#8da2f5';
 
 const toLinear = (v) => { v /= 255; return (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) * 100; };

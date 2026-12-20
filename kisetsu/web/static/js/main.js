@@ -1,15 +1,14 @@
-import { html, render, useEffect, useState } from './ui.js';
+import { html, render, useEffect } from './ui.js';
 import { setErrorHandler, apiFetch } from './api.js';
 import { connect, useResource } from './store.js';
-import { applyTheme, applyUserAccent, toggleTheme, resolvedTheme, useTheme } from './theme.js';
+import { applyTheme, applyUserAccent } from './theme.js';
 import { leaveTarget, requestLeave, useRoute } from './router.js';
-import { isM3 } from './interface.js';
-import { isCurrent, NAV, NextCheck, useDownloads } from './nav.js';
+import { NAV } from './nav.js';
 import { BarMenu, NavBar, NavRail } from './m3/Navigation.js';
 import { DownloadsButton } from './components/Downloads.js';
 import { warmFonts } from './fonts.js';
 import { addList, settings, setupStatus, showPage, status } from './data.js';
-import { Icon, Spinner } from './components/Icon.js';
+import { Icon } from './components/Icon.js';
 import { LoadError } from './components/LoadError.js';
 import { ModalHost } from './components/Modal.js';
 import { toast, Toasts } from './components/Toast.js';
@@ -50,47 +49,7 @@ function Notes({ info }) {
   </div>`;
 }
 
-function Sidebar({ route, open, onClose, info, at }) {
-  useTheme();
-  const { running, paused, sync, togglePause } = useDownloads(info);
-  const badge = (id) => {
-    if (!info) return null;
-    if (id === 'shows') return info.shows;
-    return null;
-  };
-  const light = resolvedTheme() === 'light';
-  return html`
-    ${open ? html`<div class="backdrop" onClick=${onClose}></div>` : null}
-    <aside class=${`sidebar${open ? ' open' : ''}`} aria-label="Kisetsu">
-      <div class="brand">
-        <span>Kisetsu</span>
-        <button type="button" class="btn plain icon-only sm" onClick=${toggleTheme} title=${light ? 'Switch to dark theme' : 'Switch to light theme'} aria-label=${light ? 'Switch to dark theme' : 'Switch to light theme'}>
-          <${Icon} name=${light ? 'moon' : 'sun'} />
-        </button>
-      </div>
-      <nav aria-label="Views">
-        ${NAV.map(([id, label, icon]) => html`<button type="button" class="nav-item" key=${id} aria-current=${isCurrent(id, route) ? 'page' : undefined} onClick=${async () => { if (await requestLeave(id) !== false) onClose(); }}>
-          <${Icon} name=${icon} /><span>${label}</span>
-          ${badge(id) !== null && badge(id) !== undefined ? html`<span class="badge">${badge(id)}</span>` : null}
-        </button>`)}
-      </nav>
-      <div class="foot">
-        <div class="next-check"><span>Next check</span><${NextCheck} info=${info} at=${at} /></div>
-        <div class="row">
-          <button type="button" class="btn sm" style="flex:1" onClick=${sync} disabled=${running} title="Re-sync AniList, read the RSS feeds, grab new episodes and reconcile with qBittorrent">
-            ${running ? html`<${Spinner} small />` : null}<span>Sync now</span>
-          </button>
-          <${DownloadsButton} route=${route} class="btn sm icon-only" onGo=${onClose} />
-          <button type="button" class="btn sm icon-only" onClick=${togglePause} title=${paused ? 'Resume all downloads' : 'Pause all downloads'} aria-label=${paused ? 'Resume all downloads' : 'Pause all downloads'}>
-            <${Icon} name=${paused ? 'play' : 'pause'} small />
-          </button>
-        </div>
-      </div>
-    </aside>`;
-}
-
-// The way back has an arrow in the Material 3 app bar.
-const backIcon = isM3 ? html`<${Icon} name="exit" />` : null;
+const backIcon = html`<${Icon} name="exit" />`;
 
 // On a show's page the title is a trail: Shows, which leads back, then the show.
 function ShowTitle({ id }) {
@@ -108,7 +67,6 @@ function AddTitle({ id }) {
 
 function Shell() {
   const route = useRoute();
-  const [menu, setMenu] = useState(false);
   const live = useResource(status);
   const online = useResource(settings);
   const info = live.data ? { ...live.data, offline: !!live.error } : null;
@@ -121,19 +79,18 @@ function Shell() {
   const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, logs: Logs, settings: Settings }[route.name];
   const title = TITLES[route.name];
   return html`
-    ${isM3 ? html`<${NavRail} route=${route} info=${info} at=${live.at} />` : html`<${Sidebar} route=${route} open=${menu} onClose=${() => setMenu(false)} info=${info} at=${live.at} />`}
+    <${NavRail} route=${route} info=${info} at=${live.at} />
     <main>
       <header class="topbar">
         <div class="row" style="min-width:0">
-          ${isM3 ? null : html`<button type="button" class="btn plain icon-only menu-btn" onClick=${() => setMenu(true)} aria-label="Open menu"><${Icon} name="menu" /></button>`}
           ${route.name === 'show' ? html`<${ShowTitle} id=${route.id} />` : route.name === 'add' && route.id ? html`<${AddTitle} id=${route.id} />` : html`<h1 class="truncate">${title}</h1>`}
         </div>
         <${Notes} info=${info} />
-        ${isM3 ? html`<div class="bar-menu"><${DownloadsButton} route=${route} /><${BarMenu} info=${info} at=${live.at} /></div>` : null}
+        <div class="bar-menu"><${DownloadsButton} route=${route} /><${BarMenu} info=${info} at=${live.at} /></div>
       </header>
       <div class=${`content${route.name === 'show' ? ' flush' : ''}`} id="content"><${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} /></div>
     </main>
-    ${isM3 ? html`<${NavBar} route=${route} />` : null}`;
+    <${NavBar} route=${route} />`;
 }
 
 function App() {

@@ -57,9 +57,9 @@ export function NavRail({ route, info, at }) {
         ${NAV.map(([id, text, icon]) => html`<${Destination} key=${id} id=${id} label=${text} icon=${icon} route=${route} count=${id === 'shows' && info ? info.shows : null} onGo=${async () => { if (await requestLeave(id) !== false) setOver(false); }} />`)}
       </nav>
       <div class="rail-foot">
-        <div class="next-check"><span>Next check</span><${NextCheck} info=${info} at=${at} /></div>
+        <div class="next-check"><span>Next feed check</span><${NextCheck} info=${info} at=${at} /></div>
         <div class="rail-actions">
-          <button type="button" class="btn sync" onClick=${sync} disabled=${running} title=${SYNC_TITLE}>${running ? html`<${Spinner} small />` : html`<${Icon} name="refresh" />`}<span>Sync now</span></button>
+          <button type="button" class="btn sync" onClick=${sync} disabled=${running} aria-label="Sync now" title=${SYNC_TITLE}>${running ? html`<${Spinner} small />` : html`<${Icon} name="refresh" />`}<span>Sync now</span></button>
           <${DownloadsButton} route=${route} onGo=${() => setOver(false)} />
           <button type="button" class="btn plain icon-only" onClick=${togglePause} title=${pauseLabel(paused)} aria-label=${pauseLabel(paused)}><${Icon} name=${paused ? 'play' : 'pause'} /></button>
         </div>
@@ -79,7 +79,7 @@ export function NavBar({ route }) {
 export function BarMenu({ info, at }) {
   useTheme();
   const { running, paused, sync, togglePause } = useDownloads(info);
-  const head = html`<span>Next check</span><${NextCheck} info=${info} at=${at} />`;
+  const head = html`<span>Next feed check</span><${NextCheck} info=${info} at=${at} />`;
   return html`<${MenuButton} label="Open menu" head=${head} groups=${[
     [['refresh', 'Sync now', sync, running], [paused ? 'play' : 'pause', pauseLabel(paused), togglePause]],
     [...NAV.filter(([id]) => !inBar(id)).map(([id, text, icon]) => [icon, text, () => requestLeave(id)]), [resolvedTheme() === 'light' ? 'moon' : 'sun', themeLabel(), toggleTheme]],

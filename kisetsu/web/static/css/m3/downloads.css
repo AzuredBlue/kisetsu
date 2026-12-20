@@ -38,9 +38,6 @@
 }
 /* How much of the history is new. Its edge is the surface the button is on. */
 .unseen { position: absolute; top: -.25rem; right: -.375rem; min-width: 1.125rem; padding: 0 .25rem; border-radius: .5625rem; background: var(--primary-container); color: var(--on-primary-container); box-shadow: 0 0 0 2px var(--surface-container); font: var(--label-small); line-height: 1.125rem; text-align: center; .rail.over & { box-shadow: 0 0 0 2px var(--surface-container-high); } .bar-menu & { box-shadow: 0 0 0 2px var(--surface); } }
-/* Three controls share the expanded rail's foot, so Sync now is drawn tighter and the last one reaches into the padding. */
-.rail.expanded .rail-actions { margin-right: -.25rem; & .sync.btn { min-width: 0; padding-inline: .5rem; gap: .375rem; } }
-@media (pointer: coarse) { .rail.expanded .rail-actions .sync.btn > :is(.icon, .loading) { display: none; } }
 @keyframes dl-land { 20% { transform: translateY(3px) scale(.86); } 55% { transform: translateY(-1px) scale(1.12); } 80% { transform: scale(.98); } }
 @keyframes dl-ripple { from { opacity: .4; transform: scale(.5); } to { opacity: 0; transform: scale(1.5); } }
 @keyframes dl-drop { 0% { transform: translateY(-260px); opacity: 0; } 45% { transform: translateY(60px); opacity: 1; } }

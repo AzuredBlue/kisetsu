@@ -16,10 +16,10 @@
 
 /* ---- Shows ---------------------------------------------------------------------------------- */
 
-.show-section { gap: 1rem; & + & { margin-top: 1rem; } & .section-title { color: var(--primary); } & .page-head > .row { align-items: baseline; gap: .75rem; } & .page-head > .row.wrap { align-items: center; gap: .5rem; } }
+.show-section { gap: .75rem; & .page-head { min-height: 0; } & .section-title { color: var(--primary); } & .page-head > .row { align-items: baseline; gap: .75rem; } & .page-head > .row.wrap { align-items: center; gap: .5rem; } }
 @keyframes show-swap-in { from { opacity: .2; } }
 .show-swap > * { animation: show-swap-in var(--fade-t) var(--fade) both; }
-.show-grid { display: grid; gap: 2rem 1.25rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+.show-grid { display: grid; gap: 1.5rem 1.25rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
 @media (min-width: 1024px) { .show-grid { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); } }
 /* A narrow card has no room for the usual release time next to its countdown. */
 .show-card .air-expected { display: none; }
@@ -36,7 +36,7 @@
 @media (hover: hover) { .show-card:hover::before { opacity: 1; } }
 .poster-frame { position: relative; overflow: hidden; border-radius: var(--large); transition: var(--morph); .show-card:active & { border-radius: var(--extra-large); } }
 .tag-slot { position: absolute; top: .5rem; right: .5rem; & .pill { display: block; padding: .25rem .625rem; border-radius: var(--small); background: var(--surface-container-high); } }
-.show-text { display: flex; flex-direction: column; gap: .25rem; min-width: 0; padding: .75rem .5rem .25rem;
+.show-text { display: flex; flex-direction: column; gap: .25rem; min-width: 0; padding: .625rem .5rem .25rem;
   & h3 { font: var(--title-small); color: var(--on-surface); text-wrap: pretty; }
   & > .meta.warn { font: var(--label-medium); }
 }
@@ -50,15 +50,26 @@
   & .field { height: 3.5rem; padding: 0 1.25rem 0 3.5rem; border-radius: 1.75rem; background: var(--surface-container-high); box-shadow: none; &:hover:not(:focus) { background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-high)); } &:focus { outline: 2px solid var(--primary); outline-offset: -2px; } &::-webkit-search-cancel-button { appearance: none; } }
 }
 .shows-filter { width: 16rem; max-width: 100%; & > .icon { left: .75rem; } & .field { height: 2.5rem; padding-left: 2.5rem; border-radius: 1.25rem; font: var(--body-medium); } }
+/* Keep the search and both actions together when the heading needs its own row. */
+@media (min-width: 600px) {
+  .show-section .page-head > .row.wrap { flex: 1 1 25rem; justify-content: flex-end; }
+  .shows-filter { flex: 1; min-width: 8rem; max-width: 16rem; }
+}
 @media (max-width: 599px) {
-  .show-section .page-head { row-gap: 1.25rem; }
+  .show-grid { gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(8rem, 100%), 1fr)); }
+  .show-section .page-head { row-gap: 1rem; }
   .show-section .page-head > .row.wrap { flex: 1 1 100%; order: -1; }
   .shows-filter { flex: 1; }
   .shows-filter .field { height: 3rem; border-radius: 1.5rem; }
   .shows-filter ~ .seg > button { min-height: 3rem; }
   /* Adding a show is this view's floating button. */
-  .shows-filter + .btn { position: fixed; right: 1rem; bottom: 5.5rem; z-index: 20; --box: var(--primary-container); --on: var(--on-primary-container); min-height: 3.5rem; padding: 0 1.25rem 0 1rem; border-radius: var(--large); box-shadow: var(--shadow-3); font: var(--title-medium); & .icon { width: 1.5rem; height: 1.5rem; } }
+  .shows-filter + .btn { position: fixed; right: 1rem; bottom: calc(5.5rem + env(safe-area-inset-bottom)); z-index: 20; --box: var(--primary-container); --on: var(--on-primary-container); min-height: 3.5rem; padding: 0 1.25rem 0 1rem; border-radius: var(--large); box-shadow: var(--shadow-3); font: var(--title-medium); & .icon { width: 1.5rem; height: 1.5rem; } }
   .content:has(.shows-filter) { padding-bottom: 6rem; }
+}
+
+/* Use the standard FAB when the extended label would cover a whole poster. */
+@media (max-width: 399px) {
+  .shows-filter + .btn.primary { width: 3.5rem; padding: 0; & span { display: none; } }
 }
 
 /* The list view: one row per show, with more columns as the list gets wide. */
@@ -386,7 +397,13 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 .setup-show-title { flex: 1; min-width: 0; font: var(--title-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setup-show-eps { flex: none; font: var(--body-small); color: var(--on-surface-variant); }
 .setup-idle .setup-shows { max-height: 14rem; }
-@media (max-width: 599px) { .setup { padding: 0; place-items: stretch; } .setup-card { align-content: start; width: 100%; padding: 1.5rem 1rem; border-radius: 0; } }
+@media (max-width: 599px) {
+  .setup { padding: 0; place-items: stretch; }
+  .setup-card { align-content: start; width: 100%; padding: 1.5rem 1rem; border-radius: 0; }
+  .setup-card[data-step="welcome"] { align-content: safe center; padding-bottom: max(1.5rem, 8dvh); }
+  .setup-steps, .setup-dots { width: 100%; }
+  .setup-foot > .row { width: 100%; justify-content: flex-end; }
+}
 
 /* ---- Adding a show by hand ------------------------------------------------------------------ */
 

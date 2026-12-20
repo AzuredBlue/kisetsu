@@ -3,7 +3,6 @@ import { html, useEffect, useRef, useState } from '../ui.js';
 import { useResource } from '../store.js';
 import { useNow } from '../router.js';
 import { feedItems } from '../data.js';
-import { isM3 } from '../interface.js';
 import { relativeTime } from '../format.js';
 import { Seg } from './Controls.js';
 import { Icon } from './Icon.js';
@@ -11,11 +10,11 @@ import { LoadError } from './LoadError.js';
 import { feedHealth } from './FeedsTable.js';
 
 const STACKED_PAGE = 10;
-// What separates two rows: a border, or the gap of a connected list.
-const ROW_GAP = isM3 ? 2 : 1;
+// Gap between connected list rows, in pixels.
+const ROW_GAP = 2;
 // .item-row's min-height (3.75rem) plus what separates it, for measuring before the first rows have loaded.
 const FALLBACK_ROW = 60 + ROW_GAP;
-const WIDE = isM3 ? '(min-width: 92rem)' : '(min-width: 85rem)';
+const WIDE = '(min-width: 92rem)';
 const KEY = 'kisetsu.feedItems.mine';
 const saved = () => { try { return localStorage.getItem(KEY) !== '0'; } catch (err) { return true; } };
 const save = (on) => { try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (err) { /* only a convenience */ } };

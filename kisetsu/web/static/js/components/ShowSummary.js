@@ -1,12 +1,11 @@
 // The pieces every place that shows a show is built from: poster, progress, air line, tags and problems.
 import { html, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
-import { paletteFromHues, posterEdgeColors, posterTextColor } from '../color.js';
+import { posterEdgeColors, posterTextColor } from '../color.js';
 import { edgeOf, readEdge, useEdges } from '../edges.js';
 import { countdown, expectedNote, initials, localDateTime, localTime, plural, progressFraction, releaseState, shownExpected } from '../format.js';
 import { coverSet, mediumCover } from '../covers.js';
 import { go, prefetch } from '../router.js';
-import { isM3 } from '../interface.js';
 import { showPrimary } from '../m3/scheme.js';
 import { useTheme } from '../theme.js';
 import { DownloadMark, DownloadWord } from './Downloads.js';
@@ -111,7 +110,7 @@ export function ProgressBar({ show }) {
   // Without a season total there is nothing to fill: the track stays empty, outlined.
   const open = !(total > 0);
   const hues = show.accent_hues;
-  const color = hues && hues.length >= 4 ? (isM3 ? showPrimary(hues, resolved) : paletteFromHues(hues, resolved).ac) : null;
+  const color = hues && hues.length >= 4 ? showPrimary(hues, resolved) : null;
   return html`<div class=${open ? 'bar open' : 'bar'} title=${doneText(show)} style=${color ? `--bar:${color}` : undefined}>${open ? null : html`<div class=${dimmed(show) ? 'dim' : ''} style=${`width:${Math.round(progressFraction(show.progress) * 100)}%`}></div>`}</div>`;
 }
 
@@ -243,7 +242,7 @@ export function posterVars({ cover, cover_color }, mode) {
   if (posterVarsMade.has(key)) return posterVarsMade.get(key);
   const edge = posterEdgeColors(edgeHex, mode);
   const text = (edge && edge.text) || posterTextColor(cover_color, mode);
-  const vars = [text && `--show-text:${isM3 ? `rgb(${text})` : text}`, edge && `--show-panel:${edge.panel}`].filter(Boolean).join(';') || undefined;
+  const vars = [text && `--show-text:rgb(${text})`, edge && `--show-panel:${edge.panel}`].filter(Boolean).join(';') || undefined;
   posterVarsMade.set(key, vars);
   return vars;
 }

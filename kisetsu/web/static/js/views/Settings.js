@@ -3,7 +3,6 @@ import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { autostart as autostartData, settings as settingsData, tray as trayData, update as updateData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
-import { currentInterface, setInterface } from '../interface.js';
 import { exportBackup, restoreBackup } from '../components/Backup.js';
 import { Seg, SaveBar, SetRow, Swatches } from '../components/Controls.js';
 import { LoadError } from '../components/LoadError.js';
@@ -147,11 +146,6 @@ export function Settings() {
     const result = await applyNow({ accent_color: color, accent_tint: tint }, () => applyUserAccent(previous.color, previous.tint));
     if (result) reload();
   };
-  // The page loads again in the other interface, so typed changes would be lost.
-  const switchInterface = async (value) => {
-    if (form.dirty && !(await confirmDialog({ title: 'Discard unsaved changes?', body: html`<p>The changes on this page have not been saved.</p>`, confirm: 'Discard', danger: true }))) return;
-    setInterface(value);
-  };
   const clearAll = async () => {
     if (!(await confirmDialog({ title: 'Clear all shows?', body: html`<p>Removes every show and its history. Downloads in qBittorrent are kept.</p><p>Shows still on your AniList list come back with the next sync and look for their feed again.</p>`, confirm: 'Clear all', danger: true }))) return;
     try { const r = await apiFetch('/api/settings/clear-all', { method: 'POST' }); toast(r.message, 'success'); } catch (err) { /* shown by apiFetch */ }
@@ -234,7 +228,6 @@ export function Settings() {
           <h2 class="section-title section-gap">Appearance</h2>
           <div class="card card-divided form-grid">
             <${SetRow} name="Theme"><${Seg} label="Theme" value=${themeMode()} onChange=${setThemeMode} options=${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]} /><//>
-            <${SetRow} name="Interface"><${Seg} label="Interface" value=${currentInterface} onChange=${switchInterface} options=${[['m3', 'Material 3'], ['classic', 'Classic']]} /><//>
             <${SetRow} name="Anime names"><${Seg} label="Anime names" value=${data.title_language} onChange=${setLanguage} options=${[['english', 'English'], ['romaji', 'Romaji']]} /><//>
             <${SetRow} name="Colour"><${Swatches} value=${accent.color} onPick=${(color) => setAccent(color.toLowerCase(), accent.tint)} onPreview=${(color) => applyUserAccent(color.toLowerCase(), accent.tint, { persist: false })} /><//>
             <${SetRow} name="Colour tint" hint="How much of the colour goes into backgrounds and panels."><${Seg} label="Colour tint" value=${accent.tint} onChange=${(tint) => setAccent(accent.color, tint)} options=${[['off', 'Off'], ['subtle', 'Subtle'], ['full', 'Full']]} /><//>

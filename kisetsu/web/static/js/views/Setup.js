@@ -10,16 +10,13 @@ import { useDraft } from '../components/useDraft.js';
 import { confirmDialog } from '../components/Modal.js';
 import { Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
-import { isM3 } from '../interface.js';
 import { decideFirstDownloads, plural, problemOf, searchingOf, ShowList, Summary, totalOf, useFirstDownloads } from '../components/FirstDownloads.js';
 
 const STEPS = ['welcome', 'qbit', 'feeds', 'downloads', 'appearance', 'anilist', 'import', 'review'];
 // Once the AniList step is finished there is no going back: the shows are in and wait to be confirmed.
 const AFTER_FINISH = STEPS.indexOf('import');
 
-// A field with its name: inside the field in Material 3, where an empty one shows it in the middle, and as the placeholder in
-// the classic interface.
-const named = (id, label, placeholder, field) => (isM3 ? html`<div><label for=${id}>${label}</label>${field(' ')}</div>` : field(placeholder));
+const named = (id, label, field) => html`<div><label for=${id}>${label}</label>${field}</div>`;
 
 async function save(patch) {
   await apiFetch('/api/setup/save', { method: 'POST', json: patch });
@@ -152,7 +149,7 @@ export function Setup({ sandbox, reviewing }) {
   };
 
   return html`<main class="setup">
-    <div class="setup-card" key=${name}>
+    <div class="setup-card" data-step=${name} key=${name}>
       ${name === 'welcome' ? html`
         <h1>Welcome to Kisetsu</h1>
         <p class="page-sub">Kisetsu follows your AniList watching list and has qBittorrent download each new episode as it airs.</p>
@@ -161,10 +158,10 @@ export function Setup({ sandbox, reviewing }) {
         <h1>qBittorrent</h1>
         <p class="page-sub">Turn on the Web UI in qBittorrent (Options, Web UI), then enter its address and login.</p>
         <div class="stack">
-          ${named('su-host', 'Address', 'http://localhost:8080', (hint) => html`<input id="su-host" class="field" placeholder=${hint} aria-label="qBittorrent host or URL" ...${form.bind('qbit_host')} onInput=${(e) => { form.set('qbit_host', e.target.value); setTested({ state: '', text: '' }); }} />`)}
+          ${named('su-host', 'Address', html`<input id="su-host" class="field" placeholder=" " aria-label="qBittorrent host or URL" ...${form.bind('qbit_host')} onInput=${(e) => { form.set('qbit_host', e.target.value); setTested({ state: '', text: '' }); }} />`)}
           <div class="set-pair">
-            ${named('su-user', 'Username', 'Username', (hint) => html`<input id="su-user" class="field" placeholder=${hint} aria-label="qBittorrent username" ...${form.bind('qbit_username')} onInput=${(e) => { form.set('qbit_username', e.target.value); setTested({ state: '', text: '' }); }} />`)}
-            ${named('su-pass', 'Password', 'Password', (hint) => html`<input id="su-pass" class="field" type="password" placeholder=${hint} aria-label="qBittorrent password" autocomplete="new-password" ...${form.bind('qbit_password')} onInput=${(e) => { form.set('qbit_password', e.target.value); setTested({ state: '', text: '' }); }} />`)}
+            ${named('su-user', 'Username', html`<input id="su-user" class="field" placeholder=" " aria-label="qBittorrent username" ...${form.bind('qbit_username')} onInput=${(e) => { form.set('qbit_username', e.target.value); setTested({ state: '', text: '' }); }} />`)}
+            ${named('su-pass', 'Password', html`<input id="su-pass" class="field" type="password" placeholder=" " aria-label="qBittorrent password" autocomplete="new-password" ...${form.bind('qbit_password')} onInput=${(e) => { form.set('qbit_password', e.target.value); setTested({ state: '', text: '' }); }} />`)}
           </div>
           <div class="row"><button type="button" class="btn sm" onClick=${testQbit}>Test connection</button><span class=${`mono test-${tested.state}`}>${tested.text}</span></div>
         </div>` : null}
@@ -194,7 +191,7 @@ export function Setup({ sandbox, reviewing }) {
         <h1>AniList</h1>
         <p class="page-sub">Your username. Kisetsu follows what airs this season or next on your Watching and Planning lists; anything else can be added later from Shows, Add show.</p>
         <div class="stack">
-          ${named('su-anilist', 'AniList username', 'AniList username', (hint) => html`<input id="su-anilist" class="field" placeholder=${hint} aria-label="AniList username" autofocus ...${form.bind('anilist_username')} onInput=${(e) => { form.set('anilist_username', e.target.value); setChecked({ state: '', text: '' }); }} onKeyDown=${(e) => { if (e.key !== 'Enter' || busy || checked.state === 'wait' || !form.value('anilist_username').trim()) return; if (checked.state === 'ok') next(); else checkAnilist(); }} />`)}
+          ${named('su-anilist', 'AniList username', html`<input id="su-anilist" class="field" placeholder=" " aria-label="AniList username" autofocus ...${form.bind('anilist_username')} onInput=${(e) => { form.set('anilist_username', e.target.value); setChecked({ state: '', text: '' }); }} onKeyDown=${(e) => { if (e.key !== 'Enter' || busy || checked.state === 'wait' || !form.value('anilist_username').trim()) return; if (checked.state === 'ok') next(); else checkAnilist(); }} />`)}
           <div class="row"><button type="button" class="btn sm" onClick=${checkAnilist} disabled=${!form.value('anilist_username').trim() || checked.state === 'wait'}>Check</button><span class=${`test-${checked.state}`} role="status">${checked.text}</span></div>
         </div>` : null}
       ${name === 'import' ? html`<${Importing} info=${info} onDone=${() => setStep(STEPS.indexOf('review'))} />` : null}

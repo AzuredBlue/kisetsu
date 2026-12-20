@@ -1,4 +1,4 @@
-// What the app's navigation holds in either interface: the views, the next check and the actions on every show.
+// What the app's navigation holds: the views, the next check and the actions on every show.
 import { html, useState } from './ui.js';
 import { apiFetch } from './api.js';
 import { wait } from './format.js';
@@ -12,7 +12,7 @@ export const NAV = [
   ['settings', 'Settings', 'settings'],
   ['logs', 'Logs', 'logs'],
 ];
-const CHECK_JOBS = ['startup', 'refresh_feeds', 'sync_anilist', 'backfill'];
+const CHECK_JOBS = ['startup', 'refresh_feeds', 'hunt', 'sync_anilist', 'backfill'];
 const checking = (info) => (info.running || []).some(name => CHECK_JOBS.includes(name));
 
 // Whether `route` belongs to the view `id`: a show and the Add show page belong to the one they were opened from.

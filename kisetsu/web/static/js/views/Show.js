@@ -9,7 +9,6 @@ import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
 import { confirmDialog } from '../components/Modal.js';
 import { SaveBar, Seg } from '../components/Controls.js';
-import { isM3 } from '../interface.js';
 import { Select } from '../m3/Menu.js';
 import { useDraft } from '../components/useDraft.js';
 import { toast } from '../components/Toast.js';
@@ -221,12 +220,7 @@ export function Show({ route }) {
           ${sideTab === 'feed' ? html`
             <div>
               <label for="show-feed-id" class="field-label">Feed</label>
-              ${isM3
-                ? html`<${Select} id="show-feed-id" value=${value('feed_id')} onChange=${(feedId) => form.set('feed_id', feedId)} options=${[[0, 'Auto-discover'], ...feedList.map(f => [f.id, `#${f.priority} ${f.name}`])]} />`
-                : html`<select id="show-feed-id" class="field" value=${value('feed_id')} onChange=${(e) => form.set('feed_id', Number(e.target.value))}>
-                  <option value="0">Auto-discover</option>
-                  ${feedList.map(f => html`<option value=${f.id} selected=${f.id === value('feed_id')}>#${f.priority} ${f.name}</option>`)}
-                </select>`}
+              <${Select} id="show-feed-id" value=${value('feed_id')} onChange=${(feedId) => form.set('feed_id', feedId)} options=${[[0, 'Auto-discover'], ...feedList.map(f => [f.id, `#${f.priority} ${f.name}`])]} />
               <p class="field-hint">${feedHint(data)}${numbering && numbering.offset > 0 ? ` It numbers the season from episode ${numbering.offset + 1}.` : ''}</p>
               ${data.feed && ['locked', 'pinned'].includes(data.feed.state) ? html`<button type="button" class="btn sm feed-reset" onClick=${rediscover} title="Let Kisetsu find the feed again by itself">${data.feed.state === 'locked' ? 'Unlock and auto-discover…' : 'Reset to auto-discover'}</button>` : null}
             </div>
