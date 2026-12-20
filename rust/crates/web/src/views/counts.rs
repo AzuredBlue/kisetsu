@@ -4,16 +4,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::SignedDuration;
 use kisetsu_db::StoredEnum;
-use kisetsu_db::schema::{DownloadState, Feed, Show};
+use kisetsu_db::schema::{DownloadState, FeedState, Show};
+use kisetsu_db::storage::Column;
 use kisetsu_domain::enums::EpisodeStatus;
-use kisetsu_domain::schedule::ShowFacts;
+use kisetsu_domain::status::fixed_status;
 use kisetsu_services::Result;
 use kisetsu_services::context::Context;
 use kisetsu_services::facts::facts_for;
 use serde_json::{Value, json};
 
-use super::shows::{caught_up, standing};
-use super::{all_paused, bound, episode_counts_total, status_value, value_of};
+use super::shows::{SHOW_BATCH, standing};
+use super::{all_paused, bound, status_value, value_of};
 
 /// An add that qBittorrent still hasn't shown after this long means qBittorrent is not picking
 /// up new torrents.
@@ -59,20 +60,42 @@ pub fn stuck_adds(ctx: &Context<'_>) -> Result<i64> {
 
 /// The header's totals.
 pub fn counts(ctx: &mut Context<'_>) -> Result<Value> {
-    let all = Show::select(ctx.conn, "ORDER BY id", [])?;
-    let facts: HashMap<i64, ShowFacts> = facts_for(ctx, &all)?
-        .into_iter()
-        .map(|facts| (facts.id, facts))
-        .collect();
-    let caught = caught_up(ctx, None)?;
+    // Only decode titles, artwork, paths and dates for shows that need episode rules.
     let mut by_status: BTreeMap<&str, i64> = BTreeMap::new();
-    for show in &all {
-        if let Some(facts) = show.id.and_then(|id| facts.get(&id)) {
-            let status = status_value(standing(ctx, show, facts, &caught));
+    let mut show_count = 0;
+    let mut dynamic = Vec::new();
+    let sql = format!("SELECT {} FROM shows", Show::COLUMNS);
+    let mut shows = ctx.conn.prepare_cached(&sql)?;
+    let paused = shows.column_index("paused")?;
+    let completed = shows.column_index("completed")?;
+    let feed_state = shows.column_index("feed_state")?;
+    let mut rows = shows.query([])?;
+    while let Some(row) = rows.next()? {
+        show_count += 1;
+        let locked = FeedState::read(row, feed_state)? == FeedState::Locked;
+        if let Some(status) = fixed_status(row.get(paused)?, row.get(completed)?, locked) {
+            *by_status.entry(status_value(status)).or_default() += 1;
+        } else {
+            dynamic.push(Show::from_row(row)?);
+        }
+    }
+    for batch in dynamic.chunks(SHOW_BATCH) {
+        for (show, facts) in batch.iter().zip(facts_for(ctx, batch)?) {
+            let status = status_value(standing(ctx, show, &facts));
             *by_status.entry(status).or_default() += 1;
         }
     }
-    let episodes = episode_counts_total(ctx)?;
+    // The status index covers this query, including episodes of the shows skipped above.
+    let mut episodes = HashMap::<EpisodeStatus, i64>::new();
+    let mut statement = ctx
+        .conn
+        .prepare_cached("SELECT status, COUNT(*) FROM episodes GROUP BY status")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some(status) = EpisodeStatus::from_name(&row.get::<_, String>(0)?) {
+            episodes.insert(status, row.get(1)?);
+        }
+    }
     let episodes: BTreeMap<String, i64> = [
         EpisodeStatus::Wanted,
         EpisodeStatus::Downloading,
@@ -89,15 +112,21 @@ pub fn counts(ctx: &mut Context<'_>) -> Result<Value> {
         )
     })
     .collect();
-    let feeds = Feed::select(ctx.conn, "ORDER BY id", [])?;
-    let failing: Vec<&str> = feeds
-        .iter()
-        .filter(|feed| feed.failing_since.is_some())
-        .map(|feed| feed.name.as_str())
-        .collect();
+    let mut feeds = ctx
+        .conn
+        .prepare_cached("SELECT name, failing_since IS NOT NULL FROM feeds ORDER BY id")?;
+    let mut rows = feeds.query([])?;
+    let mut feed_count = 0;
+    let mut failing = Vec::<String>::new();
+    while let Some(row) = rows.next()? {
+        feed_count += 1;
+        if row.get(1)? {
+            failing.push(row.get(0)?);
+        }
+    }
     Ok(json!({
-        "shows": all.len(),
-        "feeds": feeds.len(),
+        "shows": show_count,
+        "feeds": feed_count,
         "by_status": by_status,
         "episodes": episodes,
         "failing_feeds": failing,

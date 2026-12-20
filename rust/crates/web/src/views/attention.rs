@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
-use kisetsu_db::schema::{Download, Episode, Feed, Show};
+use kisetsu_db::schema::{Download, Episode, Show};
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::schedule::past_hunting_window;
 use kisetsu_services::Result;
@@ -125,16 +125,23 @@ pub fn rows(ctx: &mut Context<'_>, include_dismissed: bool) -> Result<Vec<Row>> 
             .map(|download| (download.episode_id, download))
             .collect()
     };
-    let show_ids = shows
-        .keys()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let episodes = Episode::select(
-        ctx.conn,
-        &format!("WHERE show_id IN ({show_ids}) ORDER BY id"),
-        [],
-    )?;
+    // Completed libraries can contain years of episodes. Load only potential
+    // attention rows, including stalled torrents regardless of episode status.
+    let mut filter = String::from(
+        "WHERE (status IN ('FAILED', 'MISSED') OR (status = 'WANTED' AND last_error IS NOT NULL AND retry_after IS NOT NULL)",
+    );
+    if !stalled.is_empty() {
+        let ids = stalled
+            .keys()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        filter.push_str(&format!(" OR id IN ({ids})"));
+    }
+    filter.push_str(
+        ") AND show_id IN (SELECT id FROM shows WHERE paused = 0 AND completed = 0) ORDER BY id",
+    );
+    let episodes = Episode::select(ctx.conn, &filter, [])?;
     let mut found: HashMap<i64, Vec<Candidate>> = HashMap::new();
     let mut missed_rows: HashMap<i64, usize> = HashMap::new();
     let mut out: Vec<Row> = Vec::new();
@@ -235,7 +242,7 @@ pub fn rows(ctx: &mut Context<'_>, include_dismissed: bool) -> Result<Vec<Row>> 
             action,
         });
     }
-    out.extend(unfound(ctx, &shows, &episodes, &dismissed)?);
+    out.extend(unfound(ctx, &shows, &dismissed)?);
     for row in &mut out {
         row.episodes.sort_unstable();
     }
@@ -263,9 +270,15 @@ pub fn attention(ctx: &mut Context<'_>) -> Result<Value> {
 fn unfound(
     ctx: &Context<'_>,
     shows: &HashMap<i64, Show>,
-    episodes: &[Episode],
     dismissed: &HashSet<String>,
 ) -> Result<Vec<Row>> {
+    if !ctx.settings.delete_watched
+        || !shows
+            .keys()
+            .any(|id| ctx.caches.carried.get(id) == Some(&false))
+    {
+        return Ok(Vec::new());
+    }
     let flagged: BTreeSet<i64> = caught_up(ctx, None)?
         .into_iter()
         .filter(|(id, newest)| {
@@ -275,24 +288,33 @@ fn unfound(
         })
         .map(|(id, _)| id)
         .collect();
-    let reading = Feed::select(ctx.conn, "", [])?
-        .iter()
-        .any(|feed| feed.last_ok_at.is_some() && feed.failing_since.is_none());
-    if flagged.is_empty() || !reading {
+    if flagged.is_empty() || !ctx.conn.prepare_cached(
+        "SELECT 1 FROM feeds WHERE last_ok_at IS NOT NULL AND failing_since IS NULL LIMIT 1"
+    )?.exists([])? {
         return Ok(Vec::new());
     }
-    let mut aired: HashMap<i64, Vec<&Episode>> = HashMap::new();
-    for episode in episodes {
-        if flagged.contains(&episode.show_id) && episode.air_at.is_some_and(|at| at <= ctx.now) {
-            aired.entry(episode.show_id).or_default().push(episode);
-        }
+    let ids = flagged
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut aired: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
+    let mut statement = ctx.conn.prepare(&format!(
+        "SELECT show_id, id, number FROM episodes WHERE show_id IN ({ids}) AND air_at <= ? ORDER BY show_id, number"
+    ))?;
+    let mut rows = statement.query([super::bound(ctx.now)])?;
+    while let Some(row) = rows.next()? {
+        aired
+            .entry(row.get(0)?)
+            .or_default()
+            .push((row.get(1)?, row.get(2)?));
     }
     let mut out = Vec::new();
     for show_id in flagged {
-        let mut list = aired.remove(&show_id).unwrap_or_default();
-        list.sort_by_key(|episode| episode.number);
-        let Some(last) = list.last() else { continue };
-        let last_id = last.id.unwrap_or_default();
+        let list = aired.remove(&show_id).unwrap_or_default();
+        let Some(&(last_id, _)) = list.last() else {
+            continue;
+        };
         let key = format!("{last_id}:unfound:0");
         if dismissed.contains(&key) {
             continue;
@@ -305,7 +327,7 @@ fn unfound(
             show: show.title(&ctx.settings.title_language),
             cover: show.cover_image.clone(),
             episode_id: last_id,
-            episodes: list.iter().map(|episode| episode.number).collect(),
+            episodes: list.into_iter().map(|(_, number)| number).collect(),
             kind: Kind::Unfound,
             keys: vec![key],
             reason: "No feed carries this show, so its next episode won't be found either. Check its names or pick its feed on the show page.".to_owned(),

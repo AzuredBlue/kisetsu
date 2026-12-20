@@ -15,6 +15,7 @@ use super::{checked, episode_or_404, ok, poke, show_or_404};
 use crate::app::Call;
 use crate::check::{Problems, Reader};
 use crate::error::{ApiError, ApiResult};
+use crate::http::{Body, Response};
 use crate::views::{self, iso};
 
 /// How many times, half a second apart, a delete asks qBittorrent whether the torrents are gone
@@ -46,7 +47,8 @@ fn show_only(call: &Call<'_, '_>) -> std::result::Result<i64, ApiError> {
 }
 
 pub(super) fn list(call: &mut Call<'_, '_>) -> ApiResult {
-    ok(&call.runtime().engine.read(views::shows)?)
+    let bytes = call.runtime().engine.read(views::shows_json)?;
+    Ok(Response::new(200, Body::Bytes(bytes)).with("content-type", "application/json"))
 }
 
 pub(super) fn pause_all(call: &mut Call<'_, '_>) -> ApiResult {
