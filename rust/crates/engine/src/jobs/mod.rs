@@ -147,9 +147,9 @@ pub struct Jobs {
     state: Mutex<State>,
     /// What the searches learned of each site, shared by every search.
     grouping: Grouping,
-    /// How many results the feeds' pages held, waiting for the next search to take them in, so
+    /// The largest page seen per feed host, waiting for the next search to take them in, so
     /// that reading a feed never waits for a search.
-    page_sizes: Mutex<Vec<(String, u64)>>,
+    page_sizes: Mutex<HashMap<String, u64>>,
     /// What the searches for shows being added found, by AniList id and when, and the file lists
     /// of their batches.
     found: Mutex<
@@ -225,7 +225,7 @@ impl Jobs {
                 setup_progress: None,
             }),
             grouping: Grouping::new(Box::new(wall_seconds)),
-            page_sizes: Mutex::new(Vec::new()),
+            page_sizes: Mutex::new(HashMap::new()),
             found: Mutex::new(HashMap::new()),
             feeds_lock: Mutex::new(()),
             anilist_lock: Mutex::new(()),

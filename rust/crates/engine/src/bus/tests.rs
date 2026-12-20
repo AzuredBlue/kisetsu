@@ -174,3 +174,32 @@ fn with_no_subscribers_a_change_is_counted_and_nothing_is_held_back() {
     state.publish_after("requests", SECOND, start);
     assert_eq!(state.rev, 2);
 }
+
+#[test]
+fn idle_publications_advance_once_per_nonempty_batch_until_shutdown() {
+    let bus = ChangeBus::default();
+    bus.publish(["shows", "episodes", "shows"]);
+    bus.publish(std::iter::empty::<&str>());
+    bus.publish_after("requests", SECOND);
+    assert_eq!(bus.rev(), 2);
+    bus.shutdown();
+    bus.publish(["shows"]);
+    assert_eq!(bus.rev(), 2);
+}
+
+#[test]
+fn last_disconnect_releases_pending_work_before_reconnect() {
+    let bus = ChangeBus::new(SECOND * 60);
+    let first = bus.subscribe();
+    let second = bus.subscribe();
+    bus.publish(["shows"]);
+    bus.publish_after("requests", SECOND * 60);
+    drop(first);
+    assert_eq!(bus.rev(), 0);
+    drop(second);
+    assert_eq!(bus.rev(), 2);
+    assert!(locked(&bus.inner.state).next_due().is_none());
+    let next = bus.subscribe();
+    bus.publish_after("requests", Duration::ZERO);
+    assert_eq!(next.recv_timeout(SECOND).unwrap().rev, 3);
+}

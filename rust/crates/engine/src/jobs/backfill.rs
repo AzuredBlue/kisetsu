@@ -156,7 +156,7 @@ impl Jobs {
     /// Runs `with` on what the searches know of the sites, after taking in how many results the
     /// feeds' pages held. Searches share it; it holds itself only for each short step.
     pub(super) fn with_grouping<R>(&self, with: impl FnOnce(&Grouping) -> R) -> R {
-        for (host, count) in locked(&self.page_sizes).drain(..) {
+        for (host, count) in locked(&self.page_sizes).drain() {
             self.grouping.saw(&host, count);
         }
         with(&self.grouping)

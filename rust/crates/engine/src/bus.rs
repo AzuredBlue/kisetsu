@@ -100,9 +100,18 @@ impl Subscription {
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        locked(&self.bus.state)
+        let mut state = locked(&self.bus.state);
+        state
             .subscribers
             .retain(|queue| !Arc::ptr_eq(queue, &self.queue));
+        if state.subscribers.is_empty() && state.timer_running {
+            // A new subscriber starts with a full refresh. Account for pending
+            // revisions now and release the timer even for long delays.
+            state.rev += u64::from(state.batch_due.take().is_some()) + state.held.len() as u64;
+            state.batch.clear();
+            state.held.clear();
+            self.bus.changed.notify_one();
+        }
     }
 }
 
@@ -142,7 +151,7 @@ impl State {
             return;
         }
         if self.subscribers.is_empty() {
-            self.deliver(vec![topic.to_owned()]);
+            self.rev += 1;
             return;
         }
         self.held.push((now + wait, topic.to_owned()));
@@ -251,13 +260,25 @@ impl ChangeBus {
     }
 
     pub fn publish<S: AsRef<str>>(&self, topics: impl IntoIterator<Item = S>) {
-        let names: BTreeSet<String> = topics
-            .into_iter()
-            .map(|topic| topic.as_ref().to_owned())
-            .collect();
+        // With no UI open only the revision matters. Avoid allocating topic strings.
+        let mut topics = topics.into_iter().peekable();
+        if topics.peek().is_none() {
+            return;
+        }
+        {
+            let mut state = locked(&self.inner.state);
+            if state.subscribers.is_empty() {
+                if !state.closed {
+                    state.rev += 1;
+                }
+                return;
+            }
+        }
+        let names: BTreeSet<String> = topics.map(|topic| topic.as_ref().to_owned()).collect();
         let mut state = locked(&self.inner.state);
+        let previous = state.next_due();
         state.publish(names, self.inner.batch, Instant::now());
-        self.arm(state);
+        self.arm(state, previous);
     }
 
     /// Publishes `topic` once, `wait` from the first call; the calls made meanwhile add nothing.
@@ -266,8 +287,9 @@ impl ChangeBus {
     /// time.
     pub fn publish_after(&self, topic: &str, wait: Duration) {
         let mut state = locked(&self.inner.state);
+        let previous = state.next_due();
         state.publish_after(topic, wait, Instant::now());
-        self.arm(state);
+        self.arm(state, previous);
     }
 
     /// Sends what is held back at once, whatever time it is due.
@@ -285,12 +307,12 @@ impl ChangeBus {
     }
 
     /// Makes sure a thread is waiting for whatever is held back.
-    fn arm(&self, mut state: MutexGuard<'_, State>) {
-        if state.next_due().is_none() {
-            return;
-        }
-        self.inner.changed.notify_all();
+    fn arm(&self, mut state: MutexGuard<'_, State>, previous: Option<Instant>) {
+        let Some(due) = state.next_due() else { return };
         if state.timer_running {
+            if previous.is_none_or(|old| due < old) {
+                self.inner.changed.notify_one();
+            }
             return;
         }
         let inner = Arc::clone(&self.inner);

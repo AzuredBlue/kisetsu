@@ -46,7 +46,8 @@ impl Jobs {
                     // A feed is a page of its site's search: how many it lists says how many a
                     // search's page holds.
                     let count = u64::try_from(articles.len()).unwrap_or(u64::MAX);
-                    page_sizes.push((host_of(&feed.url), count));
+                    let largest = page_sizes.entry(host_of(&feed.url)).or_default();
+                    *largest = (*largest).max(count);
                 }
             }
             read.push((feed, result));
@@ -200,6 +201,19 @@ mod tests {
 
     use super::*;
     use crate::testing::Env;
+
+    #[test]
+    fn repeated_reads_keep_one_page_size_per_host() {
+        let env = Env::new();
+        env.add_feed("First", "https://releases.test/first");
+        env.add_feed("Second", "https://releases.test/second");
+        for _ in 0..3 {
+            env.jobs.refresh_feeds(true).unwrap();
+        }
+        assert_eq!(locked(&env.jobs.page_sizes).len(), 1);
+        env.jobs.with_grouping(|_| ());
+        assert!(locked(&env.jobs.page_sizes).is_empty());
+    }
 
     #[test]
     fn reconnect_and_added_shows_reuse_a_recent_feed_read() {
