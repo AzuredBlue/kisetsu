@@ -70,6 +70,7 @@ pub struct Resolved {
 /// What grabbing for one show needs: its episodes, schedule and the downloads they hold.
 #[derive(Debug, Clone)]
 pub struct ShowState {
+    quality_upgrades: bool,
     pub episodes: Vec<Episode>,
     index: HashMap<i64, usize>,
     /// By episode id: the download it currently has its release from.
@@ -170,6 +171,7 @@ pub fn show_state(ctx: &Context<'_>, show: &Show, facts: &ShowFacts) -> Result<S
         .map(|(at, episode)| (episode.number, at))
         .collect();
     Ok(ShowState {
+        quality_upgrades: crate::context::get_state(ctx.conn, "quality_upgrades", "0")? == "1",
         index,
         current,
         failed,
@@ -853,8 +855,6 @@ fn grab_show(
                 resolved_by_feed[at].best = best;
             }
             let FeedRead { resolved, best, .. } = &resolved_by_feed[at];
-            // Of an episode's releases the preferred quality goes first, then the closest above
-            // it; the first taken wins.
             let preferred = ctx.settings.min_resolution;
             let mut ordered: Vec<&Resolved> = resolved.iter().collect();
             ordered.sort_by_key(|entry| resolution_rank(&entry.item.title, preferred));
@@ -961,8 +961,48 @@ fn take(
         return Ok(false);
     }
     let held = state.held_version(&episode);
-    let upgrade = version > held;
     let cur = state.current_of(&episode);
+    let quality_upgrade = state.quality_upgrades
+        && version == held
+        && !entry.shared
+        && show.watched.is_none_or(|n| episode.number > n)
+        && cur.is_some_and(|old| {
+            old.state == kisetsu_db::schema::DownloadState::Done
+                && old.end_reason.is_none()
+                && !old.adopted
+                && !downloads::is_batch_download(old)
+                && old.feed_id == feed.id
+                && old.feed_item_guid.as_ref() != Some(&item.guid)
+                && (item.info_hash.is_none() || item.info_hash != old.info_hash)
+                && old.torrent_url != item.torrent_url
+                && release_resolution(&item.title).is_some_and(|new| {
+                    let preferred = ctx.settings.min_resolution;
+                    new >= preferred
+                        && release_resolution(&old.title).is_some_and(|old| old < preferred)
+                })
+        })
+        && downloads::replaceable(ctx, &episode)?.is_some();
+    if quality_upgrade {
+        let torrents = ctx.qbit()?.torrents();
+        let owned = cur
+            .and_then(|dl| dl.info_hash.as_ref())
+            .and_then(|hash| torrents.get(hash))
+            .is_some_and(|t| {
+                t.tags.contains(downloads::MANAGED_TAG)
+                    && t.finished()
+                    && !t.checking()
+                    && !t.errored()
+            });
+        if !owned
+            || item
+                .info_hash
+                .as_ref()
+                .is_some_and(|hash| torrents.contains_key(hash))
+        {
+            return Ok(false);
+        }
+    }
+    let upgrade = version > held || quality_upgrade;
     if upgrade
         && cur.is_some_and(downloads::is_batch_download)
         && RELEASE_HOLDING.contains(&episode.status)
@@ -996,7 +1036,7 @@ fn take(
     if episode.status == EpisodeStatus::Failed && version <= held {
         return Ok(false);
     }
-    if RELEASE_HOLDING.contains(&episode.status) && version <= held {
+    if RELEASE_HOLDING.contains(&episode.status) && !upgrade {
         return Ok(false);
     }
     if downloads::active_download(ctx, &episode)?.is_some() {
@@ -1029,6 +1069,7 @@ fn take(
                 &mut episode,
                 item,
                 StartOptions {
+                    switch_source: quality_upgrade,
                     source_episode: Some(entry.raw),
                     ..StartOptions::default()
                 },

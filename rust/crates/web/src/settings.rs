@@ -53,6 +53,7 @@ pub struct SettingsPatch {
     pub accent_tint: Option<String>,
     pub desktop_notifications: Option<bool>,
     pub min_resolution: Option<i64>,
+    pub quality_upgrades: Option<bool>,
     pub rename_files: Option<bool>,
     pub rename_template: Option<String>,
     pub delete_watched: Option<bool>,
@@ -61,7 +62,7 @@ pub struct SettingsPatch {
     pub delete_watched_now: Option<bool>,
 }
 
-const PATCH_FIELDS: [&str; 21] = [
+const PATCH_FIELDS: [&str; 22] = [
     "qbit_host",
     "qbit_username",
     "qbit_password",
@@ -81,6 +82,7 @@ const PATCH_FIELDS: [&str; 21] = [
     "min_resolution",
     "delete_watched",
     "delete_watched_now",
+    "quality_upgrades",
     "rename_files",
     "rename_template",
 ];
@@ -123,6 +125,7 @@ impl SettingsPatch {
             anilist_username: reader.optional_string(body, "anilist_username"),
             move_existing: reader.optional_flag(body, "move_existing"),
             desktop_notifications: reader.optional_flag(body, "desktop_notifications"),
+            quality_upgrades: reader.optional_flag(body, "quality_upgrades"),
             rename_files: reader.optional_flag(body, "rename_files"),
             rename_template: reader.optional_string(body, "rename_template"),
             delete_watched: reader.optional_flag(body, "delete_watched"),
@@ -213,6 +216,7 @@ impl SettingsPatch {
                 self.desktop_notifications.is_some(),
             ),
             ("min_resolution", self.min_resolution.is_some()),
+            ("quality_upgrades", self.quality_upgrades.is_some()),
             ("rename_files", self.rename_files.is_some()),
             ("rename_template", self.rename_template.is_some()),
             ("delete_watched", self.delete_watched.is_some()),
@@ -425,6 +429,9 @@ pub fn apply_settings(ctx: &mut Context<'_>, patch: &SettingsPatch) -> Result<Ve
     }
     if let Some(template) = &patch.rename_template {
         set_state(ctx.conn, "rename_template", template.trim())?;
+    }
+    if let Some(on) = patch.quality_upgrades {
+        set_state(ctx.conn, "quality_upgrades", if on { "1" } else { "0" })?;
     }
     if let Some(on) = patch.rename_files {
         kisetsu_services::downloads::naming::set_enabled(ctx, on)?;

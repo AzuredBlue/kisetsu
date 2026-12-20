@@ -18,7 +18,8 @@ use crate::settings::{
 
 /// What a change to these settings should set going again.
 const SYNC_FIELDS: [&str; 2] = ["anilist_username", "anilist_sync_minutes"];
-const GRAB_FIELDS: [&str; 6] = [
+const GRAB_FIELDS: [&str; 7] = [
+    "quality_upgrades",
     "early_air_tolerance_hours",
     "title_language",
     "base_dir",
@@ -34,6 +35,8 @@ const WATCHED_FIELDS: [&str; 2] = ["delete_watched", "rename_files"];
 pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
     ok(&call.runtime().engine.read(|ctx| {
         let mut view = settings_view(&ctx.settings);
+        view["quality_upgrades"] =
+            json!(kisetsu_services::context::get_state(ctx.conn, "quality_upgrades", "0")? == "1");
         view["rename_files"] = json!(naming::enabled(ctx)?);
         view["rename_template"] = json!(naming::template(ctx)?);
         Ok(view)

@@ -1778,3 +1778,52 @@ fn a_replacement_that_gives_up_leaves_the_files_of_the_batch_in_place() {
         assert!(r.folder.join(name).exists(), "{name}");
     }
 }
+
+#[test]
+fn same_version_quality_upgrade_is_opt_in_and_keeps_old_until_finished() {
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    env.engine
+        .call(|ctx| {
+            ctx.conn
+                .execute("UPDATE settings SET min_resolution=720", [])?;
+            Ok(())
+        })
+        .unwrap();
+    post(&env, TOP, &title(1).replace("1080p", "720p"), START);
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    let old = env.qbit().truth.keys().next().unwrap().clone();
+    env.qbit().finish(&old);
+    env.jobs.settle().unwrap();
+    env.engine
+        .call(|ctx| {
+            ctx.conn
+                .execute("UPDATE settings SET min_resolution=1080", [])?;
+            Ok(())
+        })
+        .unwrap();
+    post(&env, TOP, &title(1), START);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.qbit().truth.len(), 1);
+    env.engine
+        .call(|ctx| set_state(ctx.conn, "quality_upgrades", "1"))
+        .unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.qbit().truth.len(), 2);
+    let new = env
+        .qbit()
+        .truth
+        .keys()
+        .find(|hash| **hash != old)
+        .unwrap()
+        .clone();
+    assert!(env.qbit().truth.contains_key(&old));
+    env.qbit().finish(&new);
+    env.jobs.settle().unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.qbit().truth.len(), 1);
+    assert!(env.qbit().truth.contains_key(&new));
+}

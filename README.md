@@ -82,6 +82,8 @@ If two qBittorrent installations use the same files, only the connected installa
 
 Turning off **Rename files** queues restoration of the original names for all still-managed torrents with recorded originals. **History and undo** shows changes and lets you restore one download or retry a failed restoration. Kisetsu checks paths before restoring a torrent and refuses occupied destinations. Torrents removed from qBittorrent cannot be restored this way.
 
+**Automatic quality upgrades** is off by default. If you raise **Preferred quality**, Kisetsu can replace finished, unwatched episodes below that resolution when the same feed offers a qualifying release of the same version. Both resolutions must be known. The previous download stays until the new one finishes. Shared, batch, adopted and unmanaged downloads are excluded.
+
 ## Updating
 
 A release checks GitHub for a newer version once a day. When there is one, **Settings** shows it with an **Update** button: Kisetsu downloads the new program, checks its signature, and restarts into it. Kisetsu needs to be able to write to its own folder for this; otherwise, download the new release and replace the program yourself while Kisetsu is stopped.
