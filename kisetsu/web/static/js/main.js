@@ -1,4 +1,4 @@
-import { html, render, useEffect } from './ui.js';
+import { html, render, useEffect, useMemo } from './ui.js';
 import { setErrorHandler, apiFetch } from './api.js';
 import { connect, useResource } from './store.js';
 import { applyTheme, applyUserAccent } from './theme.js';
@@ -77,6 +77,8 @@ function Shell() {
     if (online.data) applyUserAccent(online.data.accent_color, online.data.accent_tint);
   }, [online.data && online.data.accent_color, online.data && online.data.accent_tint]);
   const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, logs: Logs, settings: Settings }[route.name];
+  // Status changes update the header without reconciling the entire current view.
+  const page = useMemo(() => html`<${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} />`, [route]);
   const title = TITLES[route.name];
   return html`
     <${NavRail} route=${route} info=${info} at=${live.at} />
@@ -88,7 +90,7 @@ function Shell() {
         <${Notes} info=${info} />
         <div class="bar-menu"><${DownloadsButton} route=${route} /><${BarMenu} info=${info} at=${live.at} /></div>
       </header>
-      <div class=${`content${route.name === 'show' ? ' flush' : ''}`} id="content"><${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} /></div>
+      <div class=${`content${route.name === 'show' ? ' flush' : ''}`} id="content">${page}</div>
     </main>
     <${NavBar} route=${route} />`;
 }

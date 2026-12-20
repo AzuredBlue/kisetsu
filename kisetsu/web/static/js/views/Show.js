@@ -76,7 +76,8 @@ export function Show({ route }) {
   const matches = useResource(feedMatches(id));
   const feedsRes = useResource(feedsData);
   const settings = useResource(settingsData);
-  const knownShows = useResource(showsData);
+  // The grid may already have the poster while the detail request is pending.
+  const known = !page.data && showsData.data?.find(sh => sh.id === id);
   const now = useNow(60000);
   const [listTab, setListTab] = useState('episodes');
   const [sideTab, setSideTab] = useState('feed');
@@ -84,13 +85,14 @@ export function Show({ route }) {
   const [searching, setSearching] = useState(false);
   const data = page.data;
 
-  const hues = data?.accent_hues || (knownShows.data || []).find(sh => sh.id === id)?.accent_hues || null;
+  const hues = (data || known)?.accent_hues || null;
   const huesKey = hues ? hues.join(',') : '';
   useLayoutEffect(() => {
     applyShowPalette(hues);
     return () => applyShowPalette(null);
   }, [huesKey]);
 
+  useLayoutEffect(() => { document.getElementById('content').scrollTop = 0; }, [id]);
   useEffect(() => { setListTab('episodes'); }, [id]);
   useEffect(() => onLeave(leave));
   useEffect(() => {
@@ -112,7 +114,6 @@ export function Show({ route }) {
   if (page.error && page.error.status === 404) return html`<div class="page"><div class="empty">This show is gone.</div><button class="btn" onClick=${() => go(leaveTarget())}>Back to shows</button></div>`;
   if (!data && page.error) return html`<div class="page"><${LoadError} what="this show" error=${page.error} reload=${page.reload} /><button type="button" class="btn" onClick=${() => go(leaveTarget())}>Back to shows</button></div>`;
   if (!data) {
-    const known = (knownShows.data || []).find(sh => sh.id === id);
     return html`<div class="show-page">
       <div class="show-banner on-art"></div>
       <div class="show-body"><div class="show-top">${known ? html`<div class="show-poster"><${Poster} show=${known} sizes=${SHOW_POSTER_SIZES} /></div>` : null}</div></div>

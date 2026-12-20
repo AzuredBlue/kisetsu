@@ -9,6 +9,7 @@ import { DownloadsButton } from '../components/Downloads.js';
 import { MenuButton } from './Menu.js';
 
 const KEY = 'kisetsu_rail';
+const COMPACT = window.matchMedia('(max-width: 599px)');
 const WIDE = window.matchMedia('(min-width: 1200px)');
 const saved = () => { try { return localStorage.getItem(KEY) !== 'narrow'; } catch (err) { return true; } };
 const save = (open) => { try { localStorage.setItem(KEY, open ? 'expanded' : 'narrow'); } catch (err) { /* only a convenience */ } };
@@ -27,14 +28,16 @@ function Destination({ id, label, icon, route, count = null, onGo }) {
 
 export function NavRail({ route, info, at }) {
   useTheme();
+  const [compact, setCompact] = useState(COMPACT.matches);
   const [wide, setWide] = useState(WIDE.matches);
   const [kept, setKept] = useState(saved);
   const [over, setOver] = useState(false);
   const { running, paused, sync, togglePause } = useDownloads(info);
   useEffect(() => {
-    const change = () => { setWide(WIDE.matches); setOver(false); };
+    const change = () => { setCompact(COMPACT.matches); setWide(WIDE.matches); setOver(false); };
     WIDE.addEventListener('change', change);
-    return () => WIDE.removeEventListener('change', change);
+    COMPACT.addEventListener('change', change);
+    return () => { WIDE.removeEventListener('change', change); COMPACT.removeEventListener('change', change); };
   }, []);
   useEffect(() => {
     if (!over) return undefined;
@@ -42,6 +45,7 @@ export function NavRail({ route, info, at }) {
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [over]);
+  if (compact) return null;
   const expanded = wide ? kept : over;
   const toggle = () => { if (wide) { setKept(!kept); save(!kept); } else setOver(!over); };
   const label = expanded ? 'Collapse menu' : 'Expand menu';

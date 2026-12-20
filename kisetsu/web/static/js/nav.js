@@ -19,13 +19,17 @@ const checking = (info) => (info.running || []).some(name => CHECK_JOBS.includes
 export const isCurrent = (id, route) => route.name === id || (route.name === 'show' && id === leaveTarget()) || (id === 'shows' && route.name === 'add');
 
 export function NextCheck({ info, at }) {
-  const now = useNow();
   if (!info) return html`<span>…</span>`;
   if (checking(info)) return html`<span>Checking…</span>`;
   if (info.next_feed_read_in === null || info.next_feed_read_in === undefined) {
     return html`<span>${info.feeds === 0 ? 'No feeds' : !info.ready ? 'Starting…' : 'Idle'}</span>`;
   }
-  const left = info.next_feed_read_in - (now - at) / 1000;
+  return html`<${Countdown} until=${at + info.next_feed_read_in * 1000} />`;
+}
+
+function Countdown({ until }) {
+  const now = useNow(1000, until);
+  const left = (until - now) / 1000;
   return html`<span>${left <= 0 ? 'Checking…' : wait(left)}</span>`;
 }
 

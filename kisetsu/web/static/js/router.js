@@ -51,7 +51,16 @@ function appear(find, limit = 250) {
 // A lazy picture does not start loading while a view transition holds rendering, so one being waited for is made eager:
 // otherwise every open and close sat out the whole wait.
 function decoded(scope, limit = 300, loading = false) {
-  const pictures = [...(scope ? scope.querySelectorAll('img') : [])].filter(img => img.src && (loading ? !img.complete || img.naturalWidth : img.complete && img.naturalWidth));
+  // A grid can have hundreds of covers whose decoded pixels have been evicted.
+  // Only the visible ones contribute to the transition snapshot.
+  const bounds = scope && !loading ? scope.getBoundingClientRect() : null;
+  const pictures = [...(scope ? scope.querySelectorAll('img') : [])].filter(img => {
+    if (!img.src || (img.complete && !img.naturalWidth)) return false;
+    if (loading) return true;
+    if (!img.complete) return false;
+    const rect = img.getBoundingClientRect();
+    return rect.bottom > bounds.top && rect.top < bounds.bottom;
+  });
   if (loading) pictures.forEach(img => { if (img.loading === 'lazy') img.loading = 'eager'; });
   return Promise.race([Promise.all(pictures.map(img => img.decode().catch(() => {}))), new Promise(done => setTimeout(done, limit))]);
 }
@@ -94,7 +103,7 @@ function warmShow(id) {
   [...prefetched, feeds].filter(r => r.stale && !r.inflight).forEach(r => r.load());
   Promise.resolve(page.inflight).then(() => {
     const data = page.data;
-    if (!data) return;
+    if (!data || prefetched[0] !== page || document.hidden) return;
     warm(data.cover, true);
     warm(data.banner, false);
   });
@@ -104,6 +113,7 @@ function warmShow(id) {
 // so the page finds it cached.
 function warm(art, cors) {
   if (!art || artWarmed.has(art)) return;
+  if (artWarmed.size >= 128) artWarmed.delete(artWarmed.values().next().value);
   artWarmed.add(art);
   const img = new Image();
   if (cors) {
@@ -204,43 +214,24 @@ export function useRoute() {
   return route;
 }
 
-// One shared one-second clock, running only while something that shows a countdown is on screen.
-// A component re-renders only when the time crosses a `step`: a view that shows nothing finer than minutes passes
-// 60000, so its rows are not drawn again every second.
-const tickers = new Set();
-let timer = null;
-function tick() {
-  const at = Date.now();
-  tickers.forEach(f => f(at));
-}
-
-function updateClock() {
-  if (document.hidden || !tickers.size) {
-    clearInterval(timer);
-    timer = null;
-  } else if (!timer) {
-    tick();
-    timer = setInterval(tick, 1000);
-  }
-}
-
-export function useNow(step = 1000) {
+// Wake at the next displayed time boundary, only while visible.
+export function useNow(step = 1000, until = Infinity) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const fn = (at) => setNow(held => (Math.floor(held / step) === Math.floor(at / step) ? held : at));
-    fn(Date.now());
-    tickers.add(fn);
-    if (tickers.size === 1) {
-      document.addEventListener('visibilitychange', updateClock);
-      updateClock();
+    let timer;
+    function update() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      const at = Date.now();
+      setNow(held => Math.floor(held / step) === Math.floor(at / step) && (held < until) === (at < until) ? held : at);
+      if (at < until) timer = setTimeout(update, Math.min(step - at % step, until - at));
     }
+    document.addEventListener('visibilitychange', update);
+    update();
     return () => {
-      tickers.delete(fn);
-      if (!tickers.size) {
-        document.removeEventListener('visibilitychange', updateClock);
-        updateClock();
-      }
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
     };
-  }, [step]);
+  }, [step, until]);
   return now;
 }

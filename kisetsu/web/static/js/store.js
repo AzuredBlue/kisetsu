@@ -47,7 +47,7 @@ export class Resource {
       .finally(() => {
         this.inflight = null;
         this.notify();
-        if (this.again) { this.again = false; this.load(); }
+        if (this.again) { this.again = false; this.invalidate(); }
       });
     return this.inflight;
   }
@@ -99,7 +99,7 @@ export function useResource(r) {
     const fn = () => rerender(n => n + 1);
     r.listeners.add(fn);
     r.users += 1;
-    if (r.stale) r.load();
+    if (r.stale && !document.hidden) r.load();
     return () => {
       r.listeners.delete(fn);
       r.users -= 1;
@@ -134,7 +134,33 @@ export function invalidate(topics, since = Infinity) {
 // was fetched before the stream opened: anything asked for since then already holds every change the stream has
 // not told of yet, so a page that has just loaded does not fetch it all twice.
 export function connect() {
-  document.addEventListener('visibilitychange', () => { if (document.hidden) return; shownAt = performance.now(); resources.forEach(r => r.refresh()); });
+  let source = document.hidden ? null : openStream();
+  let idle;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(idle);
+    if (document.hidden) {
+      // Brief tab switches keep topic-specific updates. Longer absences free the server stream.
+      idle = setTimeout(() => {
+        source?.close();
+        source = null;
+        // A reconnect invalidates these anyway. Keep mounted views and drafts intact.
+        for (const r of resources) {
+          if (r.users || r.inflight) continue;
+          r.data = null;
+          r.error = null;
+          r.stale = true;
+        }
+      }, 30000);
+      return;
+    }
+    shownAt = performance.now();
+    // The first message on reconnect invalidates everything missed while away.
+    if (!source) source = openStream();
+    resources.forEach(r => r.refresh());
+  });
+}
+
+function openStream() {
   const source = new EventSource('/api/stream');
   let opened = null;
   source.onopen = () => { opened = Date.now(); };

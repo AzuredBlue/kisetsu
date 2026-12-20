@@ -18,12 +18,13 @@
     // The data the first view shows is asked for now, while the scripts load; store.js takes these answers
     // instead of asking again. Each is used once, and only for a few seconds.
     (function () {
+      if (document.hidden) return;
       var hash = location.hash.replace(/^#\/?/, '');
       var show = /^show\/(\d+)$/.exec(hash);
       var paths = ['/api/setup/status', '/api/status', '/api/settings', '/api/downloads'];
       var byView = { '': ['/api/shows', '/api/attention'], shows: ['/api/shows', '/api/attention'], calendar: ['/api/shows'],
         history: ['/api/history?limit=100'], feeds: ['/api/feeds'], settings: ['/api/tray', '/api/update'] };
-      if (show) paths.push('/api/shows/' + show[1], '/api/shows/' + show[1] + '/feed-matches', '/api/feeds', '/api/shows');
+      if (show) paths.push('/api/shows/' + show[1], '/api/shows/' + show[1] + '/feed-matches', '/api/feeds');
       else paths = paths.concat(byView[hash] || []);
       var early = {};
       paths.forEach(function (path) {
@@ -32,6 +33,7 @@
         early[path] = { answer: answer, at: Date.now() };
       });
       window.__kisetsuEarly = early;
+      setTimeout(function () { delete window.__kisetsuEarly; }, 5000);
     })();
   </script>
   <link rel="preload" href="/static/fonts/google-sans-flex-latin.woff2" as="font" type="font/woff2" crossorigin>
