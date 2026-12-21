@@ -201,7 +201,7 @@ input[type="radio"] { border-radius: 50%; &::after { width: .625rem; height: .62
   & h2 { padding: 1.5rem 1.5rem 1rem; font: var(--headline-small); overflow-wrap: anywhere; text-wrap: balance; }
   & .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 0 1.5rem; font: var(--body-medium); color: var(--on-surface-variant); overflow-wrap: anywhere; & .field-hint:not(.field + *) { padding: 0; } }
   /* The buttons stay in view while a long dialog scrolls. */
-  & .actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; padding: 1.5rem; background: var(--surface-container-high); }
+  & .actions { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; padding: 1.5rem; background: var(--surface-container-high); }
   & .actions .btn:not(.primary, .danger) { --box: transparent; --on: var(--primary); }
   & .torrent-list > li { --box: var(--surface-container-highest); }
 }
