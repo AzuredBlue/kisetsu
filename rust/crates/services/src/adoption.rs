@@ -187,14 +187,14 @@ pub fn feed_from_saved_files(
     ctx: &Context<'_>,
     show: &Show,
     names: &[String],
-    excluded: &[i64],
+    excluded: &[(i64, Option<String>)],
 ) -> Result<Option<SavedFilesFeed>> {
     let mut best: Option<(i64, SavedFilesFeed)> = None;
     for name in names {
         let Some((feed, item)) = carriers(ctx, show, name, "")? else {
             continue;
         };
-        if feed.id.is_some_and(|id| excluded.contains(&id)) {
+        if excluded.contains(&(feeds::feed_id(&feed), item.release_group.clone())) {
             continue;
         }
         let episode = parse_release_title(name).episode.unwrap_or(0);
@@ -660,20 +660,19 @@ fn adopt(
     Ok(())
 }
 
-/// The ids of the feeds this show's downloads failed from for good.
-pub fn failed_feed_ids(ctx: &Context<'_>, show: &Show) -> Result<Vec<i64>> {
-    let ids = ctx
+/// The feeds and release groups this show's downloads failed from for good.
+fn failed_sources(ctx: &Context<'_>, show: &Show) -> Result<Vec<(i64, Option<String>)>> {
+    let sources = ctx
         .conn
         .prepare_cached(
-            "SELECT DISTINCT downloads.feed_id FROM downloads \
+            "SELECT DISTINCT downloads.feed_id, downloads.release_group FROM downloads \
              JOIN episodes ON episodes.id = downloads.episode_id \
              WHERE episodes.show_id = ? AND downloads.state = 'FAILED' \
-             AND downloads.info_hash IS NULL AND downloads.feed_id IS NOT NULL \
-             ORDER BY downloads.feed_id",
+             AND downloads.info_hash IS NULL AND downloads.feed_id IS NOT NULL",
         )?
-        .query_map([show.id], |row| row.get(0))?
+        .query_map([show.id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
-    Ok(ids)
+    Ok(sources)
 }
 
 /// The shows still open to a feed, with the names of their saved release files. The files of a
@@ -704,7 +703,7 @@ pub fn lock_from_saved_files(ctx: &mut Context<'_>) -> Result<(usize, Vec<i64>)>
     let mut locked = 0;
     let mut unmatched = Vec::new();
     for (mut show, names) in saved_file_candidates(ctx)? {
-        let excluded = failed_feed_ids(ctx, &show)?;
+        let excluded = failed_sources(ctx, &show)?;
         let Some(found) = feed_from_saved_files(ctx, &show, &names, &excluded)? else {
             if let Some(id) = show.id {
                 library::hold(ctx, id);
@@ -996,6 +995,15 @@ mod tests {
             assert!(library::held_ids(&ctx).contains(&world.show_id));
         }
         world.torrent(name, NOW, Some(NOW));
+        // Another group's release on the same feed failed for good.
+        world
+            .conn
+            .execute(
+                "INSERT INTO downloads(episode_id,feed_id,title,release_group,version,state,adopted,batch,attempts,created_at,updated_at) \
+                 SELECT id,?,'Kisetsu - 02','Other',1,'FAILED',0,0,8,?2,?2 FROM episodes WHERE number=2",
+                (world.feed.id, "2026-12-01 00:00:00.000000"),
+            )
+            .unwrap();
         let mut ctx = Context::new(&world.conn, world.now, &mut world.caches).unwrap();
         assert_eq!(
             crate::cycle::lock_saved_files(&mut ctx).unwrap(),
