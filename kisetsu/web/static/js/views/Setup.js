@@ -95,7 +95,7 @@ function GroupOrder({ draft, setDraft, global }) {
 function DefaultProfile({ profile, draft, setDraft, feeds, global, reload }) {
   const edit = async () => {
     const sources = feeds.map(feed => [feed.id, feed.name, feed.items || 0, feed.trusted_items || 0]);
-    if (await showModal((close) => html`<${Editor} initial=${profile} sources=${sources} global=${global} close=${close} />`, { wide: true })) reload();
+    if (await showModal((close, hold) => html`<${Editor} initial=${profile} sources=${sources} global=${global} close=${close} hold=${hold} />`, { wide: true })) reload();
   };
   return html`
     <p class="page-sub">Kisetsu tries release groups from top to bottom and takes the first that has the show. The show then stays with it, so its episodes match.</p>

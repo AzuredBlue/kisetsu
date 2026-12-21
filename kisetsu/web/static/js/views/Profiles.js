@@ -190,7 +190,7 @@ function Preview({ profile, sources, onBack, close }) {
   </section>`;
 }
 
-export function Editor({ initial, sources, global, close }) {
+export function Editor({ initial, sources, global, close, hold }) {
   const [draft, setDraft] = useState(() => ({ ...initial, rules: initial.rules.map(editable) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -213,6 +213,16 @@ export function Editor({ initial, sources, global, close }) {
     };
   }, [preview]);
   const profile = { id: draft.id, name: draft.name.trim(), resolution: draft.resolution, rules: draft.rules.map(savedRule) };
+  const content = JSON.stringify(profile);
+  const opening = useRef(content);
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => hold(() => {
+    if (content === opening.current) return false;
+    setPreview(false);
+    setLeaving(!leaving);
+    return true;
+  }));
+  useEffect(() => { if (leaving) form.current.querySelector('.keep-editing').focus(); }, [leaving]);
   const warnings = ruleWarnings(profile.rules);
   const { rules } = draft;
   const many = rules.length > 1;
@@ -334,12 +344,16 @@ export function Editor({ initial, sources, global, close }) {
         <button type="button" class="btn plain profile-add" disabled=${rules.length >= MAX_RULES} onClick=${add}><${Icon} name="plus" />Add another rule</button>
       </div>
     </div>
-    <div class="actions">
+    ${leaving ? html`<div class="actions" key="leaving">
+      <p class="grow" role="alert">Discard unsaved changes?</p>
+      <button type="button" class="btn keep-editing" onClick=${() => setLeaving(false)}>Keep editing</button>
+      <button type="button" class="btn danger" onClick=${() => close(false)}>Discard</button>
+    </div>` : html`<div class="actions" key="actions">
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
       <button type="button" class="btn plain preview-action" disabled=${busy} onClick=${() => setPreview(true)}>Preview</button>
       <button type="button" class="btn" onClick=${() => close(false)}>Cancel</button>
       <button type="submit" class="btn primary" disabled=${busy}>${busy ? 'Saving…' : 'Save'}</button>
-    </div>
+    </div>`}
   </form>`;
 }
 
@@ -351,7 +365,7 @@ export function Profiles() {
   const sources = feedsRes.data.map(feed => [feed.id, feed.name, feed.items || 0, feed.trusted_items || 0]);
   const global = prefs.data.min_resolution;
   const edit = async (initial) => {
-    const done = await showModal((close) => html`<${Editor} initial=${initial} sources=${sources} global=${global} close=${close} />`, { wide: true });
+    const done = await showModal((close, hold) => html`<${Editor} initial=${initial} sources=${sources} global=${global} close=${close} hold=${hold} />`, { wide: true });
     if (done) list.reload();
   };
   const create = () => edit({ id: 0, name: '', resolution: 0, rules: [{ feed: 0, trusted: false, include: '', exclude: '' }] });

@@ -3,7 +3,8 @@ import { Icon } from './Icon.js';
 
 let open = () => {};
 
-// Shows a modal built by `build(close)`; resolves with whatever `close` is called with.
+// Shows a modal built by `build(close, hold)`; resolves with whatever `close` is called with. `hold` takes a function that
+// returns true to keep the modal open when Escape or a press outside would close it.
 export function showModal(build, { wide = false } = {}) {
   return new Promise(resolve => open({ build, wide, resolve }));
 }
@@ -40,7 +41,7 @@ export function ModalHost() {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        close(undefined);
+        dismiss();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -58,8 +59,10 @@ export function ModalHost() {
   }, [modal]);
   if (!modal) return null;
   const close = (value) => { setModal(null); modal.resolve(value); };
-  return html`<div class="modal-backdrop" onMouseDown=${(e) => { if (e.target === e.currentTarget) close(undefined); }}>
-    <div class=${`modal${modal.wide ? ' wide' : ''}`} role="dialog" aria-modal="true" ref=${panel}>${modal.build(close)}</div>
+  const hold = (fn) => { modal.held = fn; };
+  const dismiss = () => { if (!modal.held || !modal.held()) close(undefined); };
+  return html`<div class="modal-backdrop" onMouseDown=${(e) => { if (e.target === e.currentTarget) dismiss(); }}>
+    <div class=${`modal${modal.wide ? ' wide' : ''}`} role="dialog" aria-modal="true" ref=${panel}>${modal.build(close, hold)}</div>
   </div>`;
 }
 
