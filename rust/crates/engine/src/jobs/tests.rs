@@ -1079,6 +1079,7 @@ fn a_profile_takes_a_matching_release_without_waiting_for_an_idle_feed() {
                         feed: 0,
                         release_group: "Grp".into(),
                         include: String::new(),
+                        include_any: String::new(),
                         exclude: String::new(),
                         trusted: false,
                         confirm: 0,
@@ -1121,6 +1122,7 @@ fn search_older_continues_past_a_full_page_of_rejected_releases() {
                         trusted: false,
                         confirm: 0,
                         include: String::new(),
+                        include_any: String::new(),
                         exclude: String::new(),
                     }],
                 },
@@ -1490,6 +1492,7 @@ fn add_show_previews_the_profile_resolution_and_keeps_the_profile() {
                 trusted: false,
                 confirm: 0,
                 include: String::new(),
+                include_any: String::new(),
                 exclude: String::new(),
             };
             profiles::save(

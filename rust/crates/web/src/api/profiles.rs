@@ -38,11 +38,18 @@ fn draft(call: &mut Call<'_, '_>) -> Result<profiles::Profile, ApiError> {
 
 pub(super) fn preview(call: &mut Call<'_, '_>) -> ApiResult {
     let profile = draft(call)?;
-    let rows = call
+    let mut problems = Problems::default();
+    let coverage = Reader::new(&mut problems, "query").query_flag(&call.query(), "coverage");
+    checked(problems)?;
+    let snapshot = call
         .runtime()
         .engine
         .read(|ctx| profiles::preview(ctx, &profile))?;
-    ok(&json!(rows))
+    if coverage {
+        ok(&json!(snapshot))
+    } else {
+        ok(&json!(snapshot.rows))
+    }
 }
 
 pub(super) fn save(call: &mut Call<'_, '_>) -> ApiResult {

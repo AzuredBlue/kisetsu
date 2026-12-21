@@ -1760,6 +1760,7 @@ mod tests {
                 release_group: String::new(),
                 trusted: false,
                 include: term.into(),
+                include_any: String::new(),
                 exclude: String::new(),
             };
             let id = profiles::save(

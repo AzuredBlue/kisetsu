@@ -151,13 +151,15 @@ export const ruleGroups = (rule) => words(rule.release_group, 'or') || 'Any grou
 // One rule: its group, then what a title must and must not have. `mark` is its number, or the lock on the one in use.
 export function Rule({ mark, name, note, rule, children }) {
   const include = rule && words(rule.include, 'and');
+  const any = rule && words(rule.include_any, 'or');
   const exclude = rule && words(rule.exclude, 'or');
   return html`<li class="show-rule">
     ${mark ? html`<span class="rule-mark">${mark}</span>` : null}
     <div class="rule-text"><b>${name}</b>${note ? html`<span>${note}</span>` : null}</div>
     ${children}
-    ${include || exclude || (rule && rule.trusted) ? html`<dl>
+    ${include || any || exclude || (rule && rule.trusted) ? html`<dl>
       ${include ? html`<dt>With</dt><dd>${include}</dd>` : null}
+      ${any ? html`<dt>With any of</dt><dd>${any}</dd>` : null}
       ${exclude ? html`<dt>Without</dt><dd>${exclude}</dd>` : null}
       ${rule.trusted ? html`<dt>Only</dt><dd>trusted releases</dd>` : null}
     </dl>` : null}

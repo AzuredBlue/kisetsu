@@ -32,7 +32,7 @@ function groupsOf({ rules, resolution }) {
   const groups = rules.map(rule => rule.release_group.trim());
   const any = !groups[groups.length - 1];
   if (any) groups.pop();
-  const plain = rules.every(rule => !rule.feed && !rule.confirm && !rule.trusted && !rule.include && !rule.exclude);
+  const plain = rules.every(rule => !rule.feed && !rule.confirm && !rule.trusted && !rule.include && !rule.include_any && !rule.exclude);
   return plain && groups.every(group => group && !group.includes(',')) ? { groups, any, resolution, typing: '' } : null;
 }
 

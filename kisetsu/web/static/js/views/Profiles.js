@@ -1,4 +1,5 @@
-import { html, useEffect, useRef, useState } from '../ui.js';
+import { html, useEffect, useMemo, useRef, useState } from '../ui.js';
+import { previewResults, ruleWarnings, savedRule, showCoverage } from '../profileRules.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { feeds, profiles, settings } from '../data.js';
@@ -29,16 +30,15 @@ const editable = (rule) => ({
   confirm: rule.confirm || 0,
   trusted: rule.confirm ? null : Boolean(rule.trusted),
   include: rule.include && `${rule.include},`,
+  include_any: rule.include_any ? `${rule.include_any},` : '',
   exclude: rule.exclude && `${rule.exclude},`,
 });
 const blankRule = () => editable({ feed: 0, include: '', exclude: '' });
-const savedTerms = (value) => value.split(',').filter(term => term.trim()).join(',').trim();
-const saved = ({ feed, release_group, trusted, include, exclude }) => ({ feed, release_group: savedTerms(release_group), trusted, include: savedTerms(include), exclude: savedTerms(exclude) });
 
 // A rule as one line that reads in order: whose release and where from, then what the title has and has not.
 function RuleText({ rule, sources }) {
   const terms = (word, value, kind) => {
-    const list = splitTerms(value);
+    const list = splitTerms(value || '');
     return list.length ? html`<span class=${`profile-phrase ${kind}`}>${word} ${list.map((term, i) => html`<span class="profile-term" key=${i}>${term}</span>`)}</span>` : null;
   };
   const feed = feedName(sources, rule.feed);
@@ -46,6 +46,7 @@ function RuleText({ rule, sources }) {
     <span class="profile-from">${groupsOf(rule)}</span>
     ${sources.length > 1 || feed === 'Missing feed' ? html`<span>from ${feed}</span>` : null}
     ${terms('with', rule.include, 'include')}
+    ${terms('with any of', rule.include_any, 'include')}
     ${terms('without', rule.exclude, 'exclude')}
     ${rule.trusted ? html`<span>trusted only</span>` : null}
     ${rule.trusted === null ? html`<span class="warn">needs its second feed check replaced</span>` : null}
@@ -122,29 +123,34 @@ function TrustedChoice({ rule, sources, last, onChange }) {
 // The server uses the same matcher as a grab. Filter the snapshot locally so
 // looking through titles or switching rules never re-reads the database.
 function Preview({ profile, sources, onBack, close }) {
-  const [rows, setRows] = useState(null);
+  const [snapshot, setSnapshot] = useState(null);
+  const [showId, setShowId] = useState(0);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all');
+  const [feed, setFeed] = useState(0);
   const [query, setQuery] = useState('');
   const [listOnly, setListOnly] = useState(true);
   const [limit, setLimit] = useState(40);
   useEffect(() => {
     let live = true;
-    apiFetch('/api/profiles/preview', { method: 'POST', json: profile, quiet: true })
-      .then(data => { if (live) setRows(data); })
+    apiFetch('/api/profiles/preview?coverage=true', { method: 'POST', json: profile, quiet: true })
+      .then(data => { if (live) setSnapshot(Array.isArray(data) ? { rows: data, shows: [] } : data); })
       .catch(err => { if (live) setError(err.message); });
     return () => { live = false; };
   }, []);
-  const scoped = listOnly ? (rows || []).filter(row => row.on_list) : (rows || []);
-  const counts = profile.rules.map(() => 0);
-  let matched = 0;
-  for (const row of scoped) {
-    if (row.rank !== null) { counts[row.rank]++; matched++; }
+  const rows = snapshot?.rows;
+  const coverage = useMemo(() => snapshot?.shows.length ? showCoverage(snapshot.shows, rows, feed) : [], [snapshot, feed]);
+  const selected = coverage.find(show => show.id === showId);
+  const covered = coverage.filter(show => show.matched).length;
+  const { counts, matched, total, shown } = previewResults(rows || [], profile.rules.length, { listOnly, feed, query, filter, showId });
+  let hint = 'Preview ignores locks and episodes you already have. Nothing is downloaded.';
+  if (selected && !selected.total) {
+    hint = 'No stored listings for this show on the selected feeds. Use Search older on the show page to look for past releases.';
+  } else if (selected && !selected.matched) {
+    hint = 'This profile rejects every stored listing for this show on the selected feeds.';
+  } else if (listOnly && !feed && !query.trim() && !total) {
+    hint = 'No stored releases match your Watching or Planning shows. Turn off the switch to see all releases.';
   }
-  const needle = query.trim().toLowerCase();
-  const shown = scoped.filter(row =>
-    (filter === 'all' || (filter === 'matched' ? row.rank !== null : filter === String(row.rank)))
-    && (!needle || row.title.toLowerCase().includes(needle) || row.group?.toLowerCase().includes(needle)));
   const pick = (value) => { setFilter(value); setLimit(40); };
   const chip = (value, text, count) => html`<button type="button" class="chip" key=${value} aria-pressed=${String(filter === value)} title=${text} onClick=${() => pick(value)}><span class="truncate">${text}</span><span class="chip-count">${count}</span></button>`;
   return html`<section class="profile-editor profile-preview">
@@ -152,22 +158,32 @@ function Preview({ profile, sources, onBack, close }) {
     <div class="body">
       ${error ? html`<p role="alert" class="error-text">${error}</p>` : !rows ? html`<p role="status">Checking stored releases…</p>` : html`
         <div>
-          <h3>Takes ${matched} of ${scoped.length} stored releases</h3>
-          <p class="field-hint">${listOnly && !scoped.length ? 'No stored releases match your Watching or Planning shows. Turn off the switch to see all releases.' : 'Show locks and episodes you already have are ignored here. Nothing is downloaded.'}</p>
+          <h3>Takes ${matched} of ${total} stored releases</h3>
+          <p class="field-hint">${hint}</p>
         </div>
         <div class="profile-term-fields">
           <div><label for="preview-search">Title or group</label>
             <input id="preview-search" type="search" class="field" autocomplete="off" placeholder=" " value=${query} onInput=${e => { setQuery(e.target.value); setLimit(40); }} />
           </div>
+          ${sources.length > 1 ? html`<${FeedPicker} id="preview-feed" value=${feed} sources=${sources} onChange=${id => { setFeed(id); setLimit(40); }} />` : null}
+          ${listOnly && coverage.length ? html`<div class="profile-feed-field">
+            <label for="preview-show">Show on selected feeds</label>
+            <select class="field" id="preview-show" value=${showId} onChange=${e => { setShowId(Number(e.target.value)); setQuery(''); pick('all'); }}>
+              <option value="0">All shows · ${covered} of ${coverage.length} with matches</option>
+              ${coverage.map(show => html`<option key=${show.id} value=${show.id}>${show.name} · ${show.total ? `${show.matched} of ${show.total} taken` : 'No listings'}</option>`)}
+            </select>
+            <${Icon} name="drop" />
+          </div>` : null}
           <label class="switch-row"><span>Watching and Planning only</span>
-            <input type="checkbox" role="switch" class="sr-only" checked=${listOnly} onChange=${e => { setListOnly(e.target.checked); setLimit(40); }} />
+            <input type="checkbox" role="switch" class="sr-only" checked=${listOnly} onChange=${e => { setListOnly(e.target.checked); setShowId(0); setLimit(40); }} />
             <span class="switch" aria-hidden="true"></span>
           </label>
         </div>
         <div class="chips profile-tally" role="group" aria-label="Show releases">
-          ${chip('all', 'All', scoped.length)}
-          ${chip('null', 'Not taken', scoped.length - matched)}
-          ${profile.rules.length > 1 ? profile.rules.map((rule, i) => chip(String(i), `${i + 1}. ${groupsOf(rule)}`, counts[i])) : chip('matched', 'Taken', matched)}
+          ${chip('all', 'All', total)}
+          ${chip('null', 'Not taken', total - matched)}
+          ${chip('matched', 'Taken', matched)}
+          ${profile.rules.length > 1 ? profile.rules.map((rule, i) => chip(String(i), `${i + 1}. ${groupsOf(rule)}`, counts[i])) : null}
         </div>
         <ul class="profile-results">
           ${shown.slice(0, limit).map(row => html`<li key=${row.id} class=${row.rank === null ? 'refused' : ''}>
@@ -210,7 +226,8 @@ export function Editor({ initial, sources, global, close }) {
       editor.querySelector('.preview-action')?.focus();
     };
   }, [preview]);
-  const profile = { id: draft.id, name: draft.name.trim(), resolution: draft.resolution, rules: draft.rules.map(saved) };
+  const profile = { id: draft.id, name: draft.name.trim(), resolution: draft.resolution, rules: draft.rules.map(savedRule) };
+  const warnings = ruleWarnings(profile.rules);
   const { rules } = draft;
   const many = rules.length > 1;
   const order = useRef(null);
@@ -274,6 +291,7 @@ export function Editor({ initial, sources, global, close }) {
         <h3>${many ? 'Rules' : 'Releases'}</h3>
         <p class="field-hint">${many ? 'A release goes to the first rule it fits. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
         ${sources.length ? null : html`<p class="profile-note">You have no feeds yet. You can save this profile now and add a feed later.</p>`}
+        ${warnings.length ? html`<div class="profile-note" role="status">${warnings.map(message => html`<p>${message}</p>`)}</div>` : null}
         <div class="profile-rule-list" ref=${order}>
         ${rules.map((rule, i) => html`<section key=${rule.key} data-rule=${rule.key} aria-label=${many ? `Rule ${i + 1}` : 'Releases'}
           class=${`profile-rule${many && opened === rule.key ? ' open' : ''}${drag.from === i ? ' dragging' : ''}${drag.over === i && drag.from !== i ? (drag.from < i ? ' over-end' : ' over-start') : ''}`}
@@ -299,6 +317,7 @@ export function Editor({ initial, sources, global, close }) {
               <${TermField} id=${`group-${rule.key}`} label="Release group" example="Any group" value=${rule.release_group} onChange=${(release_group) => update(rule.key, { release_group })} />
               <${FeedPicker} id=${`feed-${rule.key}`} value=${rule.feed} sources=${sources} onChange=${(feed) => update(rule.key, { feed })} />
               <${TermField} id=${`include-${rule.key}`} label="Title has all of" example="e.g. WEB, HEVC" value=${rule.include} onChange=${(include) => update(rule.key, { include })} />
+              <${TermField} id=${`any-${rule.key}`} label="Title has any of" example="e.g. HEVC, x265" value=${rule.include_any} onChange=${(include_any) => update(rule.key, { include_any })} />
               <${TermField} id=${`exclude-${rule.key}`} label="Title has none of" example="e.g. REPACK, CAM" exclude value=${rule.exclude} onChange=${(exclude) => update(rule.key, { exclude })} />
             </div>
             <${TrustedChoice} rule=${rule} sources=${sources} last=${i === rules.length - 1} onChange=${(trusted) => update(rule.key, { trusted })} />

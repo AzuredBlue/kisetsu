@@ -1,8 +1,9 @@
 //! Reusable selection rules. Feed identity and show locks are independent of title filters.
 use crate::{Error, Result, context::Context};
-use kisetsu_db::{rusqlite::OptionalExtension, schema::Show};
+use kisetsu_db::{rusqlite::OptionalExtension, schema::Show, storage::Column};
 use kisetsu_domain::matcher::{build_matcher, matching_show_ids};
 use kisetsu_domain::parsing::{extract_release_group_tag, parse_release_title, release_resolution};
+use kisetsu_domain::schedule::published_before_air;
 use serde::{Deserialize, Serialize};
 
 const MAX_RULES: usize = 24;
@@ -19,6 +20,8 @@ pub struct Rule {
     #[serde(default)]
     pub confirm: i64,
     pub include: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub include_any: String,
     pub exclude: String,
 }
 
@@ -166,17 +169,19 @@ impl Profile {
                 }
             }
         }
+        let profile = if self.name.trim().is_empty() {
+            "this profile".to_owned()
+        } else {
+            format!("'{}'", self.name)
+        };
         if !near.is_empty() {
             near.join("; ")
         } else if !group_differs {
-            format!("no rule in '{}' reads this feed", self.name)
+            format!("no rule in {profile} reads this feed")
         } else if let Some(group) = group {
-            format!("no rule in '{}' takes {group}", self.name)
+            format!("no rule in {profile} takes {group}")
         } else {
-            format!(
-                "no release group in the title, and every rule in '{}' names one",
-                self.name
-            )
+            format!("no release group in the title, and every rule in {profile} names one")
         }
     }
 }
@@ -217,6 +222,21 @@ impl Rule {
         let mut needs = Vec::new();
         if !missing.is_empty() {
             needs.push(format!("needs {} in the title", missing.join(" and ")));
+        }
+        let alternatives = self
+            .include_any
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if alternatives.clone().next().is_some()
+            && !alternatives
+                .clone()
+                .any(|term| title.contains(&term.to_lowercase()))
+        {
+            let options = alternatives
+                .map(|term| format!("'{term}'"))
+                .collect::<Vec<_>>();
+            needs.push(format!("needs {} in the title", options.join(" or ")));
         }
         if !unwanted.is_empty() {
             needs.push(format!("excludes {}", unwanted.join(" and ")));
@@ -266,19 +286,38 @@ pub struct PreviewRow {
     feed: i64,
     title: String,
     on_list: bool,
+    show_ids: Vec<i64>,
     group: Option<String>,
     rank: Option<usize>,
     /// Why no rule takes it.
     reason: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct Preview {
+    pub rows: Vec<PreviewRow>,
+    // Include shows with no stored listings so the editor can distinguish
+    // missing feed coverage from titles rejected by a rule.
+    pub shows: Vec<(i64, String)>,
+}
+
 /// List membership scopes the preview independently of profile acceptance.
 /// Episode state and source locks do not affect a draft.
-pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Vec<PreviewRow>> {
+pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Preview> {
     validate(ctx, profile)?;
     // Stored matches omit low resolutions and shows far from their premiere.
-    // Test identity alone so a draft can explain these rejections too.
+    // Match independently of quality so a draft can explain those rejections.
     let shows = Show::select(ctx.conn, "WHERE list_status IN ('CURRENT','PLANNING')", [])?;
+    // A previous cour may share all its aliases with an upcoming one.
+    // Only use a known premiere, never a later episode from a partial schedule.
+    let premieres = ctx
+        .conn
+        .prepare("SELECT show_id,air_at FROM episodes WHERE number=1 AND air_at IS NOT NULL")?
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, jiff::Timestamp::read(row, 1)?))
+        })?
+        .collect::<std::result::Result<std::collections::HashMap<_, _>, _>>()?;
+    let tolerance = ctx.tolerance_hours();
     let matchers: Vec<_> = shows
         .iter()
         .filter_map(|show| {
@@ -289,7 +328,7 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Vec<PreviewRow>> 
         })
         .collect();
     let mut statement = ctx.conn.prepare(
-        "SELECT id,feed_id,title,info_hash,trusted FROM feed_items
+        "SELECT id,feed_id,title,info_hash,trusted,published_at FROM feed_items
          ORDER BY coalesce(published_at,first_seen_at) DESC,id DESC",
     )?;
     let mut rows = statement.query([])?;
@@ -300,10 +339,18 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Vec<PreviewRow>> 
         let hash: Option<String> = row.get(3)?;
         let trusted = row.get(4)?;
         let rank = profile.rank(ctx, feed, &title, hash.as_deref(), trusted, None)?;
+        let published = Option::<jiff::Timestamp>::read(row, 5)?;
+        let mut show_ids = if matchers.is_empty() {
+            Vec::new()
+        } else {
+            matching_show_ids(&matchers, &parse_release_title(&title), None)
+        };
+        show_ids
+            .retain(|id| !published_before_air(published, premieres.get(id).copied(), tolerance));
         result.push(PreviewRow {
             id: row.get(0)?,
-            on_list: !matchers.is_empty()
-                && !matching_show_ids(&matchers, &parse_release_title(&title), None).is_empty(),
+            on_list: !show_ids.is_empty(),
+            show_ids,
             feed,
             group: extract_release_group_tag(&title),
             rank,
@@ -313,7 +360,14 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Vec<PreviewRow>> 
             title,
         });
     }
-    Ok(result)
+    let shows = shows
+        .iter()
+        .filter_map(|show| Some((show.id?, show.title(&ctx.settings.title_language))))
+        .collect();
+    Ok(Preview {
+        rows: result,
+        shows,
+    })
 }
 
 fn decode(id: i64, name: String, resolution: i64, rules: String) -> Result<Profile> {
@@ -390,6 +444,7 @@ pub fn ensure_default(ctx: &mut Context<'_>) -> Result<()> {
             release_group: String::new(),
             confirm: 0,
             include: String::new(),
+            include_any: String::new(),
             exclude: String::new(),
         };
         let feeds = crate::feeds::ranked(ctx)?;
@@ -480,9 +535,9 @@ fn validate(ctx: &Context<'_>, p: &Profile) -> Result<()> {
     }
     let feeds = crate::feeds::ranked(ctx)?;
     for r in &p.rules {
-        if [&r.release_group, &r.include, &r.exclude]
+        if [&r.release_group, &r.include, &r.include_any, &r.exclude]
             .iter()
-            .any(|terms| terms.len() > 512)
+            .any(|terms| terms.chars().count() > 512)
         {
             return Err(Error::Invalid(
                 "Release groups and title words can take up to 512 characters.".into(),
@@ -673,6 +728,7 @@ mod tests {
             trusted: false,
             release_group: String::new(),
             include: "web, 1080P".into(),
+            include_any: String::new(),
             exclude: "repack,cam".into(),
         }
     }
@@ -711,6 +767,42 @@ mod tests {
     }
 
     #[test]
+    fn title_alternatives_combine_with_required_and_excluded_terms() {
+        let conn = store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let mut first = rule(0, 0);
+        first.include_any = " HEVC, x265, ".into();
+        let id = save(
+            &mut ctx,
+            Profile {
+                id: 0,
+                name: "Codecs".into(),
+                resolution: 1080,
+                rules: vec![first, rule(0, 0)],
+            },
+        )
+        .unwrap();
+        let p = existing(&ctx, id).unwrap();
+        for (title, rank) in [
+            ("Show 1080p WEB hevc", Some(0)),
+            ("Show 1080p WEB x265", Some(0)),
+            ("Show 1080p WEB AVC", Some(1)),
+            ("Show 1080p x265", None),
+            ("Show 1080p WEB x265 REPACK", None),
+        ] {
+            assert_eq!(p.rank(&ctx, 1, title, None, false, None).unwrap(), rank);
+            assert_eq!(p.search_rank(1, title, false, 720, None), rank);
+        }
+        let title = "Show 1080p WEB AVC";
+        assert_eq!(p.search_rank(1, title, false, 720, Some(0)), None);
+        assert!(
+            p.why_not(&ctx, 1, title, false, Some(0))
+                .contains("needs 'HEVC' or 'x265'")
+        );
+    }
+
+    #[test]
     fn preview_uses_the_first_matching_rule_and_explains_rejections_without_saving() {
         let conn = store::open_in_memory().unwrap();
         let mut caches = Caches::default();
@@ -734,7 +826,7 @@ mod tests {
             resolution: 1080,
             rules: vec![first, next],
         };
-        let results = preview(&ctx, &p).unwrap();
+        let results = preview(&ctx, &p).unwrap().rows;
         assert_eq!(results.len(), 4);
         for row in &results {
             assert_eq!(
@@ -749,7 +841,7 @@ mod tests {
         );
         assert_eq!(
             results[1].reason.as_deref(),
-            Some("No rule in '' takes Other.")
+            Some("No rule in this profile takes Other.")
         );
         assert_eq!(results[2].rank, Some(1));
         assert_eq!(results[3].rank, Some(0));
@@ -764,7 +856,16 @@ mod tests {
         let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
         let feed = feeds::add_feed(&mut ctx, "Nyaa", "https://nyaa.si/?page=rss", None).unwrap();
         let titles = ["Blue Box", "Dungeon Meshi", "Chainsaw Man", "Spy Family"];
+        let mut upcoming = anilist_show(4, titles[3]);
+        upcoming.next_airing_episode = Some(1);
+        upcoming.next_airing_at = Some(
+            START
+                .checked_add(jiff::SignedDuration::from_hours(720))
+                .unwrap(),
+        );
+        upcoming.total_episodes = Some(12);
         let entries = [
+            upcoming,
             anilist_show(1, titles[0]),
             anilist_show(2, titles[1]),
             anilist_show(3, titles[2]),
@@ -796,9 +897,17 @@ mod tests {
             resolution: 1080,
             rules: vec![rule(0, 0)],
         };
-        let rows = preview(&ctx, &p).unwrap();
-        assert_eq!(rows.len(), 4);
-        for row in rows {
+        let preview = preview(&ctx, &p).unwrap();
+        assert_eq!(preview.shows.len(), 3);
+        assert_eq!(preview.rows.len(), 4);
+        for row in preview.rows {
+            let ids: Vec<_> = preview
+                .shows
+                .iter()
+                .filter(|(_, name)| name != "Spy Family" && row.title.contains(name))
+                .map(|(id, _)| *id)
+                .collect();
+            assert_eq!(row.show_ids, ids);
             assert_eq!(
                 row.on_list,
                 row.title.contains("Blue Box") || row.title.contains("Dungeon Meshi")
@@ -896,6 +1005,7 @@ mod tests {
         let named = |group: &str| Rule {
             release_group: group.into(),
             include: String::new(),
+            include_any: String::new(),
             exclude: String::new(),
             ..rule(0, 0)
         };
