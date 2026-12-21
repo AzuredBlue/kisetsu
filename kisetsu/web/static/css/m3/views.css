@@ -109,7 +109,7 @@
 .attention-row { display: flex; align-items: center; gap: 1rem; padding: .5rem .5rem .5rem .75rem; cursor: pointer; & .state, & .ep { flex: none; font: var(--label-medium); } & > .muted { flex: none; font: var(--body-small); } }
 .attention-main { flex: 1; min-width: 0; }
 .attention-reason { font: var(--body-small); color: var(--on-surface-variant); overflow-wrap: anywhere; }
-@media (max-width: 599px) { .attention-row { flex-wrap: wrap; row-gap: 0; & > .btn:not(.icon-only), & > .muted { order: 1; margin-left: 3.5rem; } & .attention-main { flex: 1 1 60%; } } .attention-main .history-title { flex-wrap: wrap; gap: 0 .5rem; & .history-show { flex-basis: 100%; line-height: 1.25rem; white-space: normal; } } }
+@media (max-width: 599px) { .attention-row { flex-wrap: wrap; row-gap: 0; & > .btn:not(.icon-only), & > .muted { order: 1; margin: .5rem 0 .25rem 3.5rem; } & .attention-main { flex: 1 1 60%; } } .attention-main .history-title { flex-wrap: wrap; gap: 0 .5rem; & .history-show { flex-basis: 100%; line-height: 1.25rem; white-space: normal; } } }
 
 /* The offer to move ranked feeds to one feed. */
 .feed-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .75rem .75rem .75rem 1.5rem; & > .row { margin-left: auto; } }
