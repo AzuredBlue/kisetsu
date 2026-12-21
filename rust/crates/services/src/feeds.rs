@@ -165,9 +165,6 @@ pub fn forget_feed(ctx: &mut Context<'_>, feed: &Feed) -> Result<usize> {
     }
     ctx.conn
         .execute("DELETE FROM episode_offsets WHERE feed_id = ?", [feed.id])?;
-    if let Some(known) = ctx.caches.known_items.as_mut() {
-        known.retain(|(feed_of_item, _)| Some(*feed_of_item) != feed.id);
-    }
     ctx.caches.read_windows.remove(&feed_id(feed));
     ctx.conn
         .execute("DELETE FROM feeds WHERE id = ?", [feed.id])?;

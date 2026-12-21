@@ -87,16 +87,6 @@ fn an_error_rolls_back_drops_the_caches_and_leaves_the_engine_usable() {
     let Fixture {
         engine, _folder, ..
     } = fixture();
-    engine
-        .call(|ctx| {
-            ctx.caches.known_items = Some(HashSet::from([(1, "x".to_owned())]));
-            Ok(())
-        })
-        .unwrap();
-    let kept = engine
-        .call(|ctx| Ok(ctx.caches.known_items.is_some()))
-        .unwrap();
-    assert!(kept);
     let changes = engine.bus().subscribe();
     let failed = engine.call(|ctx| {
         feeds::add_feed(ctx, "Lost", "https://lost/rss", None)?;
@@ -108,17 +98,10 @@ fn an_error_rolls_back_drops_the_caches_and_leaves_the_engine_usable() {
         Err::<(), _>(ServiceError::NoQbit)
     });
     assert!(matches!(failed, Err(Error::Service(ServiceError::NoQbit))));
-    let (names, known, matchers) = engine
-        .call(|ctx| {
-            let names = feed_names(ctx)?;
-            Ok((
-                names,
-                ctx.caches.known_items.is_some(),
-                ctx.caches.matchers.is_some(),
-            ))
-        })
+    let (names, matchers) = engine
+        .call(|ctx| Ok((feed_names(ctx)?, ctx.caches.matchers.is_some())))
         .unwrap();
-    assert_eq!((names.is_empty(), known, matchers), (true, false, false));
+    assert_eq!((names.is_empty(), matchers), (true, false));
     // What a failed job touched is published all the same: it may have committed part of its work.
     assert_eq!(changes.recv_timeout(WAIT).unwrap().changed, ["feeds"]);
 }
@@ -258,21 +241,22 @@ fn a_read_is_given_what_the_last_pass_learned_of_stalled_and_carried() {
         .call(|ctx| {
             ctx.caches.stalled = HashSet::from([7]);
             ctx.caches.carried.insert(3, true);
+            ctx.caches.listed = Some(1);
             Ok(())
         })
         .unwrap();
-    let (stalled, carried, known) = engine
+    let (stalled, carried, listed) = engine
         .read(|ctx| {
             Ok((
                 ctx.caches.stalled.clone(),
                 ctx.caches.carried.clone(),
-                ctx.caches.known_items.is_some(),
+                ctx.caches.listed,
             ))
         })
         .unwrap();
     assert_eq!(
-        (stalled, carried.get(&3).copied(), known),
-        (HashSet::from([7]), Some(true), false)
+        (stalled, carried.get(&3).copied(), listed),
+        (HashSet::from([7]), Some(true), None)
     );
 }
 

@@ -134,16 +134,12 @@ pub(crate) fn cached_matcher(ctx: &Context<'_>, show: &Show) -> Option<Matcher> 
         .map(|(_, matcher)| matcher.clone())
 }
 
-/// The `(feed id, guid)` of every stored item, read once.
-pub fn known_items<'c>(ctx: &'c mut Context<'_>) -> Result<&'c mut HashSet<(i64, String)>> {
-    if ctx.caches.known_items.is_none() {
-        let mut statement = ctx.conn.prepare("SELECT feed_id, guid FROM feed_items")?;
-        let known = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<HashSet<_>, _>>()?;
-        ctx.caches.known_items = Some(known);
-    }
-    Ok(ctx.caches.known_items.get_or_insert_with(HashSet::new))
+/// Whether the feed holds an item with this guid.
+pub fn is_stored(ctx: &Context<'_>, feed_id: i64, guid: &str) -> Result<bool> {
+    Ok(ctx
+        .conn
+        .prepare_cached("SELECT 1 FROM feed_items WHERE feed_id = ? AND guid = ?")?
+        .exists((feed_id, guid))?)
 }
 
 /// The feed item an article makes, not yet stored.
@@ -181,18 +177,16 @@ pub fn ingest(
     let now = ctx.now;
     let mut fresh = Vec::new();
     let mut repeated = Vec::new();
-    {
-        let known = known_items(ctx)?;
-        for article in articles {
-            if article.title.is_empty() {
-                continue;
-            }
-            if !known.insert((feed_id, article.guid.clone())) {
-                repeated.push(article);
-                continue;
-            }
-            fresh.push(new_item(feed, article, now));
+    let mut seen = HashSet::new();
+    for article in articles {
+        if article.title.is_empty() {
+            continue;
         }
+        if !seen.insert(&article.guid) || is_stored(ctx, feed_id, &article.guid)? {
+            repeated.push(article);
+            continue;
+        }
+        fresh.push(new_item(feed, article, now));
     }
     // Refresh cached trust after upgrades or revocations. A reused GUID cannot grant a badge to a
     // different file; some indexers make a new link for every read, so the hash decides first.
@@ -566,24 +560,12 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
         )?;
     }
 
-    let gone: Vec<(i64, String)> = conn
-        .prepare_cached(
-            "SELECT feed_id, guid FROM feed_items \
-             WHERE id NOT IN (SELECT item_id FROM feed_item_matches) AND first_seen_at < ?",
-        )?
-        .query_map([&unmatched_cutoff], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
+    // A pruned item looks new again when the feed still lists it, which re-adds it and its matches.
     removed += conn.execute(
         "DELETE FROM feed_items \
          WHERE id NOT IN (SELECT item_id FROM feed_item_matches) AND first_seen_at < ?",
         [&unmatched_cutoff],
     )?;
-    // A pruned item looks new again when the feed still lists it, which re-adds it and its matches.
-    if let Some(known) = ctx.caches.known_items.as_mut() {
-        for key in &gone {
-            known.remove(key);
-        }
-    }
     Ok(removed)
 }
 

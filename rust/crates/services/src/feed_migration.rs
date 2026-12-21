@@ -307,7 +307,6 @@ pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
     }
     conn.execute("DELETE FROM feeds WHERE id!=?", [id])?;
     conn.execute("UPDATE feeds SET priority=1 WHERE id=?", [id])?;
-    ctx.caches.known_items = None;
     ctx.caches.skipped.clear();
     ctx.caches.read_windows.clear();
     ctx.caches.searched.clear();

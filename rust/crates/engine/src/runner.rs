@@ -173,7 +173,6 @@ impl Worker {
         };
         if result.is_err() {
             // What the caches hold may be rows that never reached the database.
-            self.caches.known_items = None;
             self.caches.matchers = None;
         }
         self.bus.publish(topics);

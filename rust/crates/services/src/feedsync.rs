@@ -287,10 +287,6 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
 /// again.
 pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) -> Result<Outcome> {
     let mut outcome = Outcome::default();
-    let stored_feeds: HashSet<i64> = ingest::known_items(ctx)?
-        .iter()
-        .map(|(feed, _)| *feed)
-        .collect();
     let mut used: Option<HashSet<i64>> = None;
     for (source, result) in results {
         let id = &source.id;
@@ -375,7 +371,7 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
         let gap = if source.history_error.is_some() {
             source.history_head.is_none()
         } else {
-            !articles.is_empty() && stored_feeds.contains(id) && is_gap(ctx, &feed, articles)?
+            !articles.is_empty() && is_gap(ctx, &feed, articles)?
         };
         if gap {
             outcome.gaps.push(*id);
@@ -402,17 +398,19 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
 }
 
 /// Whether a read has nothing in common with what the feed has stored: no guid known, and no
-/// title either, so items may have scrolled past unseen.
+/// title either, so items may have scrolled past unseen. A feed with nothing stored has no gap.
 fn is_gap(ctx: &Context<'_>, feed: &Feed, articles: &[FeedArticle]) -> Result<bool> {
     let id = feed_id(feed);
-    let known = ctx.caches.known_items.as_ref();
-    if articles
-        .iter()
-        .any(|article| known.is_some_and(|known| known.contains(&(id, article.guid.clone()))))
-    {
-        return Ok(false);
+    for article in articles {
+        if ingest::is_stored(ctx, id, &article.guid)? {
+            return Ok(false);
+        }
     }
-    Ok(!titles_stored(ctx, feed, articles)?)
+    let read_before = ctx
+        .conn
+        .prepare_cached("SELECT 1 FROM feed_items WHERE feed_id = ?")?
+        .exists([id])?;
+    Ok(read_before && !titles_stored(ctx, feed, articles)?)
 }
 
 /// Whether the feed already holds an item titled like one of these: the same releases under new
