@@ -50,7 +50,7 @@ function Row({ item, now, mode }) {
         ${item.episodes.length ? html`<span class="ep tabular">Ep ${episodeLabel(item.episodes)}</span>` : null}
       </div>
       ${problem && item.message ? html`<div class=${`history-reason ${item.title ? 'clamp-1' : 'clamp-2'}`} title=${item.message}>${item.message}</div>` : null}
-      ${item.title ? html`<div class=${`release-name mono ${problem && item.message ? 'clamp-1' : 'clamp-2'}`} title=${item.title}>${item.title}</div>` : null}
+      ${item.title && item.title !== title ? html`<div class=${`release-name mono ${problem && item.message ? 'clamp-1' : 'clamp-2'}`} title=${item.title}>${item.title}</div>` : null}
     </div>
     <div class="history-meta">
       <span class=${`history-status ${item.kind}`}>${icon ? html`<${Icon} name=${icon} small />` : null}${verb}</span>

@@ -314,6 +314,8 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 }
 .history-title { display: flex; align-items: baseline; gap: .75rem; min-width: 0; }
 .history-show { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--title-small); line-height: 1.5rem; color: var(--on-surface); transition: color var(--fade-t) var(--fade); }
+/* Without a show the title is the release's name, and there is no other line to read it on. */
+span.history-show { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
 .history-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "status time" "feed feed"; column-gap: .75rem; font: var(--body-small); line-height: 1.375rem; color: var(--on-surface-variant); }
 .history-status { grid-area: status; display: flex; align-items: center; justify-content: flex-end; gap: .25rem; white-space: nowrap; & .icon { width: 1.125rem; height: 1.125rem; }
   &.grabbed { color: var(--primary); } &.replaced { color: var(--info); } &.failed { color: var(--error); } &.missed { color: var(--warn); } &.done .icon { color: var(--ok); } }
