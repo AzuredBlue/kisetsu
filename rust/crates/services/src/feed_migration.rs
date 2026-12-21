@@ -187,8 +187,13 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
         });
     }
     let conn = ctx.conn;
+    // A show held to one feed is numbered by that feed only.
     if conn
-        .prepare("SELECT 1 FROM episode_offsets GROUP BY show_id HAVING count(DISTINCT offset)>1")?
+        .prepare(
+            "SELECT 1 FROM episode_offsets o JOIN shows s ON s.id=o.show_id
+             WHERE s.feed_state NOT IN ('PINNED','LOCKED') OR s.feed_id=o.feed_id
+             GROUP BY o.show_id HAVING count(DISTINCT o.offset)>1",
+        )?
         .exists([])?
     {
         return Err(invalid(
@@ -275,6 +280,8 @@ pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
         DELETE FROM feed_items WHERE id NOT IN (SELECT keep FROM merged_items);
         UPDATE feed_items SET (trusted,first_seen_at)=(SELECT trusted,first_seen FROM merged_items m WHERE m.guid=feed_items.guid);
         DROP TABLE merged_items;
+        DELETE FROM episode_offsets WHERE feed_id!=(
+            SELECT feed_id FROM shows WHERE id=show_id AND feed_state IN ('PINNED','LOCKED'));
         DELETE FROM episode_offsets WHERE id NOT IN (
             SELECT first_value(id) OVER (PARTITION BY show_id ORDER BY
                 CASE source WHEN 'MANUAL' THEN 0 WHEN 'CONFIRMED' THEN 1 ELSE 2 END,evidence_count DESC,id)
@@ -372,6 +379,13 @@ mod tests {
         let grab = feeds::Evidence::Grab;
         feeds::lock(&mut ctx, &mut locked, &first, grab, None, Some("OldTeam")).unwrap();
         let mut show = added.remove(0);
+        for (feed, offset) in [(&first, 12), (&second, 0)] {
+            conn.execute(
+                "INSERT INTO episode_offsets(show_id,feed_id,offset,source,evidence_count) VALUES(?,?,?,'MANUAL',1)",
+                (show.id, feed.id, offset),
+            )
+            .unwrap();
+        }
         feeds::pin(&mut ctx, &mut show, &second).unwrap();
         let items = ["[Team] One - 01 (1080p)", "[TeamRaws] One - 02 (1080p)"]
             .map(|t| article(t, Some(START), None, None, None));
@@ -410,6 +424,8 @@ mod tests {
                 .unwrap(),
             2
         );
+        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT max(offset) FROM episode_offsets"), 0);
         let scratch = tempfile::tempdir().unwrap();
         let staged = backup::unpack(Path::new(&archive), scratch.path()).unwrap();
         backup::restore(&mut ctx, &staged, "").unwrap();
