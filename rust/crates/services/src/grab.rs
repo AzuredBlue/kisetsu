@@ -4,6 +4,7 @@
 //! A pass holds one copy of each show and episode it works on and hands it to what it calls, so
 //! what a download or a feed lock changes is seen by the rest of the pass.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
@@ -12,7 +13,7 @@ use kisetsu_db::schema::{
 };
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::matcher::{
-    DatedMatch, Matcher, broad_match, build_matcher, decide_dated, narrow_to_feed,
+    DatedMatch, Matcher, Shortlist, broad_match, build_matcher, decide_dated, narrow_to_feed,
 };
 use kisetsu_domain::numbering::{LedgerRow, SeasonFacts, inferred_offset, rebase_plan};
 use kisetsu_domain::parsing::{
@@ -544,24 +545,29 @@ pub fn unmatched_releases(
         min_resolution: 0,
         ..matcher.clone()
     };
-    let rows = FeedItem::select(
-        ctx.conn,
-        "WHERE feed_id = ? ORDER BY published_at DESC, id DESC LIMIT ?",
-        (feed.id, i64::try_from(limit).unwrap_or(i64::MAX)),
+    let shortlist = Shortlist::new(&relaxed);
+    let mut titles = ctx.conn.prepare_cached(
+        "SELECT id, title FROM feed_items WHERE feed_id = ? \
+         ORDER BY published_at DESC, id DESC LIMIT ?",
     )?;
+    let mut rows = titles.query((feed.id, i64::try_from(limit).unwrap_or(i64::MAX)))?;
     let mut found = Vec::new();
-    for item in rows {
-        if item.id.is_some_and(|id| seen.contains(&id)) {
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        if seen.contains(&id) {
             continue;
         }
-        let name = if is_batch(&item.title) {
-            strip_batch(&item.title)
+        let title: String = row.get(1)?;
+        let name = if is_batch(&title) {
+            Cow::Owned(strip_batch(&title))
         } else {
-            item.title.clone()
+            Cow::Borrowed(title.as_str())
         };
-        if broad_match(&relaxed, &parse_release_title(&name)) {
-            let why = why_not_matched(matcher, &item.title);
-            found.push((item, why));
+        if shortlist.has(&name) && broad_match(&relaxed, &parse_release_title(&name)) {
+            let why = why_not_matched(matcher, &title);
+            if let Some(item) = FeedItem::find(ctx.conn, "WHERE id = ?", [id])? {
+                found.push((item, why));
+            }
         }
     }
     Ok(found)

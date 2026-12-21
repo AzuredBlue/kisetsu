@@ -15,9 +15,9 @@ use std::sync::Arc;
 use sha1_smol::Sha1;
 
 use crate::parsing::{
-    FUZZY_MATCH_THRESHOLD, MatchOptions, ParsedRelease, ReleaseName, alias_arc_requirement,
-    match_prepared, meaningful_words, normalize_title, prepare_aliases, release_arc_qualifier,
-    release_resolution, release_season,
+    AliasWords, FUZZY_MATCH_THRESHOLD, MatchOptions, ParsedRelease, ReleaseName,
+    alias_arc_requirement, match_prepared, meaningful_words, normalize_title, prepare_aliases,
+    release_arc_qualifier, release_resolution, release_season,
 };
 use crate::patterns::{alias_texts, fold_case, learned_text, show_match_patterns};
 use crate::rx::{Case, Match, Regex};
@@ -203,6 +203,30 @@ fn broad_filter(release: &ParsedRelease) -> impl Fn(&Matcher) -> bool {
             && (matcher.pattern.find(&title).is_some()
                 || name.best_score(&matcher.prepared).0 >= FUZZY_MATCH_THRESHOLD)
             && !other_season(matcher, &title)
+    }
+}
+
+/// Tells the titles `broad_match` may accept from those not worth parsing for it.
+pub struct Shortlist<'m> {
+    matcher: &'m Matcher,
+    words: AliasWords,
+}
+
+impl<'m> Shortlist<'m> {
+    pub fn new(matcher: &'m Matcher) -> Self {
+        Self {
+            matcher,
+            words: AliasWords::new(&matcher.prepared),
+        }
+    }
+
+    /// Whether the title has a text the show's pattern needs or a word of its names.
+    pub fn has(&self, raw_title: &str) -> bool {
+        self.matcher
+            .pattern
+            .regex_for(&Title::new(raw_title))
+            .is_some()
+            || self.words.any_in(raw_title)
     }
 }
 

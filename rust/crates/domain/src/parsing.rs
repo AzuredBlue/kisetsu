@@ -915,6 +915,58 @@ impl ReleaseName {
     }
 }
 
+/// The words of a show's prepared aliases, to tell without parsing a title that
+/// `ReleaseName::best_score` would score it 0.
+pub(crate) struct AliasWords {
+    /// None when an alias has no word of its own, so any title may score.
+    words: Option<Vec<String>>,
+}
+
+impl AliasWords {
+    pub(crate) fn new(prepared: &[(String, String)]) -> Self {
+        let mut words: Option<Vec<String>> = Some(Vec::new());
+        for (_, normalized) in prepared {
+            let named = meaningful_words(normalized);
+            if named.is_empty() {
+                words = None;
+            }
+            if let Some(words) = &mut words {
+                words.extend(named.into_iter().map(str::to_owned));
+            }
+        }
+        if let Some(words) = &mut words {
+            words.sort_unstable();
+            words.dedup();
+        }
+        Self { words }
+    }
+
+    /// Whether the raw title has one of the words, in any form `normalize_title` turns into it.
+    pub(crate) fn any_in(&self, raw_title: &str) -> bool {
+        let Some(words) = &self.words else {
+            return true;
+        };
+        let has = |word: &str| words.binary_search_by(|own| own.as_str().cmp(word)).is_ok();
+        let text = raw_title.to_lowercase().replace(['’', '\''], "");
+        if text.is_ascii() {
+            return text
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| {
+                    has(word)
+                        || ROMAN_NUMERALS
+                            .iter()
+                            .any(|(roman, number)| *roman == word && has(number))
+                });
+        }
+        // Where words end outside ASCII takes a pattern to tell, so a longer word counts too.
+        words.iter().any(|word| text.contains(word.as_str()))
+            || ROMAN_NUMERALS
+                .iter()
+                .any(|(roman, number)| text.contains(roman) && has(number))
+            || (text.contains(['×', '✕']) && has("x"))
+    }
+}
+
 /// The lines a release says it has ("720p" is 720, "4K" is 2160, "1280x720" is 720), or None when
 /// it says nothing.
 pub fn release_resolution(raw_title: &str) -> Option<i64> {
