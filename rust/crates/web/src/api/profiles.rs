@@ -3,6 +3,7 @@ use crate::{
     app::Call,
     check::{Problems, Reader},
     error::{ApiError, ApiResult},
+    http::Response,
 };
 use kisetsu_services::profiles;
 use serde_json::json;
@@ -42,7 +43,9 @@ pub(super) fn preview(call: &mut Call<'_, '_>) -> ApiResult {
         .runtime()
         .engine
         .read(|ctx| profiles::preview(ctx, &profile))?;
-    ok(&json!(snapshot))
+    // A JSON tree of every stored listing would take several times the memory of its text.
+    let body = serde_json::to_string(&snapshot).unwrap_or_default();
+    Ok(Response::text(200, "application/json", body))
 }
 
 pub(super) fn save(call: &mut Call<'_, '_>) -> ApiResult {
