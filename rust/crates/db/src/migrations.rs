@@ -20,7 +20,7 @@ type Step = fn(&Transaction<'_>) -> Result<()>;
 
 /// Each step upgrades the schema from the version before it. Steps after the first are plain SQL
 /// against the previous layout.
-const MIGRATIONS: [(i64, Step); 11] = [
+const MIGRATIONS: [(i64, Step); 14] = [
     (1, v1),
     (2, v2),
     (3, v3),
@@ -32,6 +32,9 @@ const MIGRATIONS: [(i64, Step); 11] = [
     (9, v9),
     (10, v10),
     (11, v11),
+    (12, v12),
+    (13, v13),
+    (14, v14),
 ];
 
 pub const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -201,6 +204,28 @@ fn v11(tx: &Transaction<'_>) -> Result<()> {
     )?;
     add_column(tx, "shows", "watched", "INTEGER")?;
     add_column(tx, "shows", "watched_applied", "INTEGER")
+}
+
+/// The profile rule each locked show takes its releases by.
+fn v12(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE release_locks (
+        show_id INTEGER PRIMARY KEY REFERENCES shows(id) ON DELETE CASCADE,
+        feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+        rule_index INTEGER NOT NULL CHECK(rule_index BETWEEN 0 AND 23)
+    )",
+    )?;
+    Ok(())
+}
+
+fn v13(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch("CREATE TABLE profiles(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE NOT NULL, resolution INTEGER NOT NULL, rules TEXT NOT NULL);
+        CREATE TABLE show_profiles(show_id INTEGER PRIMARY KEY REFERENCES shows(id) ON DELETE CASCADE, profile_id INTEGER NOT NULL REFERENCES profiles(id));")?;
+    Ok(())
+}
+
+fn v14(tx: &Transaction<'_>) -> Result<()> {
+    add_column(tx, "feed_items", "trusted", "BOOLEAN NOT NULL DEFAULT 0")
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {

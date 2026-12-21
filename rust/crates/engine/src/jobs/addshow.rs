@@ -33,11 +33,11 @@ impl Jobs {
     ///
     /// What the search found is kept in memory, and stored only if the user adds the show
     /// ([`Self::found_for`]).
-    pub fn search_new_show(&self, entry: &ListEntry) -> Result<NewShowSearch> {
+    pub fn search_new_show(&self, entry: &ListEntry, profile_id: i64) -> Result<NewShowSearch> {
         let planned = entry.clone();
         let plan = self
             .engine
-            .call(move |ctx| addshow::search_plan(ctx, &planned))?;
+            .call(move |ctx| addshow::search_plan(ctx, &planned, profile_id))?;
         let next = entry.next_airing_episode.filter(|next| *next > 0);
         let total = entry
             .total_episodes
@@ -45,24 +45,23 @@ impl Jobs {
             .unwrap_or_else(|| (next.unwrap_or(2) - 1).max(1));
         let aired = next.map_or(total, |next| next - 1);
         // Episodes the user watched are not looked for; with every aired one watched there is
-        // nothing to search.
-        let wanted: Vec<i64> = if plan.watched == 0 || plan.watched < aired {
-            (plan.watched + 1..=total).collect()
-        } else {
-            Vec::new()
-        };
+        // nothing to search. The first one may be out before its air time.
+        let wanted: Vec<i64> = (plan.watched + 1..=aired.max(1)).collect();
         let mut stopped = None;
         let mut articles = Found::new();
         if !plan.terms.is_empty() && !plan.feeds.is_empty() && !wanted.is_empty() {
             self.load_grouping()?;
             let due = Due {
+                profile: plan.profile,
+                global_resolution: plan.global_resolution,
+                locked_rule: None,
                 show_id: 0,
                 name: entry.display_name.clone(),
                 terms: plan.terms.clone(),
                 feeds: plan.feeds.clone(),
                 missing: wanted,
                 signature: 0,
-                first_air: None,
+                first_air: plan.oldest,
                 air_times: Vec::new(),
                 target_count: None,
                 latest_aired: None,
@@ -88,9 +87,9 @@ impl Jobs {
             );
         }
         let (previewed, unsearchable) = (entry.clone(), plan.unsearchable);
-        let mut preview = self
-            .engine
-            .dry_run(move |ctx| addshow::preview(ctx, &previewed, &unsearchable, &articles))?;
+        let mut preview = self.engine.dry_run(move |ctx| {
+            addshow::preview(ctx, &previewed, &unsearchable, &articles, profile_id)
+        })?;
         let files = self.batch_files(&preview);
         addshow::count_batch_files(&mut preview, &files);
         if let Some(kept) = locked(&self.found).get_mut(&entry.anilist_id) {

@@ -125,16 +125,20 @@ function NotUsed({ group }) {
   const [open, setOpen] = useState(false);
   const rows = group.rejected || [];
   if (!rows.length) return null;
+  // One reason often holds for many releases, so it is said once above them.
+  const reasons = new Map();
+  if (open) rows.forEach(r => { if (!reasons.has(r.reason)) reasons.set(r.reason, []); reasons.get(r.reason).push(r); });
   return html`
     <li class="list-head" key=${`r:${group.feed_id}`}>
       <button type="button" class="link" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? 'Hide' : 'Show'} ${rows.length} release${rows.length === 1 ? '' : 's'} not used</button>
-      <span class="muted">Why a release of this show was not taken</span>
     </li>
-    ${open ? rows.map(r => html`<li class="list-row has-note" key=${`r:${group.feed_id}:${r.title}`}>
-      <span class="ep-no muted">Not used</span>
-      <span class="release-name mono truncate" title=${r.title}>${r.title}</span>
-      <span class="row-note">${r.reason}</span>
-    </li>`) : null}`;
+    ${[...reasons].map(([reason, items]) => html`<li class="list-head reason-head" key=${`r:${group.feed_id}:${reason}`}>
+        <span class="grow">${reason}</span><span class="muted tabular">${items.length}</span>
+      </li>
+      ${items.map(r => html`<li class="list-row unused-row" key=${`r:${group.feed_id}:${r.title}`}>
+        <span class="release-name truncate" title=${r.title}>${r.title}</span>
+        ${r.published_at ? html`<span class="row-end muted">${relativeTime(r.published_at)}</span>` : null}
+      </li>`)}`)}`;
 }
 
 const EPISODE_STATES = { completed: 'Downloaded', downloading: 'Downloading', failed: 'Failed', missed: 'Missed', wanted: 'Wanted', skipped: 'Skipped' };
@@ -146,7 +150,7 @@ function matchState(m) {
   return m.episode_status === 'completed' || m.episode_status === 'downloading' ? '' : stateLabel(m.episode_status);
 }
 
-export function ReleaseList({ groups, actions, loading, onUseFeed }) {
+export function ReleaseList({ groups, actions, loading }) {
   if (loading) return html`<ul class="list" aria-label="Releases"><li class="list-empty">Checking the feed…</li></ul>`;
   const any = (groups || []).some(g => g.matches.length || (g.rejected && g.rejected.length));
   return html`<ul class="list" tabindex="0" aria-label="Releases">
@@ -154,7 +158,6 @@ export function ReleaseList({ groups, actions, loading, onUseFeed }) {
         <span class="truncate">${g.feed_name}</span>
         ${ROLE_LABELS[g.role] ? html`<span class="muted">${ROLE_LABELS[g.role]}</span>` : null}
         <span class="push muted tabular">${g.matches.length}</span>
-        ${g.role === 'other' ? html`<button type="button" class="link" onClick=${() => onUseFeed(g.feed_id)} title=${`Move this show to ${g.feed_name}`}>Use this feed</button>` : null}
       </li>
       ${g.matches.map(m => html`<li class="list-row" key=${`f:${g.feed_id}:${m.title}`}>
         <span class="ep-no">Ep ${m.episode}${version(m.version)}</span>

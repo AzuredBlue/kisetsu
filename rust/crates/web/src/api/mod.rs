@@ -4,6 +4,7 @@ mod add;
 mod autostart;
 mod backup;
 mod feeds;
+mod profiles;
 mod settings;
 mod setup;
 mod shows;
@@ -72,10 +73,26 @@ pub(crate) const ROUTES: &[Route] = &[
         shows::delete_preview,
     ),
     route("DELETE", "/api/shows/{show_id}", shows::delete),
+    route("GET", "/api/profiles", profiles::list),
+    route("POST", "/api/profiles", profiles::save),
+    route("POST", "/api/profiles/preview", profiles::preview),
+    route(
+        "POST",
+        "/api/profiles/{profile_id}/default",
+        profiles::set_default,
+    ),
+    route(
+        "POST",
+        "/api/profiles/{profile_id}/apply",
+        profiles::apply_all,
+    ),
+    route("DELETE", "/api/profiles/{profile_id}", profiles::delete),
     route("GET", "/api/feeds", feeds::list),
+    route("GET", "/api/feeds/merge", feeds::merge_offer),
+    route("DELETE", "/api/feeds/merge", feeds::decline_merge),
+    route("POST", "/api/feeds/merge", feeds::merge),
     route("GET", "/api/feeds/items", feeds::items),
     route("POST", "/api/feeds", feeds::add),
-    route("POST", "/api/feeds/reorder", feeds::reorder),
     route("POST", "/api/feeds/sync", feeds::sync_from_qbit),
     route("PATCH", "/api/feeds/{feed_id}", feeds::edit),
     route("DELETE", "/api/feeds/{feed_id}", feeds::delete),

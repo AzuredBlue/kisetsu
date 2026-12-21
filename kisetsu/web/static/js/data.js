@@ -5,7 +5,10 @@ import { Resource, keyedResource, resource } from './store.js';
 // (`show:<id>`), so the feeds and another show's page are not refetched for it.
 export const shows = resource('/api/shows', ['shows', 'episodes']);
 export const status = resource('/api/status', ['status', 'shows', 'episodes', 'feeds']);
+export const profiles = resource('/api/profiles', ['profiles']);
 export const feeds = resource('/api/feeds', ['feeds', 'shows']);
+// The offer to move an upgraded setup's ranked feeds to one feed; null when there is none.
+export const feedMerge = resource('/api/feeds/merge', ['feeds', 'profiles']);
 export const settings = resource('/api/settings', ['settings']);
 // Whether the notification-area icon is shown, and whether this run can show one.
 export const tray = resource('/api/tray', ['tray']);

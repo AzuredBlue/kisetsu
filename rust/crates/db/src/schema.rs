@@ -179,6 +179,7 @@ table! {
 table! {
     /// Every article seen on a feed. Which followed shows it matches is in `FeedItemMatch`.
     FeedItem, "feed_items" {
+        trusted: bool,
         id: Option<i64>,
         feed_id: i64,
         guid: String,

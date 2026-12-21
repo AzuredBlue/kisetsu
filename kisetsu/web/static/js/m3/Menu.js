@@ -15,7 +15,7 @@ function Popup({ anchor, role, label, onClose, wide, children }) {
     const up = below < Math.min(el.scrollHeight, 240) && above > below;
     el.style.maxHeight = `${Math.max(120, Math.min(up ? above : below, 416))}px`;
     el.classList.toggle('up', up);
-    const left = Math.min(wide ? at.left : at.right - el.offsetWidth, window.innerWidth - el.offsetWidth - 8);
+    const left = Math.min(wide || at.left < window.innerWidth / 2 ? at.left : at.right - el.offsetWidth, window.innerWidth - el.offsetWidth - 8);
     el.style.left = `${Math.max(8, left)}px`;
     el.style[up ? 'bottom' : 'top'] = `${up ? window.innerHeight - at.top + 4 : at.bottom + 4}px`;
     (el.querySelector('[aria-selected="true"]') || items()[0] || el).focus();
@@ -59,13 +59,13 @@ function Popup({ anchor, role, label, onClose, wide, children }) {
 }
 
 // One choice out of a list, in the place of a <select>. `options` are [value, label].
-export function Select({ id, value, options, onChange }) {
+export function Select({ id, value, options, onChange, disabled = false }) {
   const [open, setOpen] = useState(false);
   const button = useRef(null);
   const chosen = options.find(o => o[0] === value) || options[0];
   const pick = (v) => { setOpen(false); button.current.focus(); if (v !== value) onChange(v); };
   const onKey = (e) => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !open) { e.preventDefault(); setOpen(true); } };
-  return html`<button type="button" id=${id} ref=${button} class=${`field select${open ? ' open' : ''}`} aria-haspopup="listbox" aria-expanded=${String(open)} onClick=${() => setOpen(!open)} onKeyDown=${onKey}>
+  return html`<button type="button" id=${id} disabled=${disabled} ref=${button} class=${`field select${open ? ' open' : ''}`} aria-haspopup="listbox" aria-expanded=${String(open)} onClick=${() => setOpen(!open)} onKeyDown=${onKey}>
       <span class="truncate">${chosen ? chosen[1] : ''}</span><${Icon} name="drop" />
     </button>
     ${open ? html`<${Popup} anchor=${button} role="listbox" wide onClose=${() => setOpen(false)}>

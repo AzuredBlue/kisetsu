@@ -56,6 +56,10 @@ pub type FetchResult = std::result::Result<Vec<FeedArticle>, FetchFailure>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedRef {
+    pub previous: Option<Timestamp>,
+    pub history_page: usize,
+    pub history_head: Option<String>,
+    pub history_error: Option<String>,
     pub id: i64,
     pub name: String,
     pub url: String,
@@ -64,11 +68,33 @@ pub struct FeedRef {
 impl From<&Feed> for FeedRef {
     fn from(feed: &Feed) -> Self {
         Self {
+            previous: feed.last_ok_at,
+            history_page: 2,
+            history_head: None,
+            history_error: None,
             id: feed_id(feed),
             name: feed.name.clone(),
             url: feed.url.clone(),
         }
     }
+}
+
+// Save progress in the same transaction as the recovered articles. A new
+// address or a successful read invalidates an old cursor, even for a reused ID.
+fn planned(ctx: &Context<'_>, feed: &Feed) -> Result<FeedRef> {
+    let mut source = FeedRef::from(feed);
+    if let Some(previous) = source.previous.filter(|_| feed.failing_since.is_some()) {
+        let saved =
+            crate::context::get_state(ctx.conn, &format!("nyaa:history:{}", source.id), "")?;
+        let mut parts = saved.splitn(3, ':');
+        if let (Some(stamp), Some(page), Some(head)) = (parts.next(), parts.next(), parts.next()) {
+            if stamp == previous.as_second().to_string() {
+                source.history_page = page.parse::<usize>().unwrap_or(2).max(2);
+                source.history_head = Some(head.to_owned());
+            }
+        }
+    }
+    Ok(source)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -106,7 +132,7 @@ fn has_own_feed(state: FeedState, feed_id: Option<i64>) -> Option<i64> {
 /// every `LATE_READ_EVERY`.
 fn needed(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<BTreeMap<i64, SignedDuration>> {
     let mut statement = ctx.conn.prepare_cached(
-        "SELECT shows.feed_id, shows.feed_state, episodes.air_at FROM shows \
+        "SELECT shows.feed_id, shows.feed_state, episodes.air_at, shows.id FROM shows \
          JOIN episodes ON episodes.show_id = shows.id \
          WHERE shows.completed = 0 AND shows.paused = 0 \
          AND episodes.status IN ('WANTED', 'MISSED') AND episodes.air_at IS NOT NULL \
@@ -126,11 +152,12 @@ fn needed(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<BTreeMap<i64, SignedD
         } else {
             late
         };
-        let ids: Vec<i64> = match has_own_feed(state, feed_of_show) {
-            Some(id) => vec![id],
-            None => all_feeds.iter().map(feed_id).collect(),
-        };
-        for id in ids {
+        let fixed = has_own_feed(state, feed_of_show);
+        let profile = crate::profiles::for_show(ctx, Some(row.get(3)?))?;
+        for id in all_feeds.iter().map(feed_id) {
+            if !profile.reads(id, fixed) {
+                continue;
+            }
             let slot = needed.entry(id).or_insert(every);
             *slot = (*slot).min(every);
         }
@@ -146,13 +173,28 @@ fn idle_read(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<HashSet<i64>> {
         .into_iter()
         .filter(|show| !show.paused)
         .collect();
-    if shows
-        .iter()
-        .any(|show| !show.feed_is_fixed() || show.feed_id.is_none())
-    {
-        return Ok(all_feeds.iter().map(feed_id).collect());
+    let mut allowed = HashSet::new();
+    for show in &shows {
+        let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
+        let profile = crate::profiles::for_show(ctx, show.id)?;
+        allowed.extend(
+            all_feeds
+                .iter()
+                .map(feed_id)
+                .filter(|&id| profile.reads(id, fixed)),
+        );
     }
-    Ok(shows.iter().filter_map(|show| show.feed_id).collect())
+    Ok(allowed)
+}
+
+// A busy anime listing can turn over its entire first page in under two hours.
+// Keep an overlap for the shared source even between airings.
+fn idle_interval(feeds: &[Feed]) -> SignedDuration {
+    if matches!(feeds, [one] if kisetsu_clients::feed_filters::is_shared_listing(&one.url)) {
+        SignedDuration::from_hours(1)
+    } else {
+        IDLE_FEED_REFRESH
+    }
 }
 
 /// When the routine read next has a feed to read: after `interval` while a show needs one, else
@@ -172,7 +214,7 @@ pub fn next_read_at(ctx: &Context<'_>, interval: SignedDuration) -> Result<Optio
         .filter(|feed| feed.last_fetch_at.is_none() || idle.contains(&feed_id(feed)))
         .map(|feed| match feed.last_fetch_at {
             None => ctx.now,
-            Some(read) => read.checked_add(IDLE_FEED_REFRESH).unwrap_or(read),
+            Some(read) => read.checked_add(idle_interval(&all_feeds)).unwrap_or(read),
         })
         .collect();
     let next_air = ctx
@@ -200,9 +242,9 @@ pub enum ReadMode {
 pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
     let all_feeds = Feed::select(ctx.conn, "ORDER BY priority, id", [])?;
     match mode {
-        ReadMode::Manual => return Ok(all_feeds.iter().map(FeedRef::from).collect()),
+        ReadMode::Manual => return all_feeds.iter().map(|f| planned(ctx, f)).collect(),
         ReadMode::StartupOrImport => {
-            return Ok(all_feeds
+            return all_feeds
                 .iter()
                 .filter(|feed| {
                     // A URL edit clears last_fetch_at. A failed read must not count as fresh.
@@ -214,14 +256,14 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
                             && age < RECENT_READ
                     })
                 })
-                .map(FeedRef::from)
-                .collect());
+                .map(|f| planned(ctx, f))
+                .collect();
         }
         ReadMode::Routine => {}
     }
     let needed = needed(ctx, &all_feeds)?;
     let idle = idle_read(ctx, &all_feeds)?;
-    Ok(all_feeds
+    all_feeds
         .iter()
         .filter(|feed| {
             let id = feed_id(feed);
@@ -232,10 +274,10 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
             needed
                 .get(&id)
                 .is_some_and(|every| since >= (*every - READ_SLACK).max(RECENT_READ))
-                || (idle.contains(&id) && since >= IDLE_FEED_REFRESH)
+                || (idle.contains(&id) && since >= idle_interval(&all_feeds))
         })
-        .map(FeedRef::from)
-        .collect())
+        .map(|f| planned(ctx, f))
+        .collect()
 }
 
 /// Stores what the reads returned and records each feed's health. A failed result carries the
@@ -245,10 +287,6 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
 /// again.
 pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) -> Result<Outcome> {
     let mut outcome = Outcome::default();
-    let stored_feeds: HashSet<i64> = ingest::known_items(ctx)?
-        .iter()
-        .map(|(feed, _)| *feed)
-        .collect();
     let mut used: Option<HashSet<i64>> = None;
     for (source, result) in results {
         let id = &source.id;
@@ -289,18 +327,53 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
             }
             Ok(articles) => articles,
         };
-        if feed.failing_since.is_some() {
+        if feed.failing_since.is_some() && source.history_error.is_none() {
             info!("Feed '{}' can be read again.", feed.name);
         }
         if feed.failing_since.is_some() || feed.last_error.as_deref().is_some_and(|e| !e.is_empty())
         {
             ctx.emit(&["feeds"]);
         }
-        feed.last_ok_at = Some(ctx.now);
-        feed.failing_since = None;
-        feed.last_error = None;
+        // A partial archive read can still supply today's shows. Keep the last
+        // successful watermark for the next poll and also run targeted searches.
+        if let Some(error) = &source.history_error {
+            if source.history_head.is_none() {
+                warn!("Partial feed history for '{}': {error}", feed.name);
+            }
+            if let (Some(previous), Some(head)) = (source.previous, articles.first()) {
+                crate::context::set_state(
+                    ctx.conn,
+                    &format!("nyaa:history:{id}"),
+                    &format!(
+                        "{}:{}:{}",
+                        previous.as_second(),
+                        source.history_page,
+                        head.guid
+                    ),
+                )?;
+            }
+            feed.last_error = Some(error.clone());
+            feed.failing_since = feed.failing_since.or(Some(ctx.now));
+            ctx.emit(&["feeds"]);
+        } else {
+            if feed.failing_since.is_some() {
+                ctx.conn.execute(
+                    "DELETE FROM app_state WHERE key=?",
+                    [format!("nyaa:history:{id}")],
+                )?;
+            }
+            feed.last_ok_at = Some(ctx.now);
+            feed.failing_since = None;
+            feed.last_error = None;
+        }
         feed.update(ctx.conn)?;
-        if !articles.is_empty() && stored_feeds.contains(id) && is_gap(ctx, &feed, articles)? {
+        // A read that resumes an interrupted one has had its search asked for already.
+        let gap = if source.history_error.is_some() {
+            source.history_head.is_none()
+        } else {
+            !articles.is_empty() && is_gap(ctx, &feed, articles)?
+        };
+        if gap {
             outcome.gaps.push(*id);
         }
         let dated = articles.iter().filter_map(|article| article.published_at);
@@ -310,7 +383,10 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
             newest = ?dated.clone().max(),
             "Parsed RSS feed"
         );
-        if let Some(oldest) = dated.min() {
+        if let Some(oldest) = dated
+            .min()
+            .filter(|_| source.history_error.is_none() && source.history_page == 2)
+        {
             ctx.caches.read_windows.insert(*id, (oldest, ctx.now));
         }
         let stored = ingest::ingest(ctx, &feed, articles)?;
@@ -322,17 +398,19 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
 }
 
 /// Whether a read has nothing in common with what the feed has stored: no guid known, and no
-/// title either, so items may have scrolled past unseen.
+/// title either, so items may have scrolled past unseen. A feed with nothing stored has no gap.
 fn is_gap(ctx: &Context<'_>, feed: &Feed, articles: &[FeedArticle]) -> Result<bool> {
     let id = feed_id(feed);
-    let known = ctx.caches.known_items.as_ref();
-    if articles
-        .iter()
-        .any(|article| known.is_some_and(|known| known.contains(&(id, article.guid.clone()))))
-    {
-        return Ok(false);
+    for article in articles {
+        if ingest::is_stored(ctx, id, &article.guid)? {
+            return Ok(false);
+        }
     }
-    Ok(!titles_stored(ctx, feed, articles)?)
+    let read_before = ctx
+        .conn
+        .prepare_cached("SELECT 1 FROM feed_items WHERE feed_id = ?")?
+        .exists([id])?;
+    Ok(read_before && !titles_stored(ctx, feed, articles)?)
 }
 
 /// Whether the feed already holds an item titled like one of these: the same releases under new
@@ -374,15 +452,10 @@ pub fn plan_hunt(ctx: &Context<'_>) -> Result<HuntInfo> {
         let Some(show) = shows.iter().find(|show| show.id == Some(*show_id)) else {
             continue;
         };
-        let chosen: Vec<&Feed> = match has_own_feed(show.feed_state, show.feed_id) {
-            Some(own) => all_feeds
-                .iter()
-                .filter(|feed| feed.id == Some(own))
-                .collect(),
-            None => all_feeds.iter().collect(),
-        };
-        for feed in chosen {
-            if !wanted.contains(&feed) {
+        let fixed = has_own_feed(show.feed_state, show.feed_id);
+        let profile = crate::profiles::for_show(ctx, show.id)?;
+        for feed in &all_feeds {
+            if profile.reads(feed_id(feed), fixed) && !wanted.contains(&feed) {
                 wanted.push(feed);
             }
         }
@@ -398,8 +471,8 @@ pub fn plan_hunt(ctx: &Context<'_>) -> Result<HuntInfo> {
     let due: Vec<FeedRef> = wanted
         .iter()
         .filter(|feed| due_at(feed) <= ctx.now)
-        .map(|feed| FeedRef::from(*feed))
-        .collect();
+        .map(|feed| planned(ctx, feed))
+        .collect::<Result<_>>()?;
     let wait_seconds = if due.is_empty() {
         wanted
             .iter()

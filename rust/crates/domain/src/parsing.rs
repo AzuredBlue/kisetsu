@@ -60,6 +60,22 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// Whether the text has a `first` character directly followed by a `second` one. The patterns
+/// that need such a pair are not worth running on a title without it.
+fn has_pair(
+    text: &str,
+    mut first: impl FnMut(char) -> bool,
+    second: impl Fn(char) -> bool,
+) -> bool {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if first(c) && chars.peek().is_some_and(|&next| second(next)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The fuzzy score from which a release's name is taken for a show's.
 pub const FUZZY_MATCH_THRESHOLD: f64 = 85.0;
 /// The lowest resolution a release may name to be downloaded, unless the user picks another.
@@ -136,6 +152,8 @@ const NON_GROUP_TAGS: &[&str] = &[
     "8bit",
     "multi",
 ];
+/// The letters and digits the tags in `QUALITY_TAGS` and `TRAILING_TAG` start with.
+const TAG_STARTS: &str = "124578abcdefhmnoprtuvwx";
 /// Widths of a frame and the lines a full frame that wide has.
 const LINES_BY_WIDTH: &[(i64, i64)] = &[(3840, 2160), (1920, 1080), (1280, 720)];
 /// Which of `RANGE_REGEXES` finds a range in brackets.
@@ -157,7 +175,6 @@ regexes! {
     /// Only letters and numbers make up a name. The "△" of "Yuru Camp△" and the accents or vowel
     /// marks that follow a letter as characters of their own separate words instead.
     NOT_WORD = r"[^\p{L}\p{N}\s]", Sensitive;
-    SPACES = r"\s+", Sensitive;
     GROUP_AT_START = r"^\[(.*?)\]", Sensitive;
     /// A scene group ends the name ("...H.264-VARYG.mkv"); a hyphen earlier belongs to the title
     /// or to "WEB-DL".
@@ -206,7 +223,7 @@ regexes! {
     AUDIO_CHANNELS = r"\b(?:DDP?|EAC-?3|AC3|AAC|FLAC|OPUS|DTS(?:-HD)?|TrueHD|PCM|DD\+?|Dolby|Atmos)?\s*(?:[1-7]\.[0-2]|2\.0|5\.1|7\.1)\b", Insensitive;
     FRAME_RATE = r"\b[0-9０-９]+(?:\.[0-9０-９]+)?\s*fps\b", Insensitive;
     BIT_DEPTH = r"\b[0-9０-９]{1,2}\s*-?\s*bits?\b", Insensitive;
-    QUALITY_TAGS = r"\b(?:2160p|1080p|1080i|720p|576p|540p|480p|4k|8k|UHD|FHD|HD|WEB-?DL|WEBRip|BDRip|BluRay|BD|HDTV|DVD(?:Rip)?|REMUX|Dual-Audio|Multi-Audio|Multi-Subs?|MultiSub|Uncensored|Batch|Complete)\b", Insensitive;
+    QUALITY_TAGS = r"\b(?:2160p|1080p|1080i|720p|576p|540p|480p|4k|8k|UHD|FHD|HD|WEB-?DL|WEBRip|BDRip|BluRay|BD|HDTV|DVD(?:Rip)?|REMUX|Dual-Audio|Multi-Audio|Multi-Subs?|MultiSub|Uncensored|Batch|Complete)\b", Insensitive starting TAG_STARTS;
     DUAL_NUMBERING = r"-\s*([0-9０-９]{1,4})\s*\(\s*S([0-9０-９]{1,2})E([0-9０-９]{1,4})\s*\)", Insensitive;
     SEASON_EPISODE = r"\bS([0-9０-９]{1,2})\s*[-_.]?\s*E([0-9０-９]{1,4})\b", Insensitive;
     SEASON_DASH_EPISODE = r"\b(?:S|Season\s*)([0-9０-９]{1,2})\s*-\s*([0-9０-９]{1,4})\b", Insensitive;
@@ -215,7 +232,7 @@ regexes! {
     TRAILING_TAG = concat!(
         r"\b(?:2160p|1080p|1080i|720p|576p|540p|480p|4k|8k|UHD|FHD|HD|WEB-?DL|WEBRip|BDRip|BluRay|BD|HDTV|DVD(?:Rip)?|REMUX|AVC|HEVC|x264|x265|H\.?264|H\.?265|AV1|VP9|AAC|FLAC|OPUS|DDP?|EAC3|AC3|TrueHD|PCM|Dual-Audio|Multi-Audio|Multi-Subs?|MultiSub|DUAL|NF|CR|AMZN|HIDIVE|BILI|REPACK[0-9０-９]?|PROPER|Uncensored|Batch|Complete)\b",
         r"[\s\-_|/:\(\[\{.]*$",
-    ), Insensitive;
+    ), Insensitive starting TAG_STARTS;
     TRAILING_SEPARATORS = r"[\s\-_|/:\(\[\{.]+$", Sensitive;
     LEADING_SEPARATORS = r"^[\s\-_|/:\)\]\}\.]+", Sensitive;
     RESOLUTION = r"\b(2160|1080|720|576|540|480|360)p\b|\b(4k)\b", Insensitive;
@@ -289,6 +306,8 @@ pub struct ParsedRelease {
     pub season: Option<i64>,
     pub release_group: Option<String>,
     pub version: i64,
+    /// `is_batch` of the raw title.
+    pub batch: bool,
 }
 
 /// What `match_release_to_show` and `match_parsed` take besides the title and the aliases.
@@ -367,12 +386,31 @@ pub fn normalize_title(title: &str) -> String {
             .map_or(numeral, |&(_, number)| number)
             .to_owned()
     });
-    let text = ORDINAL_SEASON.replace_all(&text, "season $1");
+    let text = if text.contains("season") {
+        ORDINAL_SEASON.replace_all(&text, "season $1")
+    } else {
+        text
+    };
     let text = SHORT_SEASON.replace_all(&text, "season $1");
+    if text.is_ascii() {
+        return single_spaced(&text.replace(|c: char| !c.is_ascii_alphanumeric(), " "));
+    }
     let text = PUNCTUATION.replace_all(&text, " ");
     let text = TIMES.replace_all(&text, " x ");
     let text = NOT_WORD.replace_all(&text, " ");
-    SPACES.replace_all(&text, " ").trim().to_owned()
+    single_spaced(&text)
+}
+
+/// The words of the text with one space between them.
+fn single_spaced(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 fn is_non_group_tag(text: &str) -> bool {
@@ -470,8 +508,30 @@ pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
         }
     }
 
+    // Some releases append an alternate title after the scene group.
+    // Match the outer pair, since an alternate title can contain a year
+    // or another parenthesized subtitle of its own.
+    let mut scene_title = raw_title.trim_end();
+    if scene_title.ends_with(')') {
+        let mut depth = 0;
+        for (i, ch) in scene_title.char_indices().rev() {
+            match ch {
+                ')' => depth += 1,
+                '(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(prefix) = scene_title[..i].strip_suffix(' ') {
+                            scene_title = prefix;
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     if let Some(candidate) = SCENE_GROUP
-        .find(raw_title)
+        .find(scene_title)
         .filter(|m| {
             let prefix = &raw_title[..m.start()];
             QUALITY_TAGS.is_match(prefix)
@@ -506,11 +566,27 @@ pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether `VERSION_TAG` can match: a "v" with no letter before it, then a digit, a
+/// space or an "e".
+fn has_version_mark(raw_title: &str) -> bool {
+    let mut in_word = false;
+    has_pair(
+        raw_title,
+        |c| {
+            let starts = matches!(c, 'v' | 'V') && !in_word;
+            in_word = c.is_ascii_alphabetic() || c == '_';
+            starts
+        },
+        |next| is_digit(next) || next.is_whitespace() || matches!(next, 'e' | 'E'),
+    )
+}
+
 /// The release's version: "v2", "[v3]", "ver. 2", or a REPACK or PROPER (2, or one more than the
 /// REPACK's number); 1 when it names none.
 pub fn extract_release_version(raw_title: &str) -> i64 {
-    if let Some(value) = VERSION_TAG
-        .find(raw_title)
+    if let Some(value) = has_version_mark(raw_title)
+        .then(|| VERSION_TAG.find(raw_title))
+        .flatten()
         .and_then(|found| (1..=3).find_map(|index| found.group(index)))
     {
         return number(value);
@@ -529,9 +605,16 @@ pub fn extract_release_version(raw_title: &str) -> i64 {
 /// A double release ("- 01-02") reads as its first episode; `episode_pair` gives the second.
 /// The name is empty when nothing before the episode names the show, as in "[Group] [Show] - 01".
 pub fn parse_release_title(raw_title: &str) -> ParsedRelease {
-    if episode_pair(raw_title).is_some() {
-        let mut parsed = parse_release_title(&first_of_pair(raw_title));
+    let named_batch = BATCH_REGEX.is_match(raw_title);
+    let range = if named_batch {
+        None
+    } else {
+        range_match(raw_title)
+    };
+    if let Some(pair) = range.as_ref().filter(|(_, _, span)| is_pair(*span)) {
+        let mut parsed = parse_release_title(&first_of_pair(raw_title, pair));
         parsed.raw_title = raw_title.to_owned();
+        parsed.batch = false;
         return parsed;
     }
 
@@ -541,11 +624,22 @@ pub fn parse_release_title(raw_title: &str) -> ParsedRelease {
     if let Some(group) = &release_group {
         cleaned = remove_group(&cleaned, group);
     }
-    let cleaned = VERSION_REGEX.replace_all(&cleaned, "$1");
+    let cleaned = if has_pair(&cleaned, is_digit, |next| matches!(next, 'v' | 'V')) {
+        VERSION_REGEX.replace_all(&cleaned, "$1")
+    } else {
+        Cow::Borrowed(&*cleaned)
+    };
     let cleaned = VIDEO_EXTENSION.replace_all(&cleaned, "").trim().to_owned();
-    let cleaned = AUDIO_CHANNELS.replace_all(&cleaned, " ");
-    let cleaned = FRAME_RATE.replace_all(&cleaned, " ");
-    let cleaned = BIT_DEPTH.replace_all(&cleaned, " ");
+    let mut cleaned = Cow::Borrowed(cleaned.as_str());
+    for (pattern, mark) in [
+        (&AUDIO_CHANNELS, has_channel_count as fn(&str) -> bool),
+        (&FRAME_RATE, |text| has_letters(text, b"fp")),
+        (&BIT_DEPTH, |text| has_letters(text, b"bit")),
+    ] {
+        if mark(&cleaned) {
+            cleaned = Cow::Owned(pattern.replace_all(&cleaned, " ").into_owned());
+        }
+    }
     let cleaned = QUALITY_TAGS.replace_all(&cleaned, " ");
 
     let primary_segment = cleaned
@@ -557,14 +651,16 @@ pub fn parse_release_title(raw_title: &str) -> ParsedRelease {
     let mut title = BRACKETED.replace_all(title_candidate, "").into_owned();
     title = YEAR.replace_all(&title, "").into_owned();
     for _ in 0..5 {
-        title = TRAILING_TAG.replace_all(&title, "").trim().to_owned();
-        title = TRAILING_SEPARATORS
-            .replace_all(&title, "")
-            .trim()
-            .to_owned();
+        let shorter = TRAILING_TAG.replace_all(&title, "");
+        let shorter = TRAILING_SEPARATORS.replace_all(shorter.trim(), "");
+        let shorter = shorter.trim();
+        if shorter.len() == title.len() {
+            break;
+        }
+        title = shorter.to_owned();
     }
     title = LEADING_SEPARATORS.replace_all(&title, "").trim().to_owned();
-    title = SPACES.replace_all(&title, " ").trim().to_owned();
+    title = single_spaced(&title);
 
     ParsedRelease {
         raw_title: raw_title.to_owned(),
@@ -573,7 +669,23 @@ pub fn parse_release_title(raw_title: &str) -> ParsedRelease {
         season,
         release_group,
         version,
+        batch: named_batch || range.is_some(),
     }
+}
+
+/// Whether the text has a channel count as `AUDIO_CHANNELS` reads it ("5.1").
+fn has_channel_count(text: &str) -> bool {
+    text.as_bytes()
+        .windows(3)
+        .any(|part| matches!(part, [b'1'..=b'7', b'.', b'0'..=b'2']))
+}
+
+/// Whether the text has the ASCII letters in either case. A pattern's "k" and "s" also match
+/// letters outside ASCII, so they cannot be among them.
+fn has_letters(text: &str, letters: &[u8]) -> bool {
+    text.as_bytes()
+        .windows(letters.len())
+        .any(|part| part.eq_ignore_ascii_case(letters))
 }
 
 /// The title without the group's tags: "[Group]" at the start or anywhere, and a "-Group" that
@@ -657,12 +769,14 @@ fn episode_and_season(segment: &str) -> (&str, Option<i64>, Option<i64>) {
             group_number(&found, 1),
         );
     }
+    let numbered = first_number(segment);
     if let Some(found) = EPISODE_NUMBER
-        .find_iter(segment)
-        .filter(|found| is_episode_number(segment, found))
+        .find_iter(&segment[numbered..])
+        .filter(|found| is_episode_number(&segment[..numbered + found.start()], found))
         .last()
     {
-        return (before(&found), found.name("num").map(number), None);
+        let name = segment[..numbered + found.start()].trim();
+        return (name, found.name("num").map(number), None);
     }
     let season = SEASON_ONLY
         .find(segment)
@@ -671,9 +785,26 @@ fn episode_and_season(segment: &str) -> (&str, Option<i64>, Option<i64>) {
     (segment, None, season)
 }
 
-/// Whether a standalone number in the segment is an episode's: not a year, and not the number of
-/// a season, part or volume.
-fn is_episode_number(segment: &str, found: &Match<'_>) -> bool {
+/// Where a search for `EPISODE_NUMBER` can start: at what leads up to the first digit that follows
+/// a separator or an episode mark.
+fn first_number(segment: &str) -> usize {
+    let leads_up = |c: char| c.is_whitespace() || matches!(c, '-' | '#' | 'e' | 'E' | 'p' | 'P');
+    let mut leading = None;
+    for (index, c) in segment.char_indices() {
+        if leads_up(c) {
+            leading.get_or_insert(index);
+        } else if let Some(start) = leading.filter(|_| is_digit(c)) {
+            return start;
+        } else {
+            leading = None;
+        }
+    }
+    segment.len()
+}
+
+/// Whether a standalone number after the text `before` is an episode's: not a year, and not the
+/// number of a season, part or volume.
+fn is_episode_number(before: &str, found: &Match<'_>) -> bool {
     let whole = found.as_str();
     // An episode title or a language tag may follow the number only when " - " sets it apart.
     if found.name("more").is_some() && !found.name("pre").unwrap_or_default().contains('-') {
@@ -688,7 +819,7 @@ fn is_episode_number(segment: &str, found: &Match<'_>) -> bool {
         return false;
     }
     // "Season 2", "Part 6" and "Volume 1" number something bigger than an episode.
-    whole.contains('-') || !COUNTS_SOMETHING_ELSE.is_match(&segment[..found.start()])
+    whole.contains('-') || !COUNTS_SOMETHING_ELSE.is_match(before)
 }
 
 /// The best fuzzy score of the title against the aliases, from 0 to 100, with the alias that gave
@@ -711,44 +842,77 @@ pub fn calculate_match_score(
             &prepared_here
         }
     };
-    normalized_match_score(&normalize_title(parsed_title), prepared)
+    let (score, alias) = ReleaseName::new(parsed_title).best_score(prepared);
+    (score, alias.cloned())
 }
 
-pub(crate) fn normalized_match_score(
-    norm_parsed: &str,
-    prepared: &[(String, String)],
-) -> (f64, Option<String>) {
-    let tokens: Vec<&str> = norm_parsed
-        .split_whitespace()
-        .filter(|word| !STOPWORDS.contains(word))
-        .collect();
-    if tokens.is_empty() {
-        return (0.0, None);
-    }
-    let named = meaningful_words(norm_parsed);
-    // One short word is compared whole, so it cannot match a longer name that contains it.
-    let short = matches!(tokens.as_slice(), [only] if only.chars().count() < 5);
+/// A release's normalized name, ready to be scored against the names of many shows.
+pub(crate) struct ReleaseName {
+    normalized: String,
+    /// Its `meaningful_words`.
+    named: Vec<String>,
+    /// Whether it has a word that is no stopword.
+    says_something: bool,
+    /// One short word is compared whole, so it cannot match a longer name that contains it.
+    short: bool,
+}
 
-    let mut best_score = 0.0;
-    let mut best_alias = None;
-    for (alias, norm_alias) in prepared {
-        if norm_parsed == norm_alias {
-            return (100.0, Some(alias.clone()));
-        }
-        if named.is_disjoint(&meaningful_words(norm_alias)) {
-            continue;
-        }
-        let score = if short {
-            fuzz::token_sort_ratio(norm_parsed, norm_alias)
-        } else {
-            fuzz::token_set_ratio(norm_parsed, norm_alias)
-        };
-        if score > best_score {
-            best_score = score;
-            best_alias = Some(alias);
+impl ReleaseName {
+    pub(crate) fn new(title: &str) -> Self {
+        let normalized = normalize_title(title);
+        let tokens: Vec<&str> = normalized
+            .split_whitespace()
+            .filter(|word| !STOPWORDS.contains(word))
+            .collect();
+        Self {
+            named: meaningful_words(&normalized)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            says_something: !tokens.is_empty(),
+            short: matches!(tokens.as_slice(), [only] if only.chars().count() < 5),
+            normalized,
         }
     }
-    (best_score, best_alias.cloned())
+
+    /// The best score against the prepared aliases, with the alias that gave it.
+    pub(crate) fn best_score<'p>(
+        &self,
+        prepared: &'p [(String, String)],
+    ) -> (f64, Option<&'p String>) {
+        let mut best = (0.0, None);
+        if !self.says_something {
+            return best;
+        }
+        for (alias, norm_alias) in prepared {
+            if self.normalized == *norm_alias {
+                return (100.0, Some(alias));
+            }
+            if !self.shares_a_word(norm_alias) {
+                continue;
+            }
+            let score = if self.short {
+                fuzz::token_sort_ratio(&self.normalized, norm_alias)
+            } else {
+                fuzz::token_set_ratio(&self.normalized, norm_alias)
+            };
+            if score > best.0 {
+                best = (score, Some(alias));
+            }
+        }
+        best
+    }
+
+    /// Whether one of its `meaningful_words` is one of the alias's too.
+    fn shares_a_word(&self, norm_alias: &str) -> bool {
+        let mut previous = "";
+        norm_alias.split_whitespace().any(|word| {
+            let shared = self.named.iter().any(|named| named == word)
+                && !(is_number(word) && SEASON_WORDS.contains(&previous));
+            previous = word;
+            shared
+        })
+    }
 }
 
 /// The lines a release says it has ("720p" is 720, "4K" is 2160, "1280x720" is 720), or None when
@@ -768,9 +932,36 @@ pub fn release_resolution(raw_title: &str) -> Option<i64> {
     Some(height.max(full_frame))
 }
 
+/// Whether any of `RANGE_REGEXES` can match: a number, a sign that joins two, and another number,
+/// each set apart by spaces at most, and an "E" or "EP" before the second.
+fn has_range_mark(raw_title: &str) -> bool {
+    let mut after_number = false;
+    for (index, c) in raw_title.char_indices() {
+        if is_digit(c) {
+            after_number = true;
+        } else if after_number && matches!(c, '-' | '~' | '+' | '&') {
+            let rest = raw_title[index + 1..].trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, 'e' | 'E' | 'p' | 'P')
+            });
+            if rest.starts_with(is_digit) {
+                return true;
+            }
+            after_number = false;
+        } else if !c.is_whitespace() {
+            after_number = false;
+        }
+    }
+    false
+}
+
+type RangeMatch<'h> = (usize, Match<'h>, (i64, i64));
+
 /// The first range among `RANGE_REGEXES`, in their order, with the index of the regex that found
 /// it and its first and last episode. "(2019-2021)" dates a release and is no range.
-fn range_match(raw_title: &str) -> Option<(usize, Match<'_>, (i64, i64))> {
+fn range_match(raw_title: &str) -> Option<RangeMatch<'_>> {
+    if !has_range_mark(raw_title) {
+        return None;
+    }
     RANGE_REGEXES.iter().enumerate().find_map(|(index, regex)| {
         regex.find_iter(raw_title).find_map(|found| {
             let first = number(found.group(1)?);
@@ -795,16 +986,17 @@ pub fn episode_pair(raw_title: &str) -> Option<(i64, i64)> {
     if BATCH_REGEX.is_match(raw_title) {
         return None;
     }
-    batch_range(raw_title).filter(|&(first, last)| last == first + 1)
+    batch_range(raw_title).filter(|&span| is_pair(span))
+}
+
+fn is_pair((first, last): (i64, i64)) -> bool {
+    last == first + 1
 }
 
 /// A double release's title with its range cut down to the first episode, so it reads like a
 /// single one's.
-fn first_of_pair(raw_title: &str) -> String {
-    let Some((index, found, _)) = range_match(raw_title) else {
-        return raw_title.to_owned();
-    };
-    if index == BRACKETED_RANGE {
+fn first_of_pair(raw_title: &str, (index, found, _): &RangeMatch<'_>) -> String {
+    if *index == BRACKETED_RANGE {
         return format!(
             "{} - {} {}",
             &raw_title[..found.start()],
@@ -919,8 +1111,7 @@ pub fn season_conflict(raw_title: &str, aliases: &[impl AsRef<str>]) -> bool {
 /// Whether a release holds a run of episodes in one torrent. A double episode (`episode_pair`) is
 /// not one.
 pub fn is_batch(raw_title: &str) -> bool {
-    BATCH_REGEX.is_match(raw_title)
-        || batch_range(raw_title).is_some_and(|(first, last)| last != first + 1)
+    BATCH_REGEX.is_match(raw_title) || batch_range(raw_title).is_some_and(|span| !is_pair(span))
 }
 
 /// The title without its batch markers and episode range, so it can be matched to a show like a
@@ -930,7 +1121,7 @@ pub fn strip_batch(raw_title: &str) -> String {
     for regex in RANGE_REGEXES.iter() {
         text = regex.replace_all(&text, " ").into_owned();
     }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    single_spaced(&text)
 }
 
 /// How well a release fits the preferred quality, lower is better: the preferred resolution
@@ -1111,15 +1302,38 @@ pub fn match_parsed<'a>(
     pattern: Option<&Regex>,
     options: &MatchOptions<'_>,
 ) -> (bool, f64, Cow<'a, str>) {
-    let raw_title = release.raw_title.as_str();
-    let unchanged = || Cow::Borrowed(release.title.as_str());
-    if !is_valid_release(raw_title, options.min_resolution) {
-        return (false, 0.0, unchanged());
-    }
-
     let requirement = (!options.ignore_arc_marker)
         .then(|| alias_arc_requirement(aliases))
         .flatten();
+    let prepared_here;
+    let prepared = match options.prepared_aliases {
+        Some(prepared) => prepared,
+        None => {
+            prepared_here = prepare_aliases(aliases);
+            &prepared_here
+        }
+    };
+    let search = || pattern.and_then(|regex| regex.find(&release.raw_title));
+    match_prepared(release, prepared, requirement.as_deref(), search, options)
+}
+
+/// `match_parsed` with what it reads off the aliases at hand: their prepared forms and the arc
+/// marker to insist on. `search` looks for the show's pattern in the raw title.
+pub(crate) fn match_prepared<'a>(
+    release: &'a ParsedRelease,
+    prepared: &[(String, String)],
+    requirement: Option<&str>,
+    search: impl FnOnce() -> Option<Match<'a>>,
+    options: &MatchOptions<'_>,
+) -> (bool, f64, Cow<'a, str>) {
+    let raw_title = release.raw_title.as_str();
+    let unchanged = || Cow::Borrowed(release.title.as_str());
+    if release.batch
+        || release_resolution(raw_title).is_some_and(|lines| lines < options.min_resolution)
+    {
+        return (false, 0.0, unchanged());
+    }
+
     if requirement.is_some_and(|requirement| {
         let arc = release_arc_qualifier(raw_title);
         // Some first cours also have an official season-only alias. Require
@@ -1129,19 +1343,16 @@ pub fn match_parsed<'a>(
             && let Some(season) = release.season
         {
             let name = normalize_title(&format!("{} season {season}", release.title));
-            if aliases
-                .iter()
-                .any(|alias| normalize_alias(alias.as_ref()) == name)
-            {
+            if prepared.iter().any(|(_, alias)| *alias == name) {
                 return false;
             }
         }
-        !arc_is_compatible(&requirement, arc.as_deref())
+        !arc_is_compatible(requirement, arc.as_deref())
     }) {
         return (false, 0.0, unchanged());
     }
 
-    if let Some(found) = pattern.and_then(|regex| regex.find(raw_title)) {
+    if let Some(found) = search() {
         let token = found.first_group().unwrap_or_else(|| found.as_str()).trim();
         let name = if token.is_empty() {
             release.title.as_str()
@@ -1155,7 +1366,7 @@ pub fn match_parsed<'a>(
     if !options.allow_fuzzy {
         return (false, 0.0, unchanged());
     }
-    let (score, _) = calculate_match_score(&release.title, aliases, options.prepared_aliases);
+    let (score, _) = ReleaseName::new(&release.title).best_score(prepared);
     let is_match = score >= options.threshold;
     let name = if is_match {
         season_kept_in_name(raw_title, &release.title).map_or_else(unchanged, Cow::Owned)
@@ -1203,6 +1414,19 @@ mod tests {
         assert_eq!(media_tags("English Class - 12 [1080p].mkv").language, "");
         let scene = "Show.S06E03.The.Desert-Born.Outlaws.1080p.WEB-DL.DUAL.DDP5.1.H.264-VARYG.mkv";
         assert_eq!(extract_release_group_tag(scene).as_deref(), Some("VARYG"));
+        assert_eq!(
+            extract_release_group_tag(
+                "Show S01E12 1080p AMZN WEB-DL DDP2.0 H.264-VARYG (Alternate title, Uncensored)"
+            )
+            .as_deref(),
+            Some("VARYG")
+        );
+        assert_eq!(
+            extract_release_group_tag(
+                "Ranma 1-2 2024 S03E04 1080p NF WEB-DL DUAL H.264-VARYG (Ranma 1/2 (2024) 3rd Season, Dual-Audio, Multi-Subs)"
+            ).as_deref(),
+            Some("VARYG")
+        );
         assert_eq!(
             extract_release_group_tag("Show.S06E03.The.Desert-Born.Outlaws.1080p.WEB-DL.mkv"),
             None

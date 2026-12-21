@@ -14,7 +14,7 @@ import { ConfirmFrame, showModal } from './Modal.js';
 import { toast } from './Toast.js';
 
 const TAGS = {
-  testing: ['pill-info', 'No release found yet. The feeds are tried by priority.'],
+  testing: ['pill-info', 'No release found yet. Checking for matching releases.'],
   waiting: ['pill-info', 'Aired, but no release has turned up yet. It is grabbed as soon as a feed carries it.'],
   paused: ['pill-idle', 'Downloads are paused for this show.'],
 };
@@ -59,7 +59,7 @@ export function newestAired(show, now) {
 
 function summarize(show, now) {
   if (show.status === 'completed') {
-    return { ep: show.progress.total ? `${show.progress.total} eps` : '', info: 'Completed', tone: 'muted', at: null };
+    return { ep: show.progress.total ? plural(show.progress.total, 'episode') : '', info: '', tone: '', at: null };
   }
   // AniList's next airing moves on as soon as an episode airs, so the newest aired one that is not on disk yet is
   // still the one being looked for.
@@ -140,6 +140,42 @@ export function Problems({ show }) {
     ${failed ? html`<span class="bad" title=${`${plural(failed, 'episode')} could not be downloaded. Open the show to see why.`}>${failed} failed</span>` : null}
     ${missed ? html`<span class="warn" title=${`${plural(missed, 'aired episode')} not found in any feed.`}>${missed} missed</span>` : null}
   </div>`;
+}
+
+// "NF, Dual" as "NF and Dual".
+const words = (value, last) => {
+  const terms = (value || '').split(',').map(term => term.trim()).filter(Boolean);
+  return terms.length > 1 ? `${terms.slice(0, -1).join(', ')} ${last} ${terms[terms.length - 1]}` : terms[0] || '';
+};
+export const ruleGroups = (rule) => words(rule.release_group, 'or') || 'Any group';
+
+// One rule: its group, then what a title must and must not have. `mark` is its number, or the lock on the one in use.
+export function Rule({ mark, name, note, rule, children }) {
+  const include = rule && words(rule.include, 'and');
+  const any = rule && words(rule.include_any, 'or');
+  const exclude = rule && words(rule.exclude, 'or');
+  return html`<li class="show-rule">
+    ${mark ? html`<span class="rule-mark">${mark}</span>` : null}
+    <div class="rule-text"><b>${name}</b>${note ? html`<span>${note}</span>` : null}</div>
+    ${children}
+    ${include || any || exclude || (rule && rule.trusted) ? html`<dl>
+      ${include ? html`<dt>With</dt><dd>${include}</dd>` : null}
+      ${any ? html`<dt>With any of</dt><dd>${any}</dd>` : null}
+      ${exclude ? html`<dt>Without</dt><dd>${exclude}</dd>` : null}
+      ${rule.trusted ? html`<dt>Only</dt><dd>trusted releases</dd>` : null}
+    </dl>` : null}
+  </li>`;
+}
+
+// A profile's rules in the order they are tried. With several `feeds` a rule names its own, or the title does when all share one.
+export function RuleList({ profile, feeds }) {
+  const { rules } = profile;
+  const many = rules.length > 1;
+  const from = (rule) => (!feeds || feeds.length < 2 ? null : rule.feed ? feeds.find(f => f.id === rule.feed)?.name || 'Missing feed' : 'Any feed');
+  const shared = many && rules.every(rule => rule.feed === rules[0].feed) ? from(rules[0]) : null;
+  return html`${many ? html`<p class="rules-title">Takes the first rule that fits${shared ? html`<span class="muted">from ${rules[0].feed ? shared : 'any feed'}</span>` : null}</p>` : null}
+    ${many ? html`<p class="field-hint">A later rule waits up to five minutes for a release that fits an earlier one.</p>` : null}
+    <ol class="show-rules">${rules.map((rule, i) => html`<${Rule} key=${i} mark=${many ? i + 1 : null} name=${ruleGroups(rule)} note=${shared ? null : from(rule)} rule=${rule} />`)}</ol>`;
 }
 
 export async function togglePause(show) {
@@ -237,7 +273,7 @@ function RowActions({ show }) {
   </div>`;
 }
 
-const feedName = (show) => (show.feed ? show.feed.name : 'Auto-discover');
+const feedName = (show) => (show.feed ? show.feed.name : 'No feed yet');
 
 // The poster's own bottom edge colours what it sits on; AniList's cover colour stands in for the title until
 // the edge is read, or when the edge is too grey to give it a hue. A component using it calls useEdges(), with the

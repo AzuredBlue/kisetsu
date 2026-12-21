@@ -95,8 +95,8 @@ pub struct SearchRecord {
 /// In-memory state that outlives a single job. Everything here can be rebuilt from the database.
 #[derive(Debug, Default)]
 pub struct Caches {
-    /// The `(feed id, guid)` of every stored feed item.
-    pub known_items: Option<HashSet<(i64, String)>>,
+    /// Last automatic release decisions per show, so polling doesn't repeat log lines.
+    pub release_decisions: HashMap<i64, HashSet<(i64, i64, String)>>,
     pub matchers: Option<Arc<MatcherSet>>,
     /// Settle passes in which a tracked torrent was missing from qBittorrent, by hash.
     pub absent: HashMap<String, u32>,

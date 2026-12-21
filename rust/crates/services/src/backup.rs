@@ -26,7 +26,7 @@ use kisetsu_db::schema::{
 use kisetsu_db::store;
 use kisetsu_domain::patterns::compress_home_path;
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -42,11 +42,14 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 
 /// Every table, parents before the tables that refer to them.
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 14] = [
     "settings",
     "app_state",
     "feeds",
     "shows",
+    "profiles",
+    "show_profiles",
+    "release_locks",
     "dismissed_shows",
     "episodes",
     "feed_items",
@@ -346,6 +349,10 @@ fn checked_summary(db_path: &Path) -> std::result::Result<Summary, BackupError> 
         return Err(BackupError::NotABackup);
     }
     read_every_row(&conn).map_err(unreadable)?;
+    let mut caches = Caches::default();
+    Context::new(&conn, Timestamp::UNIX_EPOCH, &mut caches)
+        .and_then(|ctx| crate::profiles::list(&ctx))
+        .map_err(unreadable)?;
     summary(&conn).map_err(unreadable)
 }
 
@@ -405,7 +412,10 @@ pub fn preview(ctx: &Context<'_>, staged: &Staged) -> Result<Preview> {
 
 /// Saves what is about to be replaced as a backup beside the database, so a wrong restore can be
 /// restored away.
-fn safety_copy(ctx: &Context<'_>) -> std::result::Result<Option<PathBuf>, BackupError> {
+pub(crate) fn safety_copy(
+    ctx: &Context<'_>,
+    operation: &str,
+) -> std::result::Result<Option<PathBuf>, BackupError> {
     let Some(path) = ctx
         .conn
         .path()
@@ -419,7 +429,7 @@ fn safety_copy(ctx: &Context<'_>) -> std::result::Result<Option<PathBuf>, Backup
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let stamp = ctx.now.strftime("%Y%m%dT%H%M%SZ");
-    let target = path.with_file_name(format!("{name}.pre-restore.{stamp}.zip"));
+    let target = path.with_file_name(format!("{name}.pre-{operation}.{stamp}.zip"));
     write_backup(ctx, &target, None)?;
     Ok(Some(target))
 }
@@ -432,7 +442,7 @@ pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result
         String::new()
     };
     let source = store::connect(&staged.db_path).map_err(restore_failed)?;
-    let saved = safety_copy(ctx).map_err(restore_failed)?;
+    let saved = safety_copy(ctx, "restore").map_err(restore_failed)?;
     ctx.conn
         .execute_batch("SAVEPOINT restore")
         .map_err(restore_failed)?;
@@ -453,6 +463,9 @@ pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result
     }
     ctx.checkpoint().map_err(restore_failed)?;
     *ctx.caches = Caches::default();
+    if let Err(error) = crate::profiles::ensure_default(ctx) {
+        warn!("Could not set up the default profile: {error}");
+    }
     ctx.emit(&["*"]);
     let home = std::env::home_dir().unwrap_or_default();
     let saved_as =
@@ -588,6 +601,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("x.zip");
         std::fs::write(&file, b"not a zip").unwrap();
+        assert!(matches!(
+            unpack(&file, dir.path()),
+            Err(BackupError::NotABackup)
+        ));
+        let conn = open_in_memory().unwrap();
+        conn.execute(
+            r#"INSERT INTO profiles(name,resolution,rules) VALUES('A',0,'[{"unknown":1}]')"#,
+            [],
+        )
+        .unwrap();
+        let mut caches = Caches::default();
+        let ctx = Context::new(&conn, START, &mut caches).unwrap();
+        write_backup(&ctx, &file, None).unwrap();
         assert!(matches!(
             unpack(&file, dir.path()),
             Err(BackupError::NotABackup)

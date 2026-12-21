@@ -8,6 +8,7 @@ import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
 import { newestAired, ShowCard, ShowRow } from '../components/ShowSummary.js';
 import { NeedsAttention } from '../components/Attention.js';
+import { FeedMergeOffer } from '../components/FeedMerge.js';
 import { PendingFirstDownloads } from '../components/FirstDownloads.js';
 import { EmptyState } from '../components/EmptyState.js';
 
@@ -120,11 +121,12 @@ export function Shows() {
       <${Icon} name="search" small />
       <input ref=${filter} class="field" type="search" placeholder="Filter shows" aria-label="Filter shows" title="Press / to filter" value=${query} onInput=${(e) => search(e.target.value)} onKeyDown=${onFilterKey} />
     </div>
-    <button type="button" class="btn sm primary" onClick=${() => go('add')} aria-label="Add show" title="Add a show from your AniList list and pick the feed to download it from"><${Icon} name="plus" small /><span>Add show</span></button>
+    <button type="button" class="btn sm primary" onClick=${() => go('add')} aria-label="Add show" title="Add a show from your AniList list"><${Icon} name="plus" small /><span>Add show</span></button>
     <${Seg} small icons label="View" value=${view} onChange=${changeView} options=${[['grid', 'Grid view', 'grid', 'Poster grid'], ['list', 'List view', 'list', 'Compact list']]} />
   </div>`;
   return html`<div class="page full">
     <${FirstDownloads} />
+    <${FeedMergeOffer} />
     <${NeedsAttention} />
     <${Section} title="Releasing" tone="" count=${groups.releasing.length} list=${groups.releasing} view=${view} swap=${swap} empty=${filtering ? html`<${EmptyState} title=${`No releasing show matches "${query.trim()}"`} />` : html`<${EmptyState} title="Nothing airing right now" hint="Shows on your AniList Watching list that air this season appear here after a sync. Use Add show for anything else." />`} tools=${tools} />
     ${groups.completed.length ? html`<${Section} title="Completed" tone="done" count=${groups.completed.length} list=${groups.completed} view=${view} swap=${swap} />` : null}

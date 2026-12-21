@@ -1,3 +1,4 @@
+import { searchFeedback } from '../searchFeedback.js';
 // The top of the Shows page: the episodes that need a look across every show.
 import { html, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
@@ -38,7 +39,8 @@ export function NeedsAttention() {
     setPending(key);
     try {
       const body = await request();
-      toast((body && body.message) || (body && body.found !== undefined ? (body.found ? `Found ${body.found} release${body.found === 1 ? '' : 's'}.` : body.missing === 0 ? 'No episode is missing, so there was nothing to search for.' : 'Nothing older was found.') : 'Done.'), 'success');
+      if (body?.found !== undefined) searchFeedback(body);
+      else toast(body?.message || 'Done.', 'success');
     } catch (err) { toast(err.message, err.status === 400 || err.status === 409 ? 'info' : 'error'); }
     setPending(null);
   };

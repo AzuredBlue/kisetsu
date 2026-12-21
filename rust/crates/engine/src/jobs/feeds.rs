@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use kisetsu_clients::rss::FeedFetchError;
 use kisetsu_clients::traffic::host_of;
+use kisetsu_clients::{listing_pages::Pages, rss::FeedFetchError};
 use kisetsu_services::feedsync::{self, FeedRef, FetchFailure, FetchResult, Outcome, ReadMode};
 
 use super::*;
@@ -32,20 +32,75 @@ impl Jobs {
         if unanswered && !self.online(true) {
             return None;
         }
+        // Do network work before taking the scheduler locks. Only the RSS page
+        // counts towards the search grouping estimate, never the entire week.
+        let mut recovered = Vec::new();
+        for (mut feed, mut result) in due.into_iter().zip(results) {
+            let count = result.as_ref().map_or(0, Vec::len);
+            if let (Some(previous), Ok(items)) = (feed.previous, &mut result) {
+                if let Some(source) = Pages::for_url(&feed.url) {
+                    let cutoff = previous
+                        .saturating_sub(SignedDuration::from_mins(30))
+                        .unwrap_or(previous);
+                    let resume = feed
+                        .history_head
+                        .as_deref()
+                        .map(|head| (head, feed.history_page));
+                    let mut reached = feed.history_page;
+                    let mut refused = false;
+                    let result = source.extend(
+                        items,
+                        resume,
+                        |page| {
+                            reached = page;
+                            self.remote
+                                .listing_page(source, &feed.url, page)
+                                .inspect_err(|e| refused = !e.may_pass())
+                        },
+                        // The last listing is the oldest, whatever is pinned above it. Undated
+                        // ones cannot tell how far back they go.
+                        |new| {
+                            new.iter()
+                                .rev()
+                                .find_map(|a| a.published_at)
+                                .is_none_or(|t| t <= cutoff)
+                        },
+                    );
+                    match result {
+                        Err(reason) if refused => {
+                            tracing::warn!("No older listings for '{}': {reason}", feed.name);
+                        }
+                        Err(reason) => {
+                            feed.history_error = Some(reason);
+                            feed.history_page = reached;
+                        }
+                        Ok(()) => {}
+                    }
+                    if items.len() > count {
+                        tracing::info!(
+                            "Recovered {} older listings for '{}'",
+                            items.len() - count,
+                            feed.name
+                        );
+                    }
+                }
+            }
+            recovered.push((feed, result, count));
+        }
         let mut state = locked(&self.state);
         let mut page_sizes = locked(&self.page_sizes);
-        let mut read = Vec::with_capacity(due.len());
-        for (feed, result) in due.into_iter().zip(results) {
+        let mut read = Vec::with_capacity(recovered.len());
+        for (feed, result, count) in recovered {
             let result = result.map_err(|error| FetchFailure::from(&error));
             match &result {
                 Err(_) => {
                     state.backoff.failed(&feed.url, now);
                 }
-                Ok(articles) => {
+                Ok(_) => {
                     state.backoff.succeeded(&feed.url);
                     // A feed is a page of its site's search: how many it lists says how many a
                     // search's page holds.
-                    let count = u64::try_from(articles.len()).unwrap_or(u64::MAX);
+                    let count = u64::try_from(count).unwrap_or(u64::MAX);
                     let largest = page_sizes.entry(host_of(&feed.url)).or_default();
                     *largest = (*largest).max(count);
                 }

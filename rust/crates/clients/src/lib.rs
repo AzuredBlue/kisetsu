@@ -9,8 +9,11 @@ mod net;
 mod url;
 
 pub mod anilist;
+pub mod feed_filters;
 pub mod fetch;
+pub mod listing_pages;
 pub mod notify;
+pub mod nyaa;
 pub mod palette;
 pub mod qbittorrent;
 pub mod rss;

@@ -179,3 +179,23 @@ fn an_answer_that_is_no_feed_is_refused() {
         Err(FeedFetchError::NotRss("caps".to_owned()))
     );
 }
+
+#[test]
+fn only_explicit_listing_metadata_grants_trust() {
+    for (metadata, expected) in [
+        ("<site:trusted>Yes</site:trusted>", true),
+        (r#"<torznab:attr name="tag" value="trusted"/>"#, true),
+        (r#"<torznab:attr name="trusted" value="1"/>"#, true),
+        (r#"<torznab:attr name="tag" value="freeleech"/>"#, false),
+        ("<trusted>No</trusted><trusted>Yes</trusted>", false),
+        ("<trusted>untrusted</trusted>", false),
+        ("", false),
+    ] {
+        let xml = format!(
+            r#"<rss xmlns:site="urn:site" xmlns:torznab="urn:torznab"><channel><item>
+            <title>[Trusted] Show 01</title><link>https://example.test/a</link>
+            <description>trusted</description>{metadata}</item></channel></rss>"#
+        );
+        assert_eq!(parse(&xml)[0].trusted, expected, "{metadata}");
+    }
+}

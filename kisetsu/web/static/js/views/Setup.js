@@ -1,25 +1,108 @@
-import { html, useEffect, useMemo, useState } from '../ui.js';
+import { html, useEffect, useMemo, useRef, useState } from '../ui.js';
 import { apiFetch, ApiError } from '../api.js';
 import { useResource } from '../store.js';
-import { feeds as feedsData, settings as settingsData, status as statusData } from '../data.js';
+import { feeds as feedsData, profiles as profilesData, settings as settingsData, status as statusData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
+import { useReorder } from '../reorder.js';
+import { Editor } from './Profiles.js';
 import { restoreBackup } from '../components/Backup.js';
 import { Seg, SetRow, Swatches } from '../components/Controls.js';
 import { FeedsTable, importFromQbit, openFeedDialog } from '../components/FeedsTable.js';
 import { useDraft } from '../components/useDraft.js';
-import { confirmDialog } from '../components/Modal.js';
-import { Spinner } from '../components/Icon.js';
+import { confirmDialog, showModal } from '../components/Modal.js';
+import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
+import { RuleList } from '../components/ShowSummary.js';
 import { decideFirstDownloads, plural, problemOf, searchingOf, ShowList, Summary, totalOf, useFirstDownloads } from '../components/FirstDownloads.js';
 
-const STEPS = ['welcome', 'qbit', 'feeds', 'downloads', 'appearance', 'anilist', 'import', 'review'];
+const STEPS = ['welcome', 'qbit', 'feeds', 'profiles', 'downloads', 'appearance', 'anilist', 'import', 'review'];
 // Once the AniList step is finished there is no going back: the shows are in and wait to be confirmed.
 const AFTER_FINISH = STEPS.indexOf('import');
+// A profile holds 24 rules, and the last one may be for any other group.
+const MAX_GROUPS = 23;
 
 const named = (id, label, field) => html`<div><label for=${id}>${label}</label>${field}</div>`;
 
 async function save(patch) {
   await apiFetch('/api/setup/save', { method: 'POST', json: patch });
+}
+
+// A profile as release groups in order and whether any other group will do, or null when its rules say more than that.
+function groupsOf({ rules, resolution }) {
+  const groups = rules.map(rule => rule.release_group.trim());
+  const any = !groups[groups.length - 1];
+  if (any) groups.pop();
+  const plain = rules.every(rule => !rule.feed && !rule.trusted && !rule.include && !rule.include_any && !rule.exclude);
+  return plain && groups.every(group => group && !group.includes(',')) ? { groups, any, resolution, typing: '' } : null;
+}
+
+// The groups with what is still being typed added, each once and without the brackets a title has around it.
+function withTyped(draft) {
+  const groups = [...draft.groups];
+  for (const part of draft.typing.split(',')) {
+    const group = part.trim().replace(/^\[(.*)\]$/, '$1').trim();
+    if (group && groups.length < MAX_GROUPS && !groups.some(other => other.toLowerCase() === group.toLowerCase())) groups.push(group);
+  }
+  return { ...draft, groups, typing: '' };
+}
+
+const rulesOf = ({ groups, any }) => [...groups, ...(any || !groups.length ? [''] : [])]
+  .map(release_group => ({ feed: 0, trusted: false, release_group, include: '', include_any: '', exclude: '' }));
+
+function GroupOrder({ draft, setDraft, global }) {
+  const { groups, any, resolution, typing } = draft;
+  const list = useRef(null), input = useRef(null);
+  useReorder(list, groups);
+  const set = (patch) => setDraft({ ...draft, ...patch });
+  const add = () => { setDraft(withTyped(draft)); input.current.focus(); };
+  // The pressed button moves or goes away with its row, so focus is put back once the rows are drawn.
+  const move = (from, step) => {
+    const next = [...groups];
+    next.splice(from + step, 0, ...next.splice(from, 1));
+    set({ groups: next });
+    setTimeout(() => {
+      const [up, down] = list.current.children[from + step].querySelectorAll('button');
+      (step < 0 ? (up.disabled ? down : up) : (down.disabled ? up : down)).focus();
+    });
+  };
+  const remove = (index) => { set({ groups: groups.filter((_, i) => i !== index) }); input.current.focus(); };
+  return html`
+    <div class="setup-add-group">
+      ${named('su-group', 'Release group', html`<input id="su-group" ref=${input} class="field" placeholder="SubsPlease, Erai-raws" autocomplete="off" autocapitalize="off" spellcheck=${false} maxlength="512" disabled=${groups.length >= MAX_GROUPS}
+        value=${typing} onInput=${(e) => set({ typing: e.target.value })} onKeyDown=${(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add(); } }} />`)}
+      <button type="button" class="btn" onClick=${add} disabled=${!typing.trim()}>Add</button>
+    </div>
+    <div class="setup-groups">
+      <ol ref=${list}>${groups.map((group, i) => html`<li key=${group} class="setup-group">
+        <span class="rule-mark">${i + 1}</span><b>${group}</b>
+        <button type="button" class="btn plain icon-only" aria-label=${`Move ${group} up`} title="Move up" disabled=${i === 0} onClick=${() => move(i, -1)}><${Icon} name="up" /></button>
+        <button type="button" class="btn plain icon-only" aria-label=${`Move ${group} down`} title="Move down" disabled=${i === groups.length - 1} onClick=${() => move(i, 1)}><${Icon} name="down" /></button>
+        <button type="button" class="btn plain icon-only" aria-label=${`Remove ${group}`} title="Remove" onClick=${() => remove(i)}><${Icon} name="x" /></button>
+      </li>`)}</ol>
+      ${groups.length ? html`<label class="setup-group switch-row">
+        <span class="rule-mark">${any ? groups.length + 1 : ''}</span>
+        <span><b>Any other group</b><span class="field-hint" id="su-any-hint">${any ? 'When none of the groups above has the show.' : "Off: shows that none of the groups above release won't download."}</span></span>
+        <input type="checkbox" role="switch" class="sr-only" aria-label="Any other group" aria-describedby="su-any-hint" checked=${any} onChange=${(e) => set({ any: e.target.checked })} />
+        <span class="switch" aria-hidden="true"></span>
+      </label>` : html`<div class="setup-group"><span><b>Any group</b><span class="field-hint">Takes whichever group has the show. Add groups above if you prefer some.</span></span></div>`}
+    </div>
+    <div class="card card-divided">
+      <${SetRow} name="Resolution" hint="If a show lacks this resolution, Kisetsu takes the next higher one."><${Seg} label="Resolution" value=${resolution || global} onChange=${(lines) => set({ resolution: lines === global ? 0 : lines })} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
+    </div>`;
+}
+
+// The profile new shows get. One with rules the group list can't show is only edited in the full editor.
+function DefaultProfile({ profile, draft, setDraft, feeds, global, reload }) {
+  const edit = async () => {
+    const sources = feeds.map(feed => [feed.id, feed.name, feed.items || 0, feed.trusted_items || 0]);
+    if (await showModal((close) => html`<${Editor} initial=${profile} sources=${sources} global=${global} close=${close} />`, { wide: true })) reload();
+  };
+  return html`
+    <p class="page-sub">Kisetsu tries release groups from top to bottom and takes the first that has the show. The show then stays with it, so its episodes match.</p>
+    ${draft ? html`<${GroupOrder} draft=${draft} setDraft=${setDraft} global=${global} />` : html`
+      <div><${RuleList} profile=${profile} feeds=${feeds} /></div>
+      <div class="row"><span class="muted" style="flex:1">Resolution ${profile.resolution || global}p</span><button type="button" class="btn sm" onClick=${edit}>Edit '${profile.name}'</button></div>`}
+    <p class="field-hint">Every new show uses this profile. Change it or add others later on the Profiles page.</p>`;
 }
 
 // Until the shows are in and the feeds and qBittorrent are read; the search for older episodes goes on in the review.
@@ -64,6 +147,7 @@ export function Setup({ sandbox, reviewing }) {
   useTheme();
   const settings = useResource(settingsData);
   const feeds = useResource(feedsData);
+  const profiles = useResource(profilesData);
   const info = useResource(statusData).data;
   const [step, setStep] = useState(reviewing ? AFTER_FINISH : 0);
   const [busy, setBusy] = useState(false);
@@ -78,6 +162,10 @@ export function Setup({ sandbox, reviewing }) {
     delete_watched: data.delete_watched,
   } : {}), [data]);
   const form = useDraft(initial, 'setup');
+  const profile = profiles.data && profiles.data.find(p => p.is_default);
+  const savedGroups = useMemo(() => (profile ? groupsOf(profile) : null), [profile]);
+  const [typedGroups, setTypedGroups] = useState(null);
+  const groups = savedGroups && (typedGroups || savedGroups);
   const name = STEPS[step];
   useEffect(() => { setError(''); }, [step]);
   const progress = info && info.setup_progress;
@@ -123,6 +211,12 @@ export function Setup({ sandbox, reviewing }) {
     setError('');
     try {
       if (name === 'qbit') await save(connection());
+      if (name === 'profiles' && groups && typedGroups) {
+        const draft = withTyped(groups);
+        setTypedGroups(draft);
+        await apiFetch('/api/profiles', { method: 'POST', json: { id: profile.id, name: profile.name, resolution: draft.resolution, rules: rulesOf(draft) }, quiet: true });
+        profiles.reload();
+      }
       if (name === 'downloads') await save({ base_dir: form.value('base_dir'), default_category: form.value('default_category'), default_seed_ratio: Number(form.value('default_seed_ratio')), delete_watched: form.value('delete_watched') });
       if (name === 'anilist') {
         await apiFetch('/api/setup/complete', { method: 'POST', json: { anilist_username: form.value('anilist_username') }, quiet: true });
@@ -167,9 +261,13 @@ export function Setup({ sandbox, reviewing }) {
         </div>` : null}
       ${name === 'feeds' ? html`
         <h1>RSS feeds</h1>
-        <p class="page-sub">Where releases are found. When one is in several feeds, the higher one wins. You can change this later.</p>
+        <p class="page-sub">Add sources for releases. Next you choose which release groups you prefer.</p>
         <div class="row"><button type="button" class="btn sm" onClick=${() => openFeedDialog()}>Add feed</button><button type="button" class="btn sm" onClick=${importFromQbit}>Import from qBittorrent</button></div>
         <div class="card" style="margin-top:.75rem">${feeds.data ? html`<${FeedsTable} feeds=${feeds.data} />` : feeds.error ? html`<${LoadError} what="the feeds" error=${feeds.error} reload=${feeds.reload} />` : null}</div>` : null}
+      ${name === 'profiles' ? html`
+        <h1>Release profile</h1>
+        ${profile ? html`<${DefaultProfile} profile=${profile} draft=${groups} setDraft=${setTypedGroups} feeds=${feeds.data || []} global=${data.min_resolution} reload=${profiles.reload} />`
+          : profiles.error ? html`<${LoadError} what="the profile" error=${profiles.error} reload=${profiles.reload} />` : html`<${Spinner} />`}` : null}
       ${name === 'downloads' ? html`
         <h1>Downloads</h1>
         <div class="card card-divided">

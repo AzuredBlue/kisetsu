@@ -7,7 +7,7 @@ use kisetsu_clients::qbittorrent::QbitError;
 use kisetsu_db::schema::{FeedState, PausedBy};
 use kisetsu_services::manual::{FeedGroup, Match, Rejected};
 use kisetsu_services::shows::{Delete, Edit};
-use kisetsu_services::{Error, Result, backfill, library, manual, shows};
+use kisetsu_services::{Error, Result, backfill, library, manual, profiles, shows};
 use serde_json::{Value, json};
 use tracing::{info, warn};
 
@@ -137,14 +137,16 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
     let id = show_id(call, &mut problems);
     let body = call.object(&mut problems);
     let mut change = Edit::default();
+    let mut profile = None;
+    let mut release_lock = false;
     if let Some(body) = &body {
         let mut reader = Reader::new(&mut problems, "body");
         change.save_folder = reader.optional_string(body, "save_folder");
         change.aliases = reader.optional_strings(body, "aliases");
         change.category = reader.optional_string(body, "category");
         change.seed_ratio = reader.optional_float(body, "seed_ratio");
-        change.feed_id = reader.optional_integer(body, "feed_id");
-        change.release_lock = reader.flag(body, "release_lock");
+        profile = reader.optional_integer(body, "profile_id");
+        release_lock = reader.flag(body, "release_lock");
         if let Some(value) = body.get("filenames") {
             change.filenames = Some(serde_json::from_value(value.clone()).map_err(|_| {
                 ApiError::Invalid("Use whole numbers for the season and episode offset.".into())
@@ -158,7 +160,7 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
                 "aliases",
                 "category",
                 "seed_ratio",
-                "feed_id",
+                "profile_id",
                 "release_lock",
                 "episode_offset",
                 "filenames",
@@ -170,22 +172,35 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
         .filenames
         .as_ref()
         .is_some_and(|rules| rules.template.contains("{title}"));
-    let (result, feed_changed) = call.runtime().engine.call(move |ctx| {
+    let message = call.runtime().engine.call(move |ctx| {
         let mut show = show_or_404(ctx, id)?;
-        let before = show.feed_id;
-        let result = shows::edit_show(ctx, &mut show, &change)?;
-        Ok((result, show.feed_id.is_some() && show.feed_id != before))
+        if let Some(profile) = profile {
+            // A new profile picks again, unless the show was held to a feed it still reads.
+            let selected = profiles::selected(ctx, profile)?;
+            let cut_off = show.feed_id.is_some_and(|feed| !selected.allows(feed));
+            change.unlock = show.feed_is_fixed() && (release_lock || cut_off);
+            if change.unlock && show.feed_state == FeedState::Locked && !release_lock {
+                return Err(Error::FeedLocked {
+                    title: show.title("english"),
+                });
+            }
+        }
+        let message = shows::edit_show(ctx, &mut show, &change)?;
+        if let Some(profile) = profile {
+            profiles::assign(ctx, &show, profile)?;
+        }
+        Ok(message)
     })?;
     poke(call, "grab");
     if fetch_titles {
         call.runtime().jobs.refresh_episode_titles()?;
     }
-    if feed_changed {
-        // The new feed's RSS may have lost the show's older episodes: search its site for the ones
-        // still missing.
+    if profile.is_some() {
+        // The feeds may not list the show's older episodes from the group the new profile picks:
+        // search their sites for the ones still missing.
         call.runtime().jobs.request_backfill(Some(&[id]));
     }
-    ok(&json!({"message": result.message, "canceled": result.canceled}))
+    ok(&json!({"message": message}))
 }
 
 pub(super) fn pause(call: &mut Call<'_, '_>) -> ApiResult {
@@ -243,12 +258,21 @@ pub(super) fn search_releases(call: &mut Call<'_, '_>) -> ApiResult {
     })?;
     // Nothing missing means every aired episode is downloaded or in the feeds, so there was
     // nothing to search for.
-    let found = if missing == Some(0) {
-        0
+    let (found, incomplete) = if missing.unwrap_or_default() == 0 {
+        (0, false)
     } else {
         call.runtime().jobs.search_older(id)?
     };
-    ok(&json!({"found": found, "missing": missing}))
+    let remaining = if missing.is_some_and(|n| n > 0) {
+        Some(
+            call.runtime()
+                .engine
+                .read(|ctx| Ok(backfill::missing_episodes(ctx, id, false)?.len()))?,
+        )
+    } else {
+        missing
+    };
+    ok(&json!({"found":found,"missing":missing,"remaining":remaining,"incomplete":incomplete}))
 }
 
 pub(super) fn download(call: &mut Call<'_, '_>) -> ApiResult {

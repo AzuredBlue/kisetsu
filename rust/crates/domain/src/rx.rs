@@ -13,8 +13,10 @@
 use std::borrow::Cow;
 
 use fancy_regex::RegexBuilder;
+use regex_automata::MatchKind;
 use regex_automata::meta;
 use regex_automata::util::captures::Captures as Groups;
+use regex_automata::util::prefilter::Prefilter;
 use regex_automata::util::syntax;
 
 pub use fancy_regex::Error;
@@ -28,13 +30,15 @@ pub enum Case {
 
 /// Patterns written in the code, each compiled on first use. In tests, `written_regexes()` lists
 /// them all, so a new pattern is always checked to compile.
+///
+/// `starting STARTS` names the characters every match starts with, for `Regex::literal_starting`.
 macro_rules! regexes {
-    ($($(#[$doc:meta])* $name:ident = $pattern:expr, $flags:ident;)*) => {
+    ($($(#[$doc:meta])* $name:ident = $pattern:expr, $flags:ident $(starting $starts:ident)?;)*) => {
         $(
             $(#[$doc])*
             static $name: ::std::sync::LazyLock<$crate::rx::Regex> =
                 ::std::sync::LazyLock::new(|| {
-                    $crate::rx::Regex::literal($pattern, $crate::rx::Case::$flags)
+                    $crate::rx::regexes!(@new $pattern, $flags $(, $starts)?)
                 });
         )*
 
@@ -42,6 +46,12 @@ macro_rules! regexes {
         fn written_regexes() -> Vec<&'static $crate::rx::Regex> {
             vec![$(&*$name),*]
         }
+    };
+    (@new $pattern:expr, $flags:ident) => {
+        $crate::rx::Regex::literal($pattern, $crate::rx::Case::$flags)
+    };
+    (@new $pattern:expr, $flags:ident, $starts:ident) => {
+        $crate::rx::Regex::literal_starting($pattern, $crate::rx::Case::$flags, $starts)
     };
 }
 pub(crate) use regexes;
@@ -67,11 +77,19 @@ impl Regex {
     /// per thread; without one a search runs slower, and the reverse automaton it would search
     /// backwards with is not built either.
     pub fn new(pattern: &str, case: Case) -> Result<Self, Error> {
+        Self::build(pattern, case, None)
+    }
+
+    fn build(pattern: &str, case: Case, starts: Option<Prefilter>) -> Result<Self, Error> {
         let insensitive = case == Case::Insensitive;
         // One grammar decides what is a pattern, whichever engine then runs it.
         fancy_regex::Expr::parse_tree(pattern)?;
+        let mut config = meta::Config::new().hybrid(false).dfa(false).onepass(false);
+        if starts.is_some() {
+            config = config.prefilter(starts);
+        }
         let plain = meta::Regex::builder()
-            .configure(meta::Config::new().hybrid(false).dfa(false).onepass(false))
+            .configure(config)
             .syntax(syntax::Config::new().case_insensitive(insensitive))
             .build(pattern);
         if let Ok(plain) = plain {
@@ -93,6 +111,16 @@ impl Regex {
     /// A pattern written in the code. The tests compile every one.
     pub(crate) fn literal(pattern: &str, case: Case) -> Self {
         Self::new(pattern, case).unwrap_or(Self { program: None })
+    }
+
+    /// `literal` for a pattern whose every match starts with one of `starts`, in either case: a
+    /// search only looks where one of them is. "k" and "s" cannot be among them, since a pattern
+    /// also takes letters outside ASCII for these two.
+    pub(crate) fn literal_starting(pattern: &str, case: Case, starts: &str) -> Self {
+        let starts = [starts.to_ascii_lowercase(), starts.to_ascii_uppercase()].concat();
+        let starts: Vec<String> = starts.chars().map(String::from).collect();
+        let starts = Prefilter::new(MatchKind::LeftmostFirst, &starts);
+        Self::build(pattern, case, starts).unwrap_or(Self { program: None })
     }
 
     #[cfg(test)]

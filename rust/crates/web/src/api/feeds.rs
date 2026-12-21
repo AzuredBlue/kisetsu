@@ -109,24 +109,6 @@ pub(super) fn add(call: &mut Call<'_, '_>) -> ApiResult {
     ok(&json!({"id": id}))
 }
 
-pub(super) fn reorder(call: &mut Call<'_, '_>) -> ApiResult {
-    let mut problems = Problems::default();
-    let body = call.object(&mut problems);
-    let ids = body.and_then(|body| {
-        let mut reader = Reader::new(&mut problems, "body");
-        let ids = reader.required_integers(&body, "ids");
-        reader.forbid_others(&body, &["ids"]);
-        ids
-    });
-    checked(problems)?;
-    let ids = ids.unwrap_or_default();
-    call.runtime()
-        .engine
-        .call(move |ctx| feeds::reorder_feeds(ctx, &ids))?;
-    poke(call, "grab");
-    success()
-}
-
 pub(super) fn sync_from_qbit(call: &mut Call<'_, '_>) -> ApiResult {
     let added = call
         .runtime()
@@ -180,4 +162,36 @@ pub(super) fn delete(call: &mut Call<'_, '_>) -> ApiResult {
     })?;
     poke(call, "grab");
     ok(&json!({"released_shows": released}))
+}
+
+/// The offer to combine the feeds, or null when there is none.
+pub(super) fn merge_offer(call: &mut Call<'_, '_>) -> ApiResult {
+    let plan = call
+        .runtime()
+        .engine
+        .read(|ctx| kisetsu_services::feed_migration::offer(ctx))?;
+    ok(&json!(plan))
+}
+
+pub(super) fn decline_merge(call: &mut Call<'_, '_>) -> ApiResult {
+    call.runtime()
+        .engine
+        .call(kisetsu_services::feed_migration::decline)?;
+    success()
+}
+
+pub(super) fn merge(call: &mut Call<'_, '_>) -> ApiResult {
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems);
+    checked(problems)?;
+    let request = serde_json::from_value(body.unwrap_or_default())
+        .map_err(|_| crate::error::ApiError::Invalid("Review the feed migration again.".into()))?;
+    let runtime = call.runtime();
+    let saved = runtime.jobs.while_stopped(|| {
+        runtime
+            .engine
+            .call(move |ctx| kisetsu_services::feed_migration::apply(ctx, request))
+    })?;
+    poke(call, "refresh_feeds");
+    ok(&json!({"backup":saved}))
 }

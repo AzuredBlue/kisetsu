@@ -130,39 +130,44 @@ pub(super) fn user_list(call: &mut Call<'_, '_>) -> ApiResult {
 }
 
 /// The entry a body names.
-fn anilist_id(call: &mut Call<'_, '_>) -> std::result::Result<i64, ApiError> {
+fn search_ids(call: &mut Call<'_, '_>) -> std::result::Result<(i64, i64), ApiError> {
     let mut problems = Problems::default();
     let body = call.object(&mut problems);
     let mut id = None;
+    let mut profile = None;
     if let Some(body) = &body {
         let mut reader = Reader::new(&mut problems, "body");
         id = reader.required_integer(body, "anilist_id");
-        reader.forbid_others(body, &["anilist_id"]);
+        profile = reader.optional_integer(body, "profile_id");
+        reader.forbid_others(body, &["profile_id", "anilist_id"]);
     }
     checked(problems)?;
-    Ok(id.unwrap_or_default())
+    Ok((id.unwrap_or_default(), resolve_profile(call, profile)?))
 }
 
 pub(super) fn search(call: &mut Call<'_, '_>) -> ApiResult {
-    let id = anilist_id(call)?;
+    let (id, profile) = search_ids(call)?;
     let entry = entry_of(call, id)?;
-    let found = call.runtime().jobs.search_new_show(&entry)?;
+    let found = call.runtime().jobs.search_new_show(&entry, profile)?;
     ok(&preview_json(&found.preview, found.stopped.as_deref()))
 }
 
 pub(super) fn confirm(call: &mut Call<'_, '_>) -> ApiResult {
     let mut problems = Problems::default();
     let body = call.object(&mut problems);
+    let mut profile = None;
     let (mut id, mut feed_id, mut item_keys) = (None, None, None);
     if let Some(body) = &body {
         let mut reader = Reader::new(&mut problems, "body");
         id = reader.required_integer(body, "anilist_id");
+        profile = reader.optional_integer(body, "profile_id");
         // 0 leaves the feed to discovery: for a show nothing was released for yet.
         feed_id = reader.required_integer(body, "feed_id");
         item_keys = reader.required_strings(body, "item_keys");
-        reader.forbid_others(body, &["anilist_id", "feed_id", "item_keys"]);
+        reader.forbid_others(body, &["profile_id", "anilist_id", "feed_id", "item_keys"]);
     }
     checked(problems)?;
+    let profile = resolve_profile(call, profile)?;
     let id = id.unwrap_or_default();
     let (feed_id, item_keys) = (feed_id.unwrap_or_default(), item_keys.unwrap_or_default());
     let entry = entry_of(call, id)?;
@@ -170,7 +175,15 @@ pub(super) fn confirm(call: &mut Call<'_, '_>) -> ApiResult {
     let found = runtime.jobs.found_for(id);
     let torrent_files = runtime.jobs.torrent_files_for(id);
     let result = runtime.engine.call(move |ctx| {
-        addshow::confirm(ctx, &entry, feed_id, &item_keys, &found, &torrent_files)
+        addshow::confirm(
+            ctx,
+            &entry,
+            feed_id,
+            &item_keys,
+            &found,
+            &torrent_files,
+            profile,
+        )
     })?;
     // Dropped only once the add went through, so a refused confirm can be tried again.
     runtime.jobs.forget_found(id);
@@ -182,4 +195,17 @@ pub(super) fn confirm(call: &mut Call<'_, '_>) -> ApiResult {
         "skipped": result.skipped,
         "errors": result.errors,
     }))
+}
+
+fn resolve_profile(
+    call: &Call<'_, '_>,
+    profile: Option<i64>,
+) -> std::result::Result<i64, ApiError> {
+    match profile.filter(|id| *id != 0) {
+        Some(id) => Ok(id),
+        None => Ok(call
+            .runtime()
+            .engine
+            .read(|ctx| kisetsu_services::profiles::default_id(ctx))?),
+    }
 }

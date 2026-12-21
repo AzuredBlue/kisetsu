@@ -17,6 +17,7 @@ import { Show } from './views/Show.js';
 import { Add } from './views/Add.js';
 import { Calendar } from './views/Calendar.js';
 import { History } from './views/History.js';
+import { Profiles } from './views/Profiles.js';
 import { Feeds } from './views/Feeds.js';
 import { Logs } from './views/Logs.js';
 import { Settings } from './views/Settings.js';
@@ -41,7 +42,7 @@ function Notes({ info }) {
     ${info.qbit_error ? html`<span class="note-bad" title=${info.qbit_error}>qBittorrent unreachable</span>` : null}
     ${info.feeds === 0 ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('feeds')} title="Nothing can be found or downloaded until you add an RSS feed.">No RSS feeds</button>` : null}
     ${background.length ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('logs')} title=${`${background.join('\n')}\nIt is tried again in a minute. Open the Logs to see more.`}>Background task failing</button>` : null}
-    ${testing ? html`<span class="note-info" title="No release found yet for these shows. The feeds are tried by priority.">${testing} Searching</span>` : null}
+    ${testing ? html`<span class="note-info" title="No release found yet for these shows. Checking for matching releases.">${testing} Searching</span>` : null}
     ${stuck ? html`<span class="note-bad" title=${`${stuck} episode${stuck === 1 ? ' was' : 's were'} added but qBittorrent never showed ${stuck === 1 ? 'it' : 'them'} (or kept refusing ${stuck === 1 ? 'it' : 'them'}) for over an hour, though it answers. Check that qBittorrent can download: its network or VPN, free space and the save folder. Kisetsu keeps trying.`}>qBittorrent isn't picking up new torrents</span>` : null}
     ${failed ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('history')} title="Episodes that could not be downloaded. Open Downloads to see why.">${failed} Failed</button>` : null}
     ${failing.length ? html`<button type="button" class="note-warn" onClick=${() => requestLeave('feeds')} title=${`Could not read: ${failing.join(', ')}. Open the RSS Feeds to see why.`}>${failing.length} feed${failing.length === 1 ? '' : 's'} failing</button>` : null}
@@ -76,7 +77,7 @@ function Shell() {
   useEffect(() => {
     if (online.data) applyUserAccent(online.data.accent_color, online.data.accent_tint);
   }, [online.data && online.data.accent_color, online.data && online.data.accent_tint]);
-  const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, logs: Logs, settings: Settings }[route.name];
+  const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, profiles: Profiles, logs: Logs, settings: Settings }[route.name];
   // Status changes update the header without reconciling the entire current view.
   const page = useMemo(() => html`<${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} />`, [route]);
   const title = TITLES[route.name];

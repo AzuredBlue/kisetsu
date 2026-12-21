@@ -1,10 +1,10 @@
-// Hash routing: #shows, #calendar, #history, #feeds, #logs, #settings, #add, #add/<anilist id> and #show/<id>.
+// Hash routing: #shows, #calendar, #history, #feeds, #profiles, #logs, #settings, #add, #add/<anilist id> and #show/<id>.
 import { useEffect, useState } from './ui.js';
 import { feedMatches, feeds, showPage } from './data.js';
 import { dropUnused } from './store.js';
 import { coverSet, SHOW_POSTER_SIZES } from './covers.js';
 
-export const TABS = ['shows', 'calendar', 'history', 'feeds', 'logs', 'settings', 'add'];
+export const TABS = ['shows', 'calendar', 'history', 'feeds', 'profiles', 'logs', 'settings', 'add'];
 
 export function parseHash(hash = window.location.hash) {
   const value = hash.replace(/^#\/?/, '');

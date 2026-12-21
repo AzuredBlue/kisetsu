@@ -8,7 +8,7 @@ use kisetsu_clients::rss::FeedArticle;
 use kisetsu_db::schema::{Feed, FeedItem, FeedItemMatch, Show};
 use kisetsu_db::storage::{Column, format_timestamp};
 use kisetsu_domain::matcher::{Matcher, broad_match, build_matcher, matching_show_ids, signature};
-use kisetsu_domain::parsing::{is_batch, parse_release_title};
+use kisetsu_domain::parsing::{is_batch, parse_release_title, release_resolution};
 use kisetsu_domain::schedule::{PREMIERE_SLACK, premiere_out_of_reach};
 
 use crate::context::{Context, MatcherSet, get_state, set_state};
@@ -51,14 +51,30 @@ pub fn followed_shows(ctx: &Context<'_>) -> Result<Vec<Show>> {
 /// show or what it is matched by changed.
 pub(crate) fn matchers(ctx: &mut Context<'_>) -> Result<Arc<MatcherSet>> {
     let shows = followed_shows(ctx)?;
-    let minimum = ctx.settings.min_resolution;
+    let minimums: HashMap<_, _> = crate::profiles::list(ctx)?
+        .into_iter()
+        .map(|p| (p.id, p.minimum(ctx.settings.min_resolution)))
+        .collect();
+    let mut statement = ctx
+        .conn
+        .prepare_cached("SELECT show_id,profile_id FROM show_profiles")?;
+    let overrides = statement
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
+        .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+    let minimum = |id| {
+        overrides
+            .get(&id)
+            .and_then(|profile| minimums.get(profile))
+            .copied()
+            .unwrap_or(ctx.settings.min_resolution)
+    };
     let aliases: Vec<Vec<String>> = shows.iter().map(Show::effective_aliases).collect();
     let signatures: BTreeMap<i64, String> = shows
         .iter()
         .zip(&aliases)
         .filter_map(|(show, aliases)| {
             let id = show.id?;
-            Some((id, matcher_signature(show, id, aliases, minimum)))
+            Some((id, matcher_signature(show, id, aliases, minimum(id))))
         })
         .collect();
     if let Some(cached) = ctx
@@ -73,7 +89,11 @@ pub(crate) fn matchers(ctx: &mut Context<'_>) -> Result<Arc<MatcherSet>> {
         .iter()
         .zip(&aliases)
         .filter_map(|(show, aliases)| {
-            let matcher = build_matcher(aliases, show.learned_name.as_deref(), minimum);
+            let matcher = build_matcher(
+                aliases,
+                show.learned_name.as_deref(),
+                minimum(show.id.unwrap_or_default()),
+            );
             show.id.map(|id| (id, matcher))
         })
         .collect();
@@ -103,7 +123,7 @@ pub(crate) fn cached_matcher(ctx: &Context<'_>, show: &Show) -> Option<Matcher> 
         show,
         id,
         &show.effective_aliases(),
-        ctx.settings.min_resolution,
+        crate::profiles::minimum(ctx, show.id).ok()?,
     );
     if *built_from != now {
         return None;
@@ -114,16 +134,12 @@ pub(crate) fn cached_matcher(ctx: &Context<'_>, show: &Show) -> Option<Matcher> 
         .map(|(_, matcher)| matcher.clone())
 }
 
-/// The `(feed id, guid)` of every stored item, read once.
-pub fn known_items<'c>(ctx: &'c mut Context<'_>) -> Result<&'c mut HashSet<(i64, String)>> {
-    if ctx.caches.known_items.is_none() {
-        let mut statement = ctx.conn.prepare("SELECT feed_id, guid FROM feed_items")?;
-        let known = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<HashSet<_>, _>>()?;
-        ctx.caches.known_items = Some(known);
-    }
-    Ok(ctx.caches.known_items.get_or_insert_with(HashSet::new))
+/// Whether the feed holds an item with this guid.
+pub fn is_stored(ctx: &Context<'_>, feed_id: i64, guid: &str) -> Result<bool> {
+    Ok(ctx
+        .conn
+        .prepare_cached("SELECT 1 FROM feed_items WHERE feed_id = ? AND guid = ?")?
+        .exists((feed_id, guid))?)
 }
 
 /// The feed item an article makes, not yet stored.
@@ -131,6 +147,7 @@ pub fn new_item(feed: &Feed, article: &FeedArticle, first_seen_at: jiff::Timesta
     // Every single release is parsed, whatever its resolution: the minimum is a setting that can change later.
     let parsed = (!is_batch(&article.title)).then(|| parse_release_title(&article.title));
     FeedItem {
+        trusted: article.trusted,
         id: None,
         feed_id: feed.id.unwrap_or_default(),
         guid: article.guid.clone(),
@@ -159,14 +176,43 @@ pub fn ingest(
     let set = matchers(ctx)?;
     let now = ctx.now;
     let mut fresh = Vec::new();
-    {
-        let known = known_items(ctx)?;
-        for article in articles {
-            if article.title.is_empty() || !known.insert((feed_id, article.guid.clone())) {
-                continue;
-            }
-            fresh.push(new_item(feed, article, now));
+    let mut repeated = Vec::new();
+    let mut seen = HashSet::new();
+    for article in articles {
+        if article.title.is_empty() {
+            continue;
         }
+        if !seen.insert(&article.guid) || is_stored(ctx, feed_id, &article.guid)? {
+            repeated.push(article);
+            continue;
+        }
+        fresh.push(new_item(feed, article, now));
+    }
+    // Refresh cached trust after upgrades or revocations. A reused GUID cannot grant a badge to a
+    // different file; some indexers make a new link for every read, so the hash decides first.
+    let mut changed = false;
+    {
+        let mut update = ctx.conn.prepare_cached(
+            "UPDATE feed_items SET trusted = (?1 AND title=?4 AND info_hash IS ?5 AND (?5 IS NOT NULL OR torrent_url IS ?6))
+            WHERE feed_id=?2 AND guid=?3 AND
+            trusted != (?1 AND title=?4 AND info_hash IS ?5 AND (?5 IS NOT NULL OR torrent_url IS ?6))",
+        )?;
+        for a in repeated {
+            changed |= update.execute((
+                a.trusted,
+                feed_id,
+                &a.guid,
+                &a.title,
+                &a.info_hash,
+                &a.torrent_url,
+            ))? > 0;
+        }
+    }
+    if changed {
+        ctx.emit(&["feed_items", "shows"]);
+        result
+            .show_ids
+            .extend(set.matchers.iter().map(|(id, _)| *id));
     }
     if fresh.is_empty() {
         return Ok(result);
@@ -176,9 +222,57 @@ pub fn ingest(
     }
     result.new = fresh.len();
     ctx.emit(&["feed_items"]);
+    // A low-resolution release never reaches the grab pass. Check its name only
+    // for diagnostics, without inserting a match or changing discovery.
+    let relaxed = std::cell::LazyCell::new(|| {
+        let mut matchers = set.matchers.clone();
+        for (_, matcher) in &mut matchers {
+            matcher.min_resolution = 0;
+        }
+        matchers
+    });
+    let mut shows = HashMap::new();
     for item in &fresh {
         let parsed = parse_release_title(&item.title);
-        for show_id in matching_show_ids(&set.matchers, &parsed, None) {
+        let resolution = release_resolution(&item.title);
+        let low = resolution.filter(|&n| set.matchers.iter().any(|(_, m)| n < m.min_resolution));
+        let mut matched = matching_show_ids(&set.matchers, &parsed, None);
+        if low.is_some() && matched.is_empty() {
+            matched = matching_show_ids(&relaxed, &parsed, None);
+        }
+        for show_id in matched {
+            let minimum = set
+                .matchers
+                .iter()
+                .find(|(id, _)| *id == show_id)
+                .map_or(ctx.settings.min_resolution, |(_, m)| m.min_resolution);
+            let low = resolution.filter(|n| *n < minimum);
+            let show = match shows.entry(show_id) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(Show::find(ctx.conn, "WHERE id = ?", [show_id])?)
+                }
+            };
+            if let Some(show) = show.as_ref().filter(|show| !show.paused) {
+                if let Some(lines) = low {
+                    tracing::info!(
+                        "{}: skipped {} from {}. {lines}p is below the {minimum}p minimum.",
+                        show.title(&ctx.settings.title_language),
+                        item.title,
+                        feed.name
+                    );
+                } else if show.feed_is_fixed() && show.feed_id != feed.id {
+                    tracing::info!(
+                        "{}: skipped {} from {}. This show uses another feed.",
+                        show.title(&ctx.settings.title_language),
+                        item.title,
+                        feed.name
+                    );
+                }
+            }
+            if low.is_some() {
+                continue;
+            }
             insert_match(ctx, item.id.unwrap_or_default(), show_id)?;
             result.show_ids.insert(show_id);
             result.matched += 1;
@@ -440,6 +534,11 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
         [format_timestamp(completed_cutoff)],
     )?;
 
+    // A broad feed can fill the display cap with other groups before the
+    // grabber gets to a recovered episode. Retain the recent search results
+    // while an aired episode is still missing, even across a paused week.
+    let unmatched_cutoff =
+        format_timestamp(ctx.now.saturating_sub(UNMATCHED_KEEP).unwrap_or(ctx.now));
     let counts: Vec<(i64, i64)> = conn
         .prepare_cached("SELECT show_id, count(*) FROM feed_item_matches GROUP BY show_id")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -450,35 +549,23 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
         .map(|(show_id, _)| show_id)
     {
         removed += conn.execute(
-            "DELETE FROM feed_item_matches WHERE show_id = ?1 AND item_id NOT IN \
+            "DELETE FROM feed_item_matches WHERE show_id = ?1 AND \
+             (NOT EXISTS (SELECT 1 FROM episodes WHERE show_id=?1 AND status IN ('WANTED','MISSED') AND air_at<=?4) \
+              OR item_id IN (SELECT id FROM feed_items WHERE first_seen_at < ?3)) AND item_id NOT IN \
              (SELECT feed_items.id FROM feed_items \
               JOIN feed_item_matches ON feed_item_matches.item_id = feed_items.id \
               WHERE feed_item_matches.show_id = ?1 \
               ORDER BY feed_items.published_at DESC, feed_items.first_seen_at DESC LIMIT ?2)",
-            (show_id, PER_SHOW_CAP),
+            (show_id, PER_SHOW_CAP,&unmatched_cutoff,format_timestamp(ctx.now)),
         )?;
     }
 
-    let unmatched_cutoff =
-        format_timestamp(ctx.now.saturating_sub(UNMATCHED_KEEP).unwrap_or(ctx.now));
-    let gone: Vec<(i64, String)> = conn
-        .prepare_cached(
-            "SELECT feed_id, guid FROM feed_items \
-             WHERE id NOT IN (SELECT item_id FROM feed_item_matches) AND first_seen_at < ?",
-        )?
-        .query_map([&unmatched_cutoff], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
+    // A pruned item looks new again when the feed still lists it, which re-adds it and its matches.
     removed += conn.execute(
         "DELETE FROM feed_items \
          WHERE id NOT IN (SELECT item_id FROM feed_item_matches) AND first_seen_at < ?",
         [&unmatched_cutoff],
     )?;
-    // A pruned item looks new again when the feed still lists it, which re-adds it and its matches.
-    if let Some(known) = ctx.caches.known_items.as_mut() {
-        for key in &gone {
-            known.remove(key);
-        }
-    }
     Ok(removed)
 }
 
@@ -488,6 +575,30 @@ mod tests {
     use crate::context::Caches;
     use crate::fakes::{START, anilist_show};
     use crate::shows::show_from_entry;
+
+    #[test]
+    fn recently_recovered_matches_survive_the_cap_until_the_gap_is_filled() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        show_from_entry(&anilist_show(1, "Show"), false)
+            .insert(&conn)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO feeds(id,name,url,priority) VALUES (1,'Nyaa','url',1);
+             INSERT INTO episodes(show_id,number,air_at,schedule_state,status,attempts)
+             VALUES (1,1,'2026-09-25 00:00:00','AIRED','MISSED',0);
+             WITH RECURSIVE items(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM items WHERE n<350)
+             INSERT INTO feed_items(id,feed_id,guid,title,first_seen_at,version)
+             SELECT n,1,n,'Show','2026-09-26 00:00:00',1 FROM items;
+             INSERT INTO feed_item_matches SELECT id,1 FROM feed_items;",
+        )
+        .unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        assert_eq!(prune(&mut ctx).unwrap(), 0);
+        conn.execute("UPDATE episodes SET status='COMPLETED'", [])
+            .unwrap();
+        assert_eq!(prune(&mut ctx).unwrap(), 50);
+    }
 
     #[test]
     fn pruning_uses_each_shows_premiere_and_keeps_undated_items() {

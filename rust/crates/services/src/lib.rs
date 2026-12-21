@@ -16,6 +16,7 @@ pub mod events;
 pub mod facts;
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
+pub mod feed_migration;
 pub mod feeds;
 pub mod feedsync;
 pub mod grab;
@@ -25,6 +26,7 @@ pub mod library;
 pub mod manual;
 pub mod older_files;
 pub mod paths;
+pub mod profiles;
 pub mod shows;
 pub mod tags;
 pub mod watched;

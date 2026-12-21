@@ -658,11 +658,10 @@ pub fn alternatives(
         }
         options.push(candidate.clone());
     }
-    let preferred = ctx.settings.min_resolution;
     options.sort_by_key(|option| {
         (
             -option.entry.version,
-            resolution_rank(&option.entry.item.title, preferred),
+            resolution_rank(&option.entry.item.title, option.entry.preferred),
         )
     });
     Ok(options)

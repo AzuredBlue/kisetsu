@@ -1,12 +1,12 @@
 //! Searching the feeds' sites for past episodes that scrolled out of the RSS ("Search older").
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
 use kisetsu_clients::sites::{self, Grouping, Site};
-use kisetsu_clients::traffic;
+use kisetsu_clients::{listing_pages::Pages, nyaa, traffic};
 use kisetsu_db::rusqlite::Params;
 use kisetsu_db::schema::{Episode, Feed, Show};
 use kisetsu_db::storage::format_timestamp;
@@ -26,6 +26,7 @@ use crate::facts::facts_for;
 use crate::feeds;
 use crate::grab;
 use crate::ingest;
+use crate::profiles::Listing;
 
 /// The same search is not repeated for the same missing episodes within this time,
 const REPEAT: SignedDuration = SignedDuration::from_hours(6);
@@ -37,6 +38,9 @@ const SEARCH_KEY: &str = "backfill:search:";
 /// A show with episodes to search for, and what the search is made of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Due {
+    pub profile: crate::profiles::Profile,
+    pub global_resolution: i64,
+    pub locked_rule: Option<usize>,
     pub show_id: i64,
     pub name: String,
     pub terms: Vec<String>,
@@ -76,6 +80,7 @@ fn hash_of(
     feeds: &[Feed],
     missing: &[i64],
     subsplease_name: Option<&str>,
+    selection: (&crate::profiles::Profile, Option<usize>),
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     (
@@ -87,6 +92,7 @@ fn hash_of(
         ctx.settings.min_resolution,
         ctx.tolerance_hours(),
         subsplease_name,
+        selection,
     )
         .hash(&mut hasher);
     terms.hash(&mut hasher);
@@ -123,13 +129,15 @@ pub fn forget_search(ctx: &Context<'_>, show_id: i64) -> Result<()> {
 /// The feeds a show's search may ask.
 fn searchable_feeds(ctx: &Context<'_>, show: &Show) -> Result<Vec<Feed>> {
     let mut all_feeds = feeds::ranked(ctx)?;
-    if show.feed_is_fixed() {
-        // A locked show reads one feed; searching others would only fill the store with releases
-        // it may not use.
-        all_feeds.retain(|feed| feed.id == show.feed_id);
-        all_feeds.truncate(1);
-    }
-    all_feeds.retain(|feed| sites::site_of(&feed.url).is_some());
+    let profile = crate::profiles::for_show(ctx, show.id)?;
+    // A locked show reads one feed; searching others would only fill the store with releases it
+    // may not use.
+    let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
+    all_feeds.retain(|feed| {
+        profile.reads(feeds::feed_id(feed), fixed) && sites::site_of(&feed.url).is_some()
+    });
+    // The feed that may hold the best release first, so the later ones may not have to be asked.
+    all_feeds.sort_by_key(|feed| profile.first_rule_for(feeds::feed_id(feed)));
     Ok(all_feeds)
 }
 
@@ -388,6 +396,13 @@ pub fn due(
             .then(|| ctx.caches.schedule_names.get(&show_id))
             .flatten()
             .cloned();
+        let locked_rule = show_feeds
+            .iter()
+            .find(|f| f.id == show.feed_id)
+            .map(|feed| crate::feeds::locked_rule(ctx, &show, feed))
+            .transpose()?
+            .flatten();
+        let profile = crate::profiles::for_show(ctx, show.id)?;
         let signature = hash_of(
             ctx,
             &show,
@@ -395,6 +410,7 @@ pub fn due(
             &show_feeds,
             &missing,
             subsplease_name.as_deref(),
+            (&profile, locked_rule),
         );
         if let Some(at) = show.last_backfill_at.filter(|_| !options.force) {
             let wait = match previous_search(ctx, &show)? {
@@ -412,6 +428,9 @@ pub fn due(
         };
         let state = grab::show_state(ctx, &show, facts)?;
         result.push(Due {
+            profile,
+            global_resolution: ctx.settings.min_resolution,
+            locked_rule,
             show_id,
             name: show.title(&ctx.settings.title_language),
             terms,
@@ -548,33 +567,62 @@ pub fn search_unavailable(ctx: &mut Context<'_>, show_id: i64, unmanaged: bool) 
 const SHARED_PAGE_SHARE: f64 = 0.6;
 
 impl Due {
-    /// The show's episodes that one feed's releases (raw number, published) are for.
+    /// The show's episodes that one feed's releases are for, each with the first rule that takes
+    /// one of them.
     ///
     /// A feed counting on from an earlier season ("49" for episode 1) is mapped, so its releases
     /// count as found. Without the show's schedule the numbers are taken as they are.
-    pub fn numbers(&self, releases: &[(i64, Option<Timestamp>)], now: Timestamp) -> BTreeSet<i64> {
-        let Some(target_count) = self.target_count else {
-            return releases.iter().map(|(raw, _)| *raw).collect();
-        };
-        let newest_raw = releases.iter().map(|(raw, _)| *raw).max();
-        let facts = SeasonFacts {
+    fn covered(&self, releases: &[Release], now: Timestamp) -> Covered {
+        let newest_raw = releases.iter().map(|release| release.raw).max();
+        let facts = self.target_count.map(|target_count| SeasonFacts {
             offset: None,
             latest_aired: self.latest_aired,
             target_count,
             air_times: &self.air_times,
             tolerance_hours: self.tolerance_hours,
             now,
-        };
-        releases
-            .iter()
-            .filter_map(|(raw, published_at)| {
-                facts.map_episode(*raw, *published_at, newest_raw).local
-            })
-            .collect()
+        });
+        let mut covered = Covered::new();
+        for release in releases {
+            let number = match &facts {
+                Some(facts) => {
+                    let mapped = facts.map_episode(release.raw, release.published_at, newest_raw);
+                    mapped.local
+                }
+                None => Some(release.raw),
+            };
+            if let Some(number) = number {
+                add_rule(&mut covered, number, release.rule);
+            }
+        }
+        covered
     }
 
-    fn covers_everything(&self, covered: &BTreeSet<i64>) -> bool {
-        self.missing.iter().all(|number| covered.contains(number))
+    /// No release of a missing episode was published before this.
+    fn search_back_to(&self) -> Option<Timestamp> {
+        self.missing
+            .iter()
+            .map(|number| {
+                let aired = self.air_times.iter().find(|(of, _)| of == number);
+                aired.map(|(_, at)| *at)
+            })
+            .min()
+            .flatten()
+            .or(self.first_air)
+            .map(|air| air.saturating_sub(WEEK).unwrap_or(air))
+    }
+
+    /// Whether the feed cannot have a better release of any missing episode than `covered` does:
+    /// each has one of the first rule that reads the feed, or of an earlier rule.
+    fn settled_for(&self, feed: &Feed, covered: &Covered) -> bool {
+        let first = self
+            .locked_rule
+            .or_else(|| self.profile.first_rule_for(feeds::feed_id(feed)));
+        self.missing.iter().all(|number| {
+            covered
+                .get(number)
+                .is_some_and(|rule| first.is_none_or(|first| *rule <= first))
+        })
     }
 }
 
@@ -585,7 +633,7 @@ pub struct Searched {
     /// Why the site cut the search short.
     pub stopped: Option<String>,
     /// A failed feed request is no evidence that the site held nothing.
-    failed: bool,
+    pub failed: bool,
 }
 
 impl Searched {
@@ -597,15 +645,39 @@ impl Searched {
     }
 }
 
-/// A shared first feed page and the episode numbers it already supplied.
+/// The episodes a release was found for, each with the first rule of the show's profile that
+/// takes one.
+type Covered = BTreeMap<i64, usize>;
+
+fn add_rule(covered: &mut Covered, number: i64, rule: usize) {
+    let first = covered.entry(number).or_insert(rule);
+    *first = rule.min(*first);
+}
+
+/// A shared first feed page and the episodes it already covers.
 #[derive(Default)]
 pub struct SharedSearch {
     found: Searched,
-    covered: BTreeSet<i64>,
+    covered: Covered,
+}
+
+/// A release of a show in what a feed listed.
+struct Release {
+    /// The episode number in its title.
+    raw: i64,
+    published_at: Option<Timestamp>,
+    /// The rule of the show's profile that takes it.
+    rule: usize,
 }
 
 /// Asks a site's search for a feed's releases of a term.
 pub trait Searcher {
+    fn listing_page(
+        &self,
+        pages: Pages,
+        address: &str,
+        page: usize,
+    ) -> std::result::Result<Vec<FeedArticle>, FeedFetchError>;
     /// The releases, or `None` when this kind of feed cannot be searched.
     fn search(
         &self,
@@ -624,23 +696,41 @@ pub fn matcher_for(show: &Show, min_resolution: i64) -> Matcher {
     )
 }
 
-/// The releases of the show among the articles, as (raw number, published).
+/// The releases of the show among the articles.
 fn releases_in(
+    feed: &Feed,
     articles: &[FeedArticle],
     item: &Due,
     matcher: &Matcher,
     now: Timestamp,
-) -> Vec<(i64, Option<Timestamp>)> {
-    articles
-        .iter()
-        .filter(|article| plausible_for_show(article.published_at, item.first_air, now))
-        .filter_map(|article| {
-            let parsed = parse_release_title(&article.title);
-            let (matched, _) = decide(matcher, &parsed, false);
-            let raw = parsed.episode.filter(|raw| matched && *raw > 0)?;
-            Some((raw, article.published_at))
-        })
-        .collect()
+) -> Vec<Release> {
+    let mut found = Vec::new();
+    for article in articles {
+        if !plausible_for_show(article.published_at, item.first_air, now) {
+            continue;
+        }
+        let listing = Listing {
+            feed: feeds::feed_id(feed),
+            title: &article.title,
+            trusted: article.trusted,
+        };
+        let Some(rule) = item
+            .profile
+            .rank(listing, item.global_resolution, item.locked_rule)
+        else {
+            continue;
+        };
+        let parsed = parse_release_title(&article.title);
+        let (matched, _) = decide(matcher, &parsed, false);
+        if let Some(raw) = parsed.episode.filter(|raw| matched && *raw > 0) {
+            found.push(Release {
+                raw,
+                published_at: article.published_at,
+                rule,
+            });
+        }
+    }
+    found
 }
 
 /// One search of a site; a rate-limited site is recorded as the reason to stop.
@@ -677,10 +767,9 @@ struct SiteSearch<'a> {
 impl SiteSearch<'_> {
     /// Searches the feeds for the show, one request after another.
     ///
-    /// A feed's remaining terms are skipped once its results already cover every missing
-    /// episode; until then the next term may still reach releases the earlier ones did not. With
-    /// `across_feeds` what one feed found counts for the next, and once every missing episode is
-    /// covered the remaining feeds are not asked at all.
+    /// A feed's remaining pages and terms are skipped once it cannot have a better release of any
+    /// missing episode than those found (`Due::settled_for`). With `across_feeds` that counts the
+    /// releases of the feeds before it too, so a feed may not be asked at all.
     ///
     /// With `grouping` a nyaa feed is asked for all the show's names in one search, once a check
     /// has shown the site answers that as it answers the names one by one. A page short of full
@@ -696,16 +785,23 @@ impl SiteSearch<'_> {
         let item = self.item;
         let SharedSearch {
             mut found,
-            mut covered,
+            covered: mut before,
         } = starting;
+        let back_to = item.search_back_to();
         for feed in site_feeds {
             if !across_feeds {
-                covered = BTreeSet::new();
-            } else if item.covers_everything(&covered) {
-                break;
+                before = Covered::new();
+            } else if item.settled_for(feed, &before) {
+                continue;
             }
-            let before = covered.clone();
-            let mut releases: Vec<(i64, Option<Timestamp>)> = Vec::new();
+            let covered_by = |releases: &[Release]| {
+                let mut covered = item.covered(releases, self.now);
+                for (number, rule) in &before {
+                    add_rule(&mut covered, *number, *rule);
+                }
+                covered
+            };
+            let mut releases = Vec::new();
             let host = traffic::host_of(&feed.url);
             let site = sites::site_of(&feed.url);
             // Several names in one search is nyaa's form; even there it is used only once checked.
@@ -746,27 +842,59 @@ impl SiteSearch<'_> {
                     stopped = true;
                     break;
                 }
-                let Some(articles) = articles else {
+                let Some(mut articles) = articles else {
                     checking = false;
                     continue;
                 };
                 let size = u64::try_from(articles.len()).unwrap_or(u64::MAX);
-                let complete = grouping.is_some_and(|grouping| grouping.complete(&host, size));
+                let complete = (site != Some(Site::Nyaa) || articles.len() < nyaa::PAGE_SIZE)
+                    && grouping.is_some_and(|grouping| grouping.complete(&host, size));
                 if let Some(grouping) = grouping {
                     grouping.saw(&host, size);
                 }
+                let mut exhausted = false;
+                if let Some(source) =
+                    Pages::for_url(&feed.url).filter(|p| articles.len() >= p.size())
+                {
+                    let address = sites::with_search_term(&feed.url, "q", term);
+                    let mut matched = Vec::new();
+                    let result = source.extend(
+                        &mut articles,
+                        None,
+                        |page| self.searcher.listing_page(source, &address, page),
+                        |new| {
+                            matched.extend(releases_in(feed, new, item, self.matcher, self.now));
+                            item.settled_for(feed, &covered_by(&matched))
+                                || new
+                                    .iter()
+                                    .rev()
+                                    .find_map(|a| a.published_at)
+                                    .zip(back_to)
+                                    .is_some_and(|(date, start)| date < start)
+                        },
+                    );
+                    exhausted = result.is_ok();
+                    if let Err(reason) = result {
+                        warn!("Incomplete search for '{}': {reason}", item.name);
+                        found.failed = true;
+                        checking = false;
+                        if reason.contains("rate limiting") {
+                            found.stopped = Some(reason);
+                            stopped = true;
+                        }
+                    }
+                }
                 found.add(feed.id.unwrap_or_default(), &articles);
-                releases.extend(releases_in(&articles, item, self.matcher, self.now));
+                releases.extend(releases_in(feed, &articles, item, self.matcher, self.now));
                 pages.push((articles, complete));
-                covered = before
-                    .union(&item.numbers(&releases, self.now))
-                    .copied()
-                    .collect();
-                if groupable && works == Some(true) && *term == grouped && complete {
-                    // The grouped page held every match: the names alone could find nothing more.
+                if stopped {
                     break;
                 }
-                if !checking && item.covers_everything(&covered) {
+                if groupable && works == Some(true) && *term == grouped && (complete || exhausted) {
+                    // The grouped search held every match: the names alone could find nothing more.
+                    break;
+                }
+                if !checking && item.settled_for(feed, &covered_by(&releases)) {
                     break;
                 }
             }
@@ -783,6 +911,7 @@ impl SiteSearch<'_> {
             if found.stopped.is_some() {
                 return found;
             }
+            before = covered_by(&releases);
         }
         found
     }
@@ -834,8 +963,8 @@ impl SiteSearch<'_> {
 
 /// Runs the searches for one show: hosts in turn, each host's requests one after another.
 ///
-/// With `stop_when_found` the feeds are asked one after another by priority instead, and the
-/// lower ones are skipped once what was found covers every missing episode. That saves most
+/// With `stop_when_found` the feeds are asked one after another instead, and those that cannot have
+/// a better release of any missing episode than the ones found are skipped. That saves most
 /// searches of a first run; it is not for finding which feed holds a show's saved files, nor for
 /// showing what every feed carries.
 pub fn search(
@@ -984,16 +1113,16 @@ pub fn search_shared(
                 Ok(Some(articles)) => articles,
             };
             let size = u64::try_from(articles.len()).unwrap_or(u64::MAX);
-            let complete = grouping.complete(&host, size);
+            let complete = size < nyaa::PAGE_SIZE as u64 && grouping.complete(&host, size);
             grouping.saw(&host, size);
             for at in group {
                 let item = sharing[at];
                 let Some(matcher) = matchers.get(&item.show_id) else {
                     continue;
                 };
-                let releases = releases_in(&articles, item, matcher, now);
-                let covered = item.numbers(&releases, now);
-                if complete || item.covers_everything(&covered) {
+                let releases = releases_in(feed, &articles, item, matcher, now);
+                let covered = item.covered(&releases, now);
+                if complete || item.settled_for(feed, &covered) {
                     let kept = articles
                         .iter()
                         .filter(|article| {
@@ -1026,7 +1155,7 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
         return Ok(0);
     };
     let mut added = 0;
-    let matcher = matcher_for(&show, ctx.settings.min_resolution);
+    let matcher = matcher_for(&show, crate::profiles::minimum(ctx, show.id)?);
     for (feed_id, articles) in &found.articles {
         if articles.is_empty() {
             continue;

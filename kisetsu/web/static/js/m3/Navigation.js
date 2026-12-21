@@ -71,7 +71,7 @@ export function NavRail({ route, info, at }) {
     </aside></div>`;
 }
 
-const inBar = (id) => id !== 'logs';
+const inBar = (id) => id !== 'logs' && id !== 'profiles';
 
 export function NavBar({ route }) {
   return html`<nav class="nav-bar" aria-label="Views">
