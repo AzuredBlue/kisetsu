@@ -9,6 +9,7 @@ mod net;
 mod url;
 
 pub mod anilist;
+pub mod feed_filters;
 pub mod fetch;
 pub mod notify;
 pub mod nyaa;

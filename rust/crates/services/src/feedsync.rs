@@ -197,10 +197,10 @@ fn idle_read(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<HashSet<i64>> {
     Ok(allowed)
 }
 
-// A busy English anime listing can turn over its entire first page in under two hours.
+// A busy anime listing can turn over its entire first page in under two hours.
 // Keep an overlap for the shared source even between airings.
 fn idle_interval(feeds: &[Feed]) -> SignedDuration {
-    if matches!(feeds, [one] if one.url == kisetsu_clients::profile::BASE) {
+    if matches!(feeds, [one] if kisetsu_clients::feed_filters::is_shared_listing(&one.url)) {
         SignedDuration::from_hours(1)
     } else {
         IDLE_FEED_REFRESH

@@ -299,6 +299,7 @@ pub enum Site {
     Nyaa,
     SubsPlease,
     TokyoTosho,
+    AnimeTosho,
     /// A Torznab search feed (`…/api?t=search`), as nekoBT, Jackett and Prowlarr serve.
     Torznab,
 }
@@ -327,6 +328,8 @@ pub fn site_of(feed_url: &str) -> Option<Site> {
         && parts.path == "/rss.php"
     {
         Some(Site::TokyoTosho)
+    } else if host == "feed.animetosho.net" && parts.path == "/rss2" {
+        Some(Site::AnimeTosho)
     } else if is_torznab_search {
         Some(Site::Torznab)
     } else {
@@ -510,7 +513,7 @@ pub fn search_feed(
             let address = with_search_term(feed_url, "terms", term);
             parse_feed(&fetcher.fetch_bytes(&address, RequestKind::Search)?, None).map(Some)
         }
-        Some(Site::Torznab) => {
+        Some(Site::Torznab | Site::AnimeTosho) => {
             let address = with_search_term(feed_url, "q", term);
             parse_feed(&fetcher.fetch_bytes(&address, RequestKind::Search)?, None).map(Some)
         }

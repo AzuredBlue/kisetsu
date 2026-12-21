@@ -5,6 +5,7 @@ import { showModal } from './Modal.js';
 import { toast } from './Toast.js';
 
 function Review({ plan, close, refresh }) {
+  const uploaders = plan.sources.some(s => s.uploader);
   const [groups, setGroups] = useState(() => plan.sources.map(s => s.rule.release_group));
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -20,7 +21,7 @@ function Review({ plan, close, refresh }) {
       const result = await apiFetch('/api/feeds/merge', { method: 'POST', json: { plan, groups }, quiet: true });
       setBackup(result.backup);
       refresh();
-      toast('Combined feeds into one Nyaa feed.', 'success');
+      toast(`Combined feeds into one ${plan.target} feed.`, 'success');
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -37,10 +38,10 @@ function Review({ plan, close, refresh }) {
   return html`<form onSubmit=${submit}>
     <h2>Combine ${plan.sources.length} feeds into one?</h2>
     <div class="body">
-      <p>Replace these feeds with Nyaa’s English-translated anime feed. <strong>${plan.profile.name}</strong> will use these rules in order. Other categories and releases matching no rule will be skipped.</p>
+      <p>Replace these feeds with one ${plan.target} feed. ${plan.target === 'Nyaa' ? 'Only English-translated anime will be included.' : 'The indexer and its shared settings stay the same.'} <strong>${plan.profile.name}</strong> will use these rules in order. Releases matching no rule will be skipped.</p>
       <p>Keep ${plan.shows} shows, download history and ${plan.listings} listings. Merge ${plan.duplicates} duplicate listings. Locked and pinned shows stay on their corresponding rule.</p>
-      <p>Check the suggested groups for each uploader. Separate multiple tags with commas. Title filters match literal text.</p>
-      ${plan.sources.map(({ name, uploader, rule, fixed, url }, i) => html`<div key=${url}>
+      <p>${uploaders ? 'Check the suggested groups for each uploader.' : 'Group tags are optional.'} Separate multiple tags with commas. Title filters match literal text.</p>
+      ${plan.sources.map(({ name, uploader, rule, fixed }, i) => html`<div key=${rule.feed}>
         <label class="field-label" for=${'merge-' + i}>${i + 1}. ${name} · Release groups${uploader ? ' for @' + uploader : ''}</label>
         <input id=${'merge-' + i} class="field" placeholder="Any group" required=${!!uploader} disabled=${busy} maxlength="512" value=${groups[i]}
           onInput=${e => setGroups(groups.map((g, j) => i === j ? e.target.value : g))} />
@@ -49,7 +50,7 @@ function Review({ plan, close, refresh }) {
       </div>`)}
       ${warnings.map(w => html`<p class="error-text">${w}</p>`)}
       <p>Kisetsu will save a backup first. qBittorrent’s RSS configuration stays unchanged.</p>
-      <label><input type="checkbox" required disabled=${busy} checked=${confirmed} onChange=${e => setConfirmed(e.target.checked)} /> I reviewed the rules and understand that title tags cannot verify uploader accounts.</label>
+      <label><input type="checkbox" required disabled=${busy} checked=${confirmed} onChange=${e => setConfirmed(e.target.checked)} /> I reviewed the rules and understand that ${uploaders ? 'title tags cannot verify uploader accounts.' : 'literal title filters may differ from indexer searches.'}</label>
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
     </div>
     <div class="actions"><button type="button" class="btn" disabled=${busy} onClick=${() => close(false)}>Cancel</button>

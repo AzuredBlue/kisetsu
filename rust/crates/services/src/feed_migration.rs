@@ -1,21 +1,25 @@
-//! An explicit, reviewed conversion of ranked Nyaa feeds. Never run on startup.
+//! An explicit, reviewed conversion of ranked feeds on one indexer. Never run on startup.
 use crate::{
     Error, Result, backup,
     context::Context,
     feeds,
     profiles::{self, Rule},
 };
-use kisetsu_clients::{nyaa, profile::BASE};
+use kisetsu_clients::feed_filters::shared_feed;
 use kisetsu_db::schema::Show;
 use kisetsu_domain::parsing::extract_release_group_tag;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::LazyLock,
+};
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     name: String,
-    url: String,
+    revision: String,
     uploader: Option<String>,
     rule: Rule,
     fixed: Vec<String>,
@@ -44,10 +48,16 @@ fn invalid(message: &str) -> Error {
 }
 
 pub fn review(ctx: &Context<'_>) -> Result<Plan> {
+    Ok(prepare(ctx)?.0)
+}
+
+// Compare URLs on the server. An API key must never be round-tripped through the dialog.
+fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
+    static REVISIONS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
     let ranked = feeds::ranked(ctx)?;
     if !(2..=24).contains(&ranked.len()) {
         return Err(invalid(
-            "Choose between 2 and 24 ranked Nyaa feeds to combine.",
+            "Choose between 2 and 24 ranked feeds on one indexer to combine.",
         ));
     }
     let mut saved = profiles::list(ctx)?;
@@ -81,11 +91,20 @@ pub fn review(ctx: &Context<'_>) -> Result<Plan> {
     }
     let shows = Show::select(ctx.conn, "ORDER BY id", [])?;
     let mut sources = Vec::new();
+    let mut destination = None;
     for feed in &ranked {
         let id = feeds::feed_id(feed);
-        let filter = nyaa::filters(&feed.url).ok_or_else(|| Error::Invalid(format!(
-            "Cannot convert '{}'. Only Nyaa anime RSS feeds with simple search terms, uploaders and optional trusted filtering are supported.",feed.name
+        let shared = shared_feed(&feed.url).ok_or_else(|| Error::Invalid(format!(
+            "Cannot convert '{}'. Use simple searches on Nyaa, Torznab (including nekoBT), Tokyo Toshokan or Anime Tosho.", feed.name
         )))?;
+        let target = (shared.label, shared.address);
+        if destination.as_ref().is_some_and(|first| first != &target) {
+            return Err(invalid(
+                "Feeds must use the same indexer, account, categories and options. Keep distinct sources in separate profile rules.",
+            ));
+        }
+        destination = Some(target);
+        let filter = shared.filters;
         let mut counts = BTreeMap::<String, usize>::new();
         if filter.uploader.is_some() {
             let mut query = ctx
@@ -115,7 +134,7 @@ pub fn review(ctx: &Context<'_>) -> Result<Plan> {
             .collect();
         sources.push(Source {
             name: feed.name.clone(),
-            url: feed.url.clone(),
+            revision: format!("{:016x}", REVISIONS.hash_one(&feed.url)),
             uploader: filter.uploader,
             fixed,
             rule: Rule {
@@ -148,18 +167,22 @@ pub fn review(ctx: &Context<'_>) -> Result<Plan> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    Ok(Plan {
-        profile,
-        sources,
-        shows: shows.len(),
-        listings,
-        duplicates,
-        target: BASE.into(),
-    })
+    let (target, address) = destination.ok_or_else(|| invalid("No feeds to combine."))?;
+    Ok((
+        Plan {
+            profile,
+            sources,
+            shows: shows.len(),
+            listings,
+            duplicates,
+            target,
+        },
+        address,
+    ))
 }
 
 pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
-    let plan = review(ctx)?;
+    let (plan, address) = prepare(ctx)?;
     if plan != request.plan || request.groups.len() != plan.sources.len() {
         return Err(invalid(
             "The feed setup changed. Review the migration again.",
@@ -198,7 +221,7 @@ pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
     profiles::validate(ctx, &profile)?;
     let saved = backup::safety_copy(ctx, "feed-merge")?
         .ok_or_else(|| invalid("A backup file is required before combining feeds."))?;
-    let target = feeds::add_feed(ctx, "Nyaa", BASE, None)?;
+    let target = feeds::add_feed(ctx, &plan.target, &address, None)?;
     let id = feeds::feed_id(&target);
     // Keep the union of show matches when the same listing occurred on several feeds, and the title
     // it was last seen with. A conflicting trust flag must not promote a release to trusted.
@@ -275,6 +298,7 @@ mod tests {
         fakes::{START, anilist_show, article},
         ingest, shows,
     };
+    use kisetsu_clients::profile::BASE;
     use kisetsu_db::store;
     use std::path::Path;
 
@@ -377,5 +401,130 @@ mod tests {
             ingest::ingest(&mut ctx, feed, &[item]).unwrap();
         }
         assert!(review(&ctx).is_err());
+    }
+    #[test]
+    fn nekobt_migration_keeps_search_rank_and_does_not_expose_the_api_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = store::open(&dir.path().join("test.db")).unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let base = "https://nekobt.to/api/torznab/api";
+        let a = feeds::add_feed(
+            &mut ctx,
+            "First",
+            &format!("{base}?t=search&cat=5070&apikey=private&q=Knight-Subs"),
+            None,
+        )
+        .unwrap();
+        let b = feeds::add_feed(
+            &mut ctx,
+            "Second",
+            &format!("{base}?apikey=private&q=ToonsHub&cat=5070&t=search"),
+            None,
+        )
+        .unwrap();
+        profiles::ensure_default(&mut ctx).unwrap();
+        let items = kisetsu_clients::rss::parse_feed(
+            include_bytes!("../../clients/src/rss/fixtures/nekobt.xml"),
+            None,
+        )
+        .unwrap();
+        ingest::ingest(&mut ctx, &a, &items[..1]).unwrap();
+        ingest::ingest(&mut ctx, &b, &items[1..]).unwrap();
+        let req = request(&ctx);
+        assert_eq!(req.plan.target, "nekoBT");
+        assert!(
+            !serde_json::to_string(&req.plan)
+                .unwrap()
+                .contains("private")
+        );
+        apply(&mut ctx, req).unwrap();
+        let shared = feeds::ranked(&ctx).unwrap().remove(0);
+        assert_eq!(
+            shared.url,
+            format!("{base}?apikey=private&cat=5070&t=search")
+        );
+        let p = profiles::list(&ctx).unwrap().remove(0);
+        for (index, item) in items.iter().enumerate() {
+            assert!(!item.title.contains("{Tags:"));
+            assert!(!item.trusted);
+            assert_eq!(
+                p.rank(
+                    &ctx,
+                    feeds::feed_id(&shared),
+                    &item.title,
+                    item.info_hash.as_deref(),
+                    item.trusted,
+                    None
+                )
+                .unwrap(),
+                Some(index)
+            );
+        }
+        let preview = profiles::preview(&ctx, &p).unwrap();
+        assert_eq!(preview.rows.len(), 2);
+        let mut trusted = p;
+        trusted.rules[0].trusted = true;
+        assert_eq!(
+            trusted
+                .rank(
+                    &ctx,
+                    feeds::feed_id(&shared),
+                    &items[0].title,
+                    None,
+                    false,
+                    None
+                )
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn merging_requires_the_same_indexer_and_settings() {
+        let conn = store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        feeds::add_feed(
+            &mut ctx,
+            "A",
+            "http://localhost:9696/1/api?t=search&cat=5070&apikey=a&q=First",
+            None,
+        )
+        .unwrap();
+        let second = feeds::add_feed(
+            &mut ctx,
+            "B",
+            "http://localhost:9696/1/api?t=search&cat=5070&apikey=a&q=Second",
+            None,
+        )
+        .unwrap();
+        profiles::ensure_default(&mut ctx).unwrap();
+        let stale = request(&ctx);
+        for url in [
+            "http://localhost:9696/2/api?t=search&cat=5070&apikey=a&q=Second",
+            "http://localhost:9696/1/api?t=search&cat=5070&apikey=b&q=Second",
+            "http://localhost:9696/1/api?t=search&cat=5000&apikey=a&q=Second",
+            BASE,
+        ] {
+            conn.execute(
+                "UPDATE feeds SET url=? WHERE id=?",
+                kisetsu_db::rusqlite::params![url, second.id],
+            )
+            .unwrap();
+            assert!(review(&ctx).is_err());
+        }
+        conn.execute(
+            "UPDATE feeds SET url=replace(url,'apikey=a','apikey=b')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE feeds SET url=replace(?,'apikey=a','apikey=b') WHERE id=?",
+            kisetsu_db::rusqlite::params![second.url, second.id],
+        )
+        .unwrap();
+        assert_ne!(review(&ctx).unwrap(), stale.plan);
+        assert!(apply(&mut ctx, stale).is_err());
     }
 }

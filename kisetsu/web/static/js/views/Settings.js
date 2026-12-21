@@ -369,7 +369,7 @@ export function Settings() {
           <button type="button" class="btn sm" onClick=${() => { form.set('feed_refresh_minutes', 15); form.set('hunt_interval_minutes', 2); }}>Use 15 / 2 min</button>
         <//>
         <${SetRow} name="AniList sync (min)" htmlFor="set-sync" hint="How often your AniList list is read." size="num"><input id="set-sync" type="number" min="1" max="10080" class="field num" ...${bind('anilist_sync_minutes')} /><//>
-        <${SetRow} name="Feed check (min)" htmlFor="set-feeds" hint="Routine checks for missing episodes slow to hourly after a day. A single shared Nyaa feed also checks hourly between airings." size="num"><input id="set-feeds" type="number" min="5" max="240" class="field num" ...${bind('feed_refresh_minutes')} /><//>
+        <${SetRow} name="Feed check (min)" htmlFor="set-feeds" hint="Routine checks for missing episodes slow to hourly after a day. A shared Nyaa, Torznab, Tokyo Toshokan or Anime Tosho feed also checks hourly between airings." size="num"><input id="set-feeds" type="number" min="5" max="240" class="field num" ...${bind('feed_refresh_minutes')} /><//>
         <${SetRow} name="Check after airing (min)" htmlFor="set-hunt" hint="How often to hunt for a missing release during the first day after airing." size="num"><input id="set-hunt" type="number" min="2" max="60" class="field num" ...${bind('hunt_interval_minutes')} /><//>
         <${SetRow} name="Look early for new shows (h)" htmlFor="set-early" hint="For a show's first episodes only: start looking this long before AniList's air time. 0 waits for the stated time." size="num"><input id="set-early" type="number" min="0" max="168" class="field num" ...${bind('early_air_tolerance_hours')} /><//>
       </div>
