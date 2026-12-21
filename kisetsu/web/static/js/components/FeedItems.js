@@ -33,7 +33,7 @@ function Status({ feeds, selected, recent }) {
   const feed = selected === null ? null : feeds.find(f => f.id === selected);
   const lastRead = feed ? feed.last_ok_at : feeds.reduce((best, f) => (f.last_ok_at && (!best || f.last_ok_at > best) ? f.last_ok_at : best), null);
   return html`<div class="row wrap feed-status">
-    ${feed?.failing_since ? feedHealth(feed) : lastRead ? feedHealth({ last_ok_at: lastRead }) : html`<span class="muted">Not read yet</span>`}
+    ${feeds.length < 2 ? null : feed?.failing_since ? feedHealth(feed) : lastRead ? feedHealth({ last_ok_at: lastRead }) : html`<span class="muted">Not read yet</span>`}
     ${recent ? html`<span class="muted">${recent} new in the last day</span>` : null}
   </div>`;
 }
@@ -112,22 +112,24 @@ export function FeedItems({ feeds, selected, onSelect }) {
   const pages = shown ? Math.max(1, Math.ceil(shown.total / size)) : 1;
   const go = (n) => setAt({ key, page: Math.min(Math.max(n, 0), pages - 1) });
   const feed = selected === null ? null : feeds.find(f => f.id === selected);
+  // One feed leaves nothing to pick, and the feed list already says when it was read.
+  const several = feeds.length > 1;
   return html`<div class="feed-items">
     <div class="feed-items-head">
       <h2 class="section-title">Feed items</h2>
       ${feed
         ? html`<button type="button" class="chip feed-filter" aria-pressed="true" onClick=${() => onSelect(null)} title="Show every feed's releases">${feed.name}<${Icon} name="x" small /></button>`
-        : html`<span class="page-sub feed-filter-hint truncate">All feeds. Pick one on the left to see only its releases.</span>`}
+        : several ? html`<span class="page-sub feed-filter-hint truncate">All feeds. Pick one on the left to see only its releases.</span>` : null}
       <${Seg} small label="Which releases" value=${mine ? 'mine' : 'all'} onChange=${(v) => { setMine(v === 'mine'); save(v === 'mine'); }} options=${[['mine', 'For my shows'], ['all', 'Everything']]} />
     </div>
-    <${FeedPills} feeds=${feeds} selected=${selected} onSelect=${onSelect} />
+    ${several ? html`<${FeedPills} feeds=${feeds} selected=${selected} onSelect=${onSelect} />` : null}
     <div class="feed-sub">
       <${Status} feeds=${feeds} selected=${selected} recent=${shown ? shown.new_recent : 0} />
     </div>
     <div class="card card-divided item-list" ref=${list}>
       ${!shown ? (error ? html`<${LoadError} what="the releases" error=${error} reload=${reload} />` : null) : !shown.items.length
         ? html`<div class="empty"><div>${mine ? 'No releases for your shows yet' : 'Nothing read yet'}</div><p class="field-hint">${mine ? 'Releases that match a show you follow show up here.' : 'Articles show up here as soon as a feed has been read.'}</p></div>`
-        : shown.items.map(item => html`<${Row} key=${item.id} item=${item} now=${now} showFeed=${selected === null} />`)}
+        : shown.items.map(item => html`<${Row} key=${item.id} item=${item} now=${now} showFeed=${several && selected === null} />`)}
     </div>
     <${Pager} page=${page} pages=${pages} onPage=${go} />
   </div>`;
