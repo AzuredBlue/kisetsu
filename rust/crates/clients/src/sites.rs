@@ -55,8 +55,11 @@ fn split_segments(title: &str) -> Vec<&str> {
 fn clean_segment(segment: &str) -> String {
     let without_markers = MARKERS.replace_all(segment, " ");
     let without_punctuation = PUNCTUATION.replace_all(&without_markers, " ");
+    // Long titles often lose their trailing clause or punctuation in filenames.
+    // The local matcher still checks the full aliases before accepting the result.
     without_punctuation
         .split_whitespace()
+        .take(10)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -67,13 +70,14 @@ fn clean_segment(segment: &str) -> String {
 /// is kept, so a loose term costs nothing but a few discarded rows.
 pub fn search_terms<'a>(titles: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
+    let mut subtitles = Vec::new();
     let mut seen = HashSet::new();
     for title in titles
         .into_iter()
         .flatten()
         .filter(|title| !title.is_empty())
     {
-        for segment in split_segments(title) {
+        for (index, segment) in split_segments(title).into_iter().enumerate() {
             let term = clean_segment(segment);
             let mut words = term.split_whitespace();
             let (first, second) = (words.next(), words.next());
@@ -82,11 +86,18 @@ pub fn search_terms<'a>(titles: impl IntoIterator<Item = Option<&'a str>>) -> Ve
                 (Some(word), None) => word.chars().count() >= 4,
                 _ => false,
             };
-            if long_enough && seen.insert(term.to_lowercase()) {
-                terms.push(term);
+            if long_enough {
+                if index == 0 {
+                    terms.push(term);
+                } else {
+                    subtitles.push(term);
+                }
             }
         }
     }
+    // A subtitle must not crowd a standalone release alias out of the three queries.
+    terms.extend(subtitles);
+    terms.retain(|term| seen.insert(term.to_lowercase()));
     // Release names are written in Latin letters, so a name in another script is only asked for
     // when it is all there is.
     let latin: Vec<String> = terms
@@ -94,8 +105,20 @@ pub fn search_terms<'a>(titles: impl IntoIterator<Item = Option<&'a str>>) -> Ve
         .filter(|term| term.chars().any(|c| c.is_ascii_alphabetic()))
         .cloned()
         .collect();
-    let chosen = if latin.is_empty() { terms } else { latin };
-    chosen.into_iter().take(MAX_TERMS).collect()
+    let mut chosen = if latin.is_empty() { terms } else { latin };
+    // Preserve the preferred names, but leave room for a concise alias
+    // when the remaining translations are all long descriptive titles.
+    if chosen.len() > MAX_TERMS && chosen[MAX_TERMS - 1].split_whitespace().count() > 5 {
+        if let Some(at) = chosen
+            .iter()
+            .skip(MAX_TERMS)
+            .position(|term| term.len() >= 6 && term.split_whitespace().count() <= 5)
+        {
+            chosen.swap(MAX_TERMS - 1, MAX_TERMS + at);
+        }
+    }
+    chosen.truncate(MAX_TERMS);
+    chosen
 }
 
 /// Several names as one nyaa search: `((a)|(b))`.
@@ -507,6 +530,36 @@ pub fn search_feed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_release_aliases_survive_long_titles_and_subtitles() {
+        let terms = search_terms(
+            [
+                "Mezametara Saikyou Soubi to Uchuusen-mochi datta node",
+                "Reborn as a Space Mercenary: I Woke Up Piloting the Strongest Starship!",
+                "Saikyosoubi",
+            ]
+            .map(Some),
+        );
+        assert_eq!(terms[2], "Saikyosoubi");
+        let terms = search_terms(
+            [
+                "Tsuihou Sareta Cheat Fuyo Majutsushi: More words",
+                "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life",
+                "The Exiled Cheating Magician Enjoys an Unrestrained Second Life",
+                "Chii-Fuyo",
+            ]
+            .map(Some),
+        );
+        assert_eq!(terms[2], "Chii Fuyo");
+        let terms = search_terms([Some(
+            "Now That I Can Control Reality With A Mouse Cursor, I'm Gonna Click Away On The Girls!",
+        )]);
+        assert_eq!(
+            terms,
+            ["Now That I Can Control Reality With A Mouse Cursor"]
+        );
+    }
 
     #[test]
     fn torznab_and_tokyotosho_feeds_can_be_searched() {
