@@ -4,6 +4,11 @@ import { useTheme } from '../theme.js';
 import { Icon } from './Icon.js';
 import { swatchColors } from '../m3/scheme.js';
 
+// Empties the search box it is in and puts the cursor back there.
+export function ClearSearch({ onClear }) {
+  return html`<button type="button" class="btn plain icon-only" aria-label="Clear" title="Clear (Esc)" onClick=${(e) => { onClear(); e.currentTarget.parentElement.querySelector('input').focus(); }}><${Icon} name="x" small /></button>`;
+}
+
 // A switch for a choice between on and off; a connected button group for any other.
 export function Seg({ value, options, onChange, small = false, icons = false, label }) {
   if (typeof options[0][0] === 'boolean') {

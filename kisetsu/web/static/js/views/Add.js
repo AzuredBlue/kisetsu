@@ -5,6 +5,7 @@ import { go } from '../router.js';
 import { useResource } from '../store.js';
 import { Select } from '../m3/Menu.js';
 import { addList, feeds as feedsData, profiles } from '../data.js';
+import { ClearSearch } from '../components/Controls.js';
 import { Icon, Spinner } from '../components/Icon.js';
 import { Poster, RuleList } from '../components/ShowSummary.js';
 import { toast } from '../components/Toast.js';
@@ -75,6 +76,7 @@ function PickEntry({ list, text, setText, onOpen }) {
       <div class="add-search">
         <${Icon} name="search" small />
         <input class="field" type="search" placeholder="Search your AniList list" value=${text} onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter' && first) onOpen(first); }} autofocus aria-label="Search your AniList list" />
+        ${text ? html`<${ClearSearch} onClear=${() => setText('')} />` : null}
       </div>
       ${data && data.fetched_at ? html`<p class="field-hint add-hint">${searching ? `${plural(found.length, 'match', 'matches')}. ` : ''}AniList list read ${relativeTime(data.fetched_at, Date.now())}. Kisetsu adds Planning shows itself once their season is the current or next one. ${syncButton}</p>` : null}
     </section>

@@ -3,7 +3,7 @@ import { useResource } from '../store.js';
 import { useReorder } from '../reorder.js';
 import { go, useNow } from '../router.js';
 import { shows as showsData, status as statusData } from '../data.js';
-import { Seg } from '../components/Controls.js';
+import { ClearSearch, Seg } from '../components/Controls.js';
 import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
 import { newestAired, ShowCard, ShowRow } from '../components/ShowSummary.js';
@@ -121,6 +121,7 @@ export function Shows() {
     <div class="add-search shows-filter">
       <${Icon} name="search" small />
       <input ref=${filter} class="field" type="search" placeholder="Filter shows" aria-label="Filter shows" title="Press / to filter" value=${query} onInput=${(e) => search(e.target.value)} onKeyDown=${onFilterKey} />
+      ${query ? html`<${ClearSearch} onClear=${() => search('')} />` : null}
     </div>
     <button type="button" class="btn sm primary" onClick=${() => go('add')} aria-label="Add show" title="Add a show from your AniList list"><${Icon} name="plus" small /><span>Add show</span></button>
     <${Seg} small icons label="View" value=${view} onChange=${changeView} options=${[['grid', 'Grid view', 'grid', 'Poster grid'], ['list', 'List view', 'list', 'Compact list']]} />
