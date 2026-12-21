@@ -318,6 +318,37 @@ fn a_routine_read_skips_an_idle_feed_but_startup_and_a_manual_refresh_read_it() 
 }
 
 #[test]
+fn shared_nyaa_keeps_an_hourly_overlap_and_respects_the_hunt_interval() {
+    let env = Env::new();
+    env.anilist()
+        .shows
+        .push(anilist_show(1, "Sousou no Frieren"));
+    env.add_feed("Nyaa", NYAA);
+    env.jobs.startup().unwrap();
+    assert_eq!(
+        env.jobs.refresh_feeds(false).unwrap(),
+        Some(Duration::from_secs(3600))
+    );
+    env.advance(SignedDuration::from_mins(59));
+    env.jobs.refresh_feeds(false).unwrap();
+    assert_eq!(fetched(&env, NYAA), 1);
+    env.advance(SignedDuration::from_mins(1));
+    env.jobs.refresh_feeds(false).unwrap();
+    assert_eq!(fetched(&env, NYAA), 2);
+
+    let env = Env::new();
+    env.change_settings(|settings| settings.hunt_interval_minutes = 2);
+    airing(&env, 1);
+    env.add_feed("Nyaa", NYAA);
+    env.jobs.startup().unwrap();
+    for reads in 1..=3 {
+        assert_eq!(env.jobs.hunt().unwrap(), Some(Duration::from_secs(120)));
+        assert_eq!(fetched(&env, NYAA), reads);
+        env.advance(SignedDuration::from_mins(2));
+    }
+}
+
+#[test]
 fn with_nothing_missing_the_routine_read_sleeps_until_a_feed_is_idle_and_the_hunt_reports_no_read()
 {
     let env = Env::new();

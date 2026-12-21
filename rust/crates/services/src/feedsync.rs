@@ -197,6 +197,16 @@ fn idle_read(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<HashSet<i64>> {
     Ok(allowed)
 }
 
+// A busy English anime listing can turn over its entire first page in under two hours.
+// Keep an overlap for the shared source even between airings.
+fn idle_interval(feeds: &[Feed]) -> SignedDuration {
+    if matches!(feeds, [one] if one.url == kisetsu_clients::profile::BASE) {
+        SignedDuration::from_hours(1)
+    } else {
+        IDLE_FEED_REFRESH
+    }
+}
+
 /// When the routine read next has a feed to read: after `interval` while a show needs one, else
 /// when the first feed has been idle long enough or the next wanted episode airs (`None`:
 /// neither).
@@ -214,7 +224,7 @@ pub fn next_read_at(ctx: &Context<'_>, interval: SignedDuration) -> Result<Optio
         .filter(|feed| feed.last_fetch_at.is_none() || idle.contains(&feed_id(feed)))
         .map(|feed| match feed.last_fetch_at {
             None => ctx.now,
-            Some(read) => read.checked_add(IDLE_FEED_REFRESH).unwrap_or(read),
+            Some(read) => read.checked_add(idle_interval(&all_feeds)).unwrap_or(read),
         })
         .collect();
     let next_air = ctx
@@ -274,7 +284,7 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
             needed
                 .get(&id)
                 .is_some_and(|every| since >= (*every - READ_SLACK).max(RECENT_READ))
-                || (idle.contains(&id) && since >= IDLE_FEED_REFRESH)
+                || (idle.contains(&id) && since >= idle_interval(&all_feeds))
         })
         .map(|f| planned(ctx, f))
         .collect()
