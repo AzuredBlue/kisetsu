@@ -145,6 +145,15 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
                     *counts.entry(group).or_default() += 1;
                 }
             }
+            // A show held to this feed keeps its group, which may have no listing stored.
+            for show in shows
+                .iter()
+                .filter(|s| s.feed_is_fixed() && s.feed_id == feed.id)
+            {
+                if let Some(group) = &show.learned_group {
+                    counts.entry(group.clone()).or_default();
+                }
+            }
         }
         // A single account may publish under several tags. Put its most frequent tag first.
         let mut tags: Vec<_> = counts.into_iter().collect();
@@ -357,10 +366,12 @@ mod tests {
         .unwrap();
         let second = feeds::add_feed(&mut ctx, "Other", BASE, None).unwrap();
         profiles::ensure_default(&mut ctx).unwrap();
-        let mut show = shows::apply_anilist(&mut ctx, &[anilist_show(1, "One")])
-            .unwrap()
-            .added
-            .remove(0);
+        let listed = [anilist_show(1, "One"), anilist_show(2, "Two")];
+        let mut added = shows::apply_anilist(&mut ctx, &listed).unwrap().added;
+        let mut locked = added.remove(1);
+        let grab = feeds::Evidence::Grab;
+        feeds::lock(&mut ctx, &mut locked, &first, grab, None, Some("OldTeam")).unwrap();
+        let mut show = added.remove(0);
         feeds::pin(&mut ctx, &mut show, &second).unwrap();
         let items = ["[Team] One - 01 (1080p)", "[TeamRaws] One - 02 (1080p)"]
             .map(|t| article(t, Some(START), None, None, None));
@@ -376,7 +387,7 @@ mod tests {
         assert!(offer(&ctx).unwrap().is_some());
         let req = request(&ctx);
         assert_eq!((req.plan.listings, req.plan.duplicates), (2, 1));
-        assert_eq!(req.groups[0], "Team, TeamRaws");
+        assert_eq!(req.groups[0], "Team, TeamRaws, OldTeam");
         let archive = apply(&mut ctx, req).unwrap();
         assert!(offer(&ctx).unwrap().is_none());
         assert_eq!(feeds::ranked(&ctx).unwrap().len(), 1);
