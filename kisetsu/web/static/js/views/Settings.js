@@ -150,7 +150,7 @@ export function Settings() {
   const form = useDraft(initial, 'settings');
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState('');
-  const [test, setTest] = useState({ state: '', text: '' });
+  const [test, setTest] = useState({ state: '', text: '', login: '' });
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
   useEffect(() => onLeave(async (target) => {
@@ -212,14 +212,16 @@ export function Settings() {
     } catch { /* apiFetch reports errors */ } finally { setRenaming(''); }
   };
 
+  // A result holds only for the address and login it was tested with.
+  const login = ['qbit_host', 'qbit_username', 'qbit_password'].map(key => form.value(key)).join('\n');
   const testConnection = async () => {
-    setTest({ state: 'wait', text: 'Testing…' });
+    setTest({ state: 'wait', text: 'Testing…', login });
     const body = { qbit_host: form.value('qbit_host'), qbit_username: form.value('qbit_username') };
     if (form.value('qbit_password')) body.qbit_password = form.value('qbit_password');
     try {
       const result = await apiFetch('/api/settings/test-qbit', { method: 'POST', json: body, quiet: true });
-      setTest({ state: 'ok', text: `Connected (qBit ${result.app_version})` });
-    } catch (err) { setTest({ state: 'bad', text: err.message }); }
+      setTest({ state: 'ok', text: `Connected (qBit ${result.app_version})`, login });
+    } catch (err) { setTest({ state: 'bad', text: err.message, login }); }
   };
 
   const setNotifications = async (on) => { await applyNow({ desktop_notifications: on }); reload(); };
@@ -347,7 +349,7 @@ export function Settings() {
                   <div><label class="field-label" for="set-qbit-pass">Password</label><input id="set-qbit-pass" class="field" placeholder=" " type="password" autocomplete="new-password" ...${bind('qbit_password')} /></div>
                 </div>
                 <p class="field-hint">Leave the password blank to keep the saved one.</p>
-                <div class="row"><button type="button" class="btn sm" onClick=${testConnection}>Test connection</button><span class=${`test-${test.state}`}>${test.text}</span></div>
+                <div class="row"><button type="button" class="btn sm" onClick=${testConnection}>Test connection</button>${test.login === login ? html`<span class=${`test-${test.state}`}>${test.text}</span>` : null}</div>
               </div>
             <//>
             <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Follows your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" placeholder=" " ...${bind('anilist_username')} /><//>
