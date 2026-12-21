@@ -115,6 +115,11 @@ impl LogRing {
         }
     }
 
+    /// What names this run.
+    pub fn run(&self) -> &str {
+        &self.run
+    }
+
     /// The last `limit` lines; with `after` from this `run`, only the lines since.
     ///
     /// `full` says the lines replace what the caller holds: after a restart, or when lines it

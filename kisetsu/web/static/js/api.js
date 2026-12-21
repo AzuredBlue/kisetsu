@@ -25,7 +25,16 @@ export async function apiFetch(path, { method = 'GET', json, file, headers = {},
     options.body = JSON.stringify(json);
   }
   if (file !== undefined) options.body = file;
-  const response = await send(path, options, quiet);
+  return body(await send(path, options, quiet));
+}
+
+// What `path` answers, and the server's state it was made in, which stays the same until something changes.
+export async function apiAnswer(path) {
+  const response = await send(path, { method: 'GET', headers: {} }, true);
+  return { data: await body(response), state: response.headers.get('X-Kisetsu-State') };
+}
+
+async function body(response) {
   try { return await response.json(); } catch (err) { return null; }
 }
 

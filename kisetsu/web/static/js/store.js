@@ -1,7 +1,7 @@
 // Server data lives here. A resource is fetched when a view first uses it and again whenever the
 // server says (over the event stream) that its topic changed. Only the downloads under way are polled (data.js).
 import { useLayoutEffect, useState } from './ui.js';
-import { apiFetch, earlyAt } from './api.js';
+import { apiAnswer, earlyAt } from './api.js';
 
 // Components that show the connection state; each resource keeps its own listeners.
 const connectionListeners = new Set();
@@ -26,6 +26,7 @@ export class Resource {
     this.inflight = null;
     this.again = false;
     this.started = 0;
+    this.state = null;
     this.timer = null;
     this.listeners = new Set();
   }
@@ -41,8 +42,9 @@ export class Resource {
     this.stale = false;
     // An answer the page asked for before the scripts ran holds the data of that moment.
     this.started = earlyAt(this.url()) ?? Date.now();
-    this.inflight = apiFetch(this.url(), { quiet: true })
-      .then((answer) => { this.data = this.take(answer); this.at = Date.now(); this.error = null; })
+    this.state = null;
+    this.inflight = apiAnswer(this.url())
+      .then(({ data, state }) => { this.data = this.take(data); this.state = state; this.at = Date.now(); this.error = null; })
       .catch((err) => { this.error = err; this.stale = true; })
       .finally(() => {
         this.inflight = null;
@@ -55,6 +57,12 @@ export class Resource {
   invalidate() {
     this.stale = true;
     this.refresh();
+  }
+
+  // Refetch unless the data, or the answer on its way, was made in this state of the server.
+  invalidateUnless(state) {
+    if (this.inflight) this.inflight.then(() => { if (this.state !== state) this.invalidate(); });
+    else if (this.state !== state) this.invalidate();
   }
 
   // Refetch stale data that is in use: not while the page is hidden (it is refetched once shown), and at most once per MIN_REFETCH_MS.
@@ -125,14 +133,17 @@ function matches(r, topics) {
   return mine.some(t => topics.includes(t));
 }
 
-// `since`: only data fetched before then is stale.
-export function invalidate(topics, since = Infinity) {
-  resources.forEach(r => { if (r.started < since && matches(r, topics)) r.invalidate(); });
+// `since`: only data fetched before then is stale. `state`: nor is data the server answered in that state.
+export function invalidate(topics, since = Infinity, state = undefined) {
+  resources.forEach(r => {
+    if (r.started >= since || !matches(r, topics)) return;
+    if (state) r.invalidateUnless(state); else r.invalidate();
+  });
 }
 
-// Opens the event stream. The server sends "*" first on every (re)connect, which refetches whatever is in use and
-// was fetched before the stream opened: anything asked for since then already holds every change the stream has
-// not told of yet, so a page that has just loaded does not fetch it all twice.
+// Opens the event stream. The server sends "*" and its state first on every (re)connect, which refetches whatever is
+// in use, was fetched before the stream opened and was answered in another state. The rest already holds every change
+// the stream has not told of yet, so neither a page that has just loaded nor one shown again fetches it twice.
 export function connect() {
   let source = document.hidden ? null : openStream();
   let idle;
@@ -168,7 +179,7 @@ function openStream() {
     let message;
     try { message = JSON.parse(event.data); } catch (err) { return; }
     if (!connection.online) { connection = { online: true }; notifyConnection(); }
-    invalidate(message.changed || ['*'], opened === null ? Infinity : opened);
+    invalidate(message.changed || ['*'], opened === null ? Infinity : opened, message.state);
     opened = null;
   };
   source.onerror = () => {

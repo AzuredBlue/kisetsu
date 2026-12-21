@@ -19,7 +19,7 @@ test('short tab switches coalesce updates, long absences release unused data and
   const reads = [];
   globalThis.fetch = async path => {
     reads.push(path);
-    return { ok: true, json: async () => ({ path }) };
+    return { ok: true, headers: new Headers(), json: async () => ({ path }) };
   };
   const { connect, resource } = await import('../kisetsu/web/static/js/store.js');
   const current = resource('/current', ['shows']);

@@ -171,6 +171,12 @@ impl Runtime {
 }
 
 impl Runtime {
+    /// Names what the UI has been told of so far: it is the same until the next change, and never
+    /// that of another run.
+    pub fn state(&self) -> String {
+        format!("{}-{}", self.logs.run(), self.engine.bus().rev())
+    }
+
     /// Whether the user wants the icon: yes unless they turned it off.
     pub fn tray_wanted(&self) -> Result<bool, kisetsu_engine::Error> {
         let stored = self

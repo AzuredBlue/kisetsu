@@ -19,6 +19,8 @@ use crate::runtime::Runtime;
 const JSON_BODY_LIMIT: u64 = 1024 * 1024;
 /// Where the UI's files are served.
 const STATIC_PREFIX: &str = "/static/";
+/// The header that names the state an answer was made in (`Runtime::state`).
+const STATE_HEADER: &str = "x-kisetsu-state";
 
 /// A route's handler. It answers from the request, or says why it cannot.
 pub type Handler = fn(&mut Call<'_, '_>) -> ApiResult;
@@ -276,12 +278,19 @@ impl App {
         for route in routes {
             if let Fit::Yes(params) = fit(route.pattern, &path) {
                 if route.method == method {
+                    // Taken first, so the answer holds at least every change up to it.
+                    let state = (method == "GET").then(|| self.runtime.state());
                     let mut call = Call {
                         app: self,
                         request,
                         params,
                     };
-                    return (route.handler)(&mut call).unwrap_or_else(ApiError::into_response);
+                    let response =
+                        (route.handler)(&mut call).unwrap_or_else(ApiError::into_response);
+                    return match state {
+                        Some(state) => response.with(STATE_HEADER, state),
+                        None => response,
+                    };
                 }
                 partial.get_or_insert(route);
             }

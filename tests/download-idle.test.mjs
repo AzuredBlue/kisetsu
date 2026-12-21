@@ -10,7 +10,7 @@ test('downloads stop polling while hidden and after completion', async t => {
   let state = 'downloading';
   globalThis.fetch = async () => {
     reads++;
-    return { ok: true, json: async () => ({ items: [{ state, progress: 0.5, eta: 30 }] }) };
+    return { ok: true, headers: new Headers(), json: async () => ({ items: [{ state, progress: 0.5, eta: 30 }] }) };
   };
   const { connect } = await import('../kisetsu/web/static/js/store.js');
   const { downloads } = await import('../kisetsu/web/static/js/data.js');
@@ -41,7 +41,7 @@ test('a failed download read retries after ten seconds and stops when idle', asy
   let reads = 0;
   globalThis.fetch = async () => {
     if (++reads === 1) throw new Error('offline');
-    return { ok: true, json: async () => ({ items: [] }) };
+    return { ok: true, headers: new Headers(), json: async () => ({ items: [] }) };
   };
   downloads.users = 1;
   await downloads.load();

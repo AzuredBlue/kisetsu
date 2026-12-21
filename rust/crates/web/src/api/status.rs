@@ -275,15 +275,16 @@ impl Iterator for Events {
 pub(super) fn stream(call: &mut Call<'_, '_>) -> ApiResult {
     let bus = call.runtime().engine.bus();
     let subscription = bus.subscribe();
-    // A client that connects (or reconnects) refetches everything once, so it never misses a
-    // change.
-    let everything = Change {
-        changed: vec![kisetsu_engine::bus::EVERYTHING.to_owned()],
-        rev: bus.rev(),
-    };
+    // A client that connects (or reconnects) refetches everything it did not get in this state,
+    // so it never misses a change.
+    let everything = format!(
+        "data: {{\"changed\": [{}], \"state\": {}}}\n\n",
+        json!(kisetsu_engine::bus::EVERYTHING),
+        json!(call.runtime().state())
+    );
     let events = Events {
         subscription,
-        first: VecDeque::from([b"retry: 3000\n\n".to_vec(), message(&everything)]),
+        first: VecDeque::from([b"retry: 3000\n\n".to_vec(), everything.into_bytes()]),
         keepalive: call.app.keepalive(),
     };
     Ok(Response::new(200, Body::Events(Box::new(events)))
