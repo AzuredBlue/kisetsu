@@ -5,7 +5,7 @@ import { useResource } from '../store.js';
 import { feeds, profiles, settings } from '../data.js';
 import { Seg } from '../components/Controls.js';
 import { LoadError } from '../components/LoadError.js';
-import { Icon } from '../components/Icon.js';
+import { Icon, Spinner } from '../components/Icon.js';
 import { confirmDialog, showModal } from '../components/Modal.js';
 import { toast } from '../components/Toast.js';
 import { useReorder } from '../reorder.js';
@@ -143,11 +143,12 @@ function Preview({ profile, sources, onBack, close }) {
   const selected = coverage.find(show => show.id === showId);
   const covered = coverage.filter(show => show.matched).length;
   const { counts, matched, total, shown } = previewResults(rows || [], profile.rules.length, { listOnly, feed, query, filter, showId });
+  const where = feed ? 'on this feed' : 'on your feeds';
   let hint = 'Preview ignores locks, fallback waits and episodes you already have. Nothing is downloaded.';
   if (selected && !selected.total) {
-    hint = 'No stored listings for this show on the selected feeds. Use Search older on the show page to look for past releases.';
+    hint = `No stored listings for this show ${where}. Use Search older on the show page to look for past releases.`;
   } else if (selected && !selected.matched) {
-    hint = 'This profile rejects every stored listing for this show on the selected feeds.';
+    hint = `This profile rejects every stored listing for this show ${where}.`;
   } else if (listOnly && !feed && !query.trim() && !total) {
     hint = 'No stored releases match your Watching or Planning shows. Turn off the switch to see all releases.';
   }
@@ -156,9 +157,9 @@ function Preview({ profile, sources, onBack, close }) {
   return html`<section class="profile-editor profile-preview">
     <h2>${profile.name ? `Preview of '${profile.name}'` : 'Preview'}</h2>
     <div class="body">
-      ${error ? html`<p role="alert" class="error-text">${error}</p>` : !rows ? html`<p role="status">Checking stored releases…</p>` : html`
+      ${error ? html`<p role="alert" class="error-text">${error}</p>` : !rows ? html`<p class="row" role="status"><${Spinner} small />Checking stored releases…</p>` : html`
         <div>
-          <h3>Takes ${matched} of ${total} stored releases</h3>
+          <h3>${total ? `Takes ${matched} of ${total} stored releases` : 'No matching releases'}</h3>
           <p class="field-hint">${hint}</p>
         </div>
         <div class="profile-term-fields">
@@ -167,10 +168,10 @@ function Preview({ profile, sources, onBack, close }) {
           </div>
           ${sources.length > 1 ? html`<${FeedPicker} id="preview-feed" value=${feed} sources=${sources} onChange=${id => { setFeed(id); setLimit(40); }} />` : null}
           ${listOnly && coverage.length ? html`<div class="profile-feed-field">
-            <label for="preview-show">Show on selected feeds</label>
+            <label for="preview-show">Show</label>
             <select class="field" id="preview-show" value=${showId} onChange=${e => { setShowId(Number(e.target.value)); setQuery(''); pick('all'); }}>
-              <option value="0">All shows · ${covered} of ${coverage.length} with matches</option>
-              ${coverage.map(show => html`<option key=${show.id} value=${show.id}>${show.name} · ${show.total ? `${show.matched} of ${show.total} taken` : 'No listings'}</option>`)}
+              <option value="0">All shows (${covered} of ${coverage.length} with matches)</option>
+              ${coverage.map(show => html`<option key=${show.id} value=${show.id}>${show.name} (${show.total ? `${show.matched} of ${show.total} taken` : 'no listings'})</option>`)}
             </select>
             <${Icon} name="drop" />
           </div>` : null}
@@ -194,8 +195,8 @@ function Preview({ profile, sources, onBack, close }) {
             </div>
           </li>`)}
         </ul>
-        <p class="field-hint" role="status">${shown.length ? `Showing ${Math.min(limit, shown.length)} of ${shown.length}` : 'No releases match this filter.'}</p>
-        ${shown.length > limit ? html`<button class="btn" type="button" onClick=${() => setLimit(limit + 40)}>Show more</button>` : null}
+        <p class="field-hint" role="status">${shown.length ? `Showing ${Math.min(limit, shown.length)} of ${shown.length}` : total ? 'No releases match this filter.' : null}</p>
+        ${shown.length > limit ? html`<button class="btn preview-more" type="button" onClick=${() => setLimit(limit + 40)}>Show more</button>` : null}
       `}
     </div>
     <div class="actions">

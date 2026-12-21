@@ -108,6 +108,9 @@
 .attention-reason { font: var(--body-small); color: var(--on-surface-variant); overflow-wrap: anywhere; }
 @media (max-width: 599px) { .attention-row { flex-wrap: wrap; row-gap: 0; & > .btn:not(.icon-only), & > .muted { order: 1; margin-left: 3.5rem; } & .attention-main { flex: 1 1 60%; } } .attention-main .history-title { flex-wrap: wrap; gap: 0 .5rem; & .history-show { flex-basis: 100%; line-height: 1.25rem; white-space: normal; } } }
 
+/* The offer to move ranked feeds to one feed. */
+.feed-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .75rem .75rem .75rem 1.5rem; & > .row { margin-left: auto; } }
+
 /* The first downloads, when the user went on while the search ran. */
 .first-downloads { display: grid; gap: 1rem; max-width: 44rem; padding: 1.5rem; --row: var(--surface-container-high); & .setup-show { --box: var(--row); } }
 .first-downloads-foot { justify-content: flex-end; flex-wrap: wrap; & .field-hint { flex: 1; min-width: 12rem; padding: 0; } & .btn:not(.primary) { --box: transparent; --on: var(--primary); } }
@@ -173,6 +176,8 @@
   &:has(.btn) .rule-text { display: grid; }
   /* A lone rule has no number, so its text starts at the padding. */
   &:not(:has(> .rule-mark)) { padding-left: .25rem; }
+  .modal & { background: var(--surface-container-low); }
+  & .rule-field { grid-column: 2 / -1; }
   & dl { grid-column: 2 / -1; display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: .125rem .5rem; overflow-wrap: anywhere; }
   & dd { color: var(--on-surface); }
 }
@@ -599,6 +604,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   height: 90dvh;
   & .body { align-content: start; gap: 1rem; }
   & .switch-row { min-width: 0; font: var(--body-medium); }
+  & .preview-more { justify-self: center; }
   & .chip { max-width: 18rem; }
   & .chip-count { font-weight: 400; }
   & .profile-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
@@ -622,5 +628,5 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
     & .profile-term-fields { grid-template-columns: minmax(0, 1fr); }
   }
   /* One line that scrolls sideways, so the releases stay in view. */
-  .profile-tally { flex-wrap: nowrap; min-height: 2.5rem; margin: -.25rem -1rem; padding: .25rem 1rem; overflow-x: auto; scrollbar-width: none; & .chip { flex: none; } }
+  .profile-tally { flex-wrap: nowrap; min-height: 2.5rem; margin: -.375rem -1rem; padding: .375rem 1rem; overflow-x: auto; scrollbar-width: none; & .chip { flex: none; } }
 }

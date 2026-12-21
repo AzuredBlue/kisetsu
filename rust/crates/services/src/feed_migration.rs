@@ -1,7 +1,7 @@
 //! An explicit, reviewed conversion of ranked feeds on one indexer. Never run on startup.
 use crate::{
     Error, Result, backup,
-    context::Context,
+    context::{Context, get_state, set_state},
     feeds,
     profiles::{self, Rule},
 };
@@ -47,7 +47,38 @@ fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }
 
-pub fn review(ctx: &Context<'_>) -> Result<Plan> {
+/// Set while an upgraded database still has the offer to combine its feeds.
+const OFFER_KEY: &str = "feed_merge:offer";
+
+pub(crate) fn make_offer(ctx: &Context<'_>) -> Result<()> {
+    set_state(ctx.conn, OFFER_KEY, "1")
+}
+
+fn withdraw_offer(ctx: &Context<'_>) -> Result<()> {
+    ctx.conn
+        .execute("DELETE FROM app_state WHERE key=?", [OFFER_KEY])?;
+    Ok(())
+}
+
+/// The plan to offer: `None` once answered, and while the feeds cannot be combined.
+pub fn offer(ctx: &Context<'_>) -> Result<Option<Plan>> {
+    if get_state(ctx.conn, OFFER_KEY, "")?.is_empty() {
+        return Ok(None);
+    }
+    match review(ctx) {
+        Ok(plan) => Ok(Some(plan)),
+        Err(Error::Invalid(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn decline(ctx: &mut Context<'_>) -> Result<()> {
+    withdraw_offer(ctx)?;
+    ctx.emit(&["feeds"]);
+    Ok(())
+}
+
+fn review(ctx: &Context<'_>) -> Result<Plan> {
     Ok(prepare(ctx)?.0)
 }
 
@@ -221,6 +252,7 @@ pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
     profiles::validate(ctx, &profile)?;
     let saved = backup::safety_copy(ctx, "feed-merge")?
         .ok_or_else(|| invalid("A backup file is required before combining feeds."))?;
+    withdraw_offer(ctx)?;
     let target = feeds::add_feed(ctx, &plan.target, &address, None)?;
     let id = feeds::feed_id(&target);
     // Keep the union of show matches when the same listing occurred on several feeds, and the title
@@ -343,10 +375,12 @@ mod tests {
         bad.groups[0].clear();
         assert!(apply(&mut ctx, bad).is_err());
         assert_eq!(feeds::ranked(&ctx).unwrap().len(), 2);
+        assert!(offer(&ctx).unwrap().is_some());
         let req = request(&ctx);
         assert_eq!((req.plan.listings, req.plan.duplicates), (2, 1));
         assert_eq!(req.groups[0], "Team, TeamRaws");
         let archive = apply(&mut ctx, req).unwrap();
+        assert!(offer(&ctx).unwrap().is_none());
         assert_eq!(feeds::ranked(&ctx).unwrap().len(), 1);
         assert_eq!(feeds::locked_rule(&ctx, &show, &second).unwrap(), Some(1));
         let p = profiles::list(&ctx).unwrap().remove(0);
@@ -366,6 +400,26 @@ mod tests {
         let staged = backup::unpack(Path::new(&archive), scratch.path()).unwrap();
         backup::restore(&mut ctx, &staged, "").unwrap();
         assert_eq!(review(&ctx).unwrap().duplicates, 1);
+    }
+
+    #[test]
+    fn only_an_upgraded_database_is_offered_the_merge_until_declined() {
+        for upgraded in [true, false] {
+            let conn = store::open_in_memory().unwrap();
+            let mut caches = Caches::default();
+            let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+            if !upgraded {
+                profiles::ensure_default(&mut ctx).unwrap();
+            }
+            for (name, query) in [("A", "&q=One"), ("B", "&q=Two")] {
+                feeds::add_feed(&mut ctx, name, &format!("{BASE}{query}"), None).unwrap();
+            }
+            profiles::ensure_default(&mut ctx).unwrap();
+            assert_eq!(offer(&ctx).unwrap().is_some(), upgraded);
+            decline(&mut ctx).unwrap();
+            profiles::ensure_default(&mut ctx).unwrap();
+            assert!(offer(&ctx).unwrap().is_none());
+        }
     }
 
     #[test]

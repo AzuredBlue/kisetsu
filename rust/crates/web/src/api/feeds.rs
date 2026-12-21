@@ -182,12 +182,20 @@ pub(super) fn delete(call: &mut Call<'_, '_>) -> ApiResult {
     ok(&json!({"released_shows": released}))
 }
 
-pub(super) fn review_merge(call: &mut Call<'_, '_>) -> ApiResult {
+/// The offer to combine the feeds, or null when there is none.
+pub(super) fn merge_offer(call: &mut Call<'_, '_>) -> ApiResult {
     let plan = call
         .runtime()
         .engine
-        .read(|ctx| kisetsu_services::feed_migration::review(ctx))?;
+        .read(|ctx| kisetsu_services::feed_migration::offer(ctx))?;
     ok(&json!(plan))
+}
+
+pub(super) fn decline_merge(call: &mut Call<'_, '_>) -> ApiResult {
+    call.runtime()
+        .engine
+        .call(kisetsu_services::feed_migration::decline)?;
+    success()
 }
 
 pub(super) fn merge(call: &mut Call<'_, '_>) -> ApiResult {

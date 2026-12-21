@@ -450,6 +450,10 @@ pub fn ensure_default(ctx: &mut Context<'_>) -> Result<()> {
         let feeds = crate::feeds::ranked(ctx)?;
         let mut rules = Vec::new();
         if feeds.len() > 1 {
+            // Ranked feeds without any profile come from a version before profiles.
+            if existing.is_empty() {
+                crate::feed_migration::make_offer(ctx)?;
+            }
             rules.extend(
                 feeds
                     .iter()
