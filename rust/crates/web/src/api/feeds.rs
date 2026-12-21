@@ -181,3 +181,27 @@ pub(super) fn delete(call: &mut Call<'_, '_>) -> ApiResult {
     poke(call, "grab");
     ok(&json!({"released_shows": released}))
 }
+
+pub(super) fn review_merge(call: &mut Call<'_, '_>) -> ApiResult {
+    let plan = call
+        .runtime()
+        .engine
+        .read(|ctx| kisetsu_services::feed_migration::review(ctx))?;
+    ok(&json!(plan))
+}
+
+pub(super) fn merge(call: &mut Call<'_, '_>) -> ApiResult {
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems);
+    checked(problems)?;
+    let request = serde_json::from_value(body.unwrap_or_default())
+        .map_err(|_| crate::error::ApiError::Invalid("Review the feed migration again.".into()))?;
+    let runtime = call.runtime();
+    let saved = runtime.jobs.while_stopped(|| {
+        runtime
+            .engine
+            .call(move |ctx| kisetsu_services::feed_migration::apply(ctx, request))
+    })?;
+    poke(call, "refresh_feeds");
+    ok(&json!({"backup":saved}))
+}

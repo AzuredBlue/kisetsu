@@ -16,6 +16,61 @@ pub fn supported(address: &str) -> bool {
         && crate::sites::site_of(address) == Some(crate::sites::Site::Nyaa)
 }
 
+/// The subset of RSS filters that can be reviewed as literal profile terms.
+/// An uploader is an account, so the caller must confirm a replacement group.
+#[derive(Default, Debug)]
+pub struct Filters {
+    pub uploader: Option<String>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub trusted: bool,
+}
+
+pub fn filters(address: &str) -> Option<Filters> {
+    if !supported(address) {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut filters = Filters::default();
+    for (key, value) in url::parse_qsl(url::split(address).query) {
+        if !seen.insert(key.clone()) {
+            return None;
+        }
+        match (key.as_str(), value.as_str()) {
+            ("page", "rss") | ("c", "0_0" | "1_0" | "1_2") | ("f", "0") => {}
+            ("f", "2") => filters.trusted = true,
+            ("u", name)
+                if !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "._-".contains(c)) =>
+            {
+                filters.uploader = Some(value)
+            }
+            ("q", query) => {
+                for part in query.split_whitespace() {
+                    let term = part.strip_prefix('-').unwrap_or(part);
+                    if term.is_empty()
+                        || term.starts_with('-')
+                        || !term
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || "._-".contains(c))
+                    {
+                        return None;
+                    }
+                    if part == term {
+                        filters.include.push(term.into());
+                    } else {
+                        filters.exclude.push(term.into());
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(filters)
+}
+
 pub fn page_url(address: &str, page: usize) -> String {
     let mut pairs = url::parse_qsl(url::split(address).query);
     pairs.retain(|(name, _)| name != "page" && name != "p");
@@ -114,6 +169,27 @@ pub fn extend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migration_only_translates_literal_searches() {
+        let base = "https://nyaa.si/?page=rss";
+        let f = filters(&format!("{base}&u=team&f=2&c=1_2&q=NF+1080p%20-HEVC")).unwrap();
+        assert_eq!(f.uploader.as_deref(), Some("team"));
+        assert_eq!(f.include, ["NF", "1080p"]);
+        assert_eq!(f.exclude, ["HEVC"]);
+        assert!(f.trusted);
+        for query in [
+            "q=A%7CB",
+            "q=--term",
+            "q=A&q=B",
+            "f=1",
+            "c=2_0",
+            "p=2",
+            "u=one&u=two",
+        ] {
+            assert!(filters(&format!("{base}&{query}")).is_none());
+        }
+    }
+
     #[test]
     fn listing_uses_the_release_link_and_keeps_search_filters() {
         assert_eq!(

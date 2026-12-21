@@ -408,7 +408,10 @@ pub fn preview(ctx: &Context<'_>, staged: &Staged) -> Result<Preview> {
 
 /// Saves what is about to be replaced as a backup beside the database, so a wrong restore can be
 /// restored away.
-fn safety_copy(ctx: &Context<'_>) -> std::result::Result<Option<PathBuf>, BackupError> {
+pub(crate) fn safety_copy(
+    ctx: &Context<'_>,
+    operation: &str,
+) -> std::result::Result<Option<PathBuf>, BackupError> {
     let Some(path) = ctx
         .conn
         .path()
@@ -422,7 +425,7 @@ fn safety_copy(ctx: &Context<'_>) -> std::result::Result<Option<PathBuf>, Backup
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let stamp = ctx.now.strftime("%Y%m%dT%H%M%SZ");
-    let target = path.with_file_name(format!("{name}.pre-restore.{stamp}.zip"));
+    let target = path.with_file_name(format!("{name}.pre-{operation}.{stamp}.zip"));
     write_backup(ctx, &target, None)?;
     Ok(Some(target))
 }
@@ -435,7 +438,7 @@ pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result
         String::new()
     };
     let source = store::connect(&staged.db_path).map_err(restore_failed)?;
-    let saved = safety_copy(ctx).map_err(restore_failed)?;
+    let saved = safety_copy(ctx, "restore").map_err(restore_failed)?;
     ctx.conn
         .execute_batch("SAVEPOINT restore")
         .map_err(restore_failed)?;

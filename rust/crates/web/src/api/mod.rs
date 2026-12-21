@@ -88,6 +88,8 @@ pub(crate) const ROUTES: &[Route] = &[
     ),
     route("DELETE", "/api/profiles/{profile_id}", profiles::delete),
     route("GET", "/api/feeds", feeds::list),
+    route("GET", "/api/feeds/merge", feeds::review_merge),
+    route("POST", "/api/feeds/merge", feeds::merge),
     route("GET", "/api/feeds/items", feeds::items),
     route("POST", "/api/feeds", feeds::add),
     route("POST", "/api/feeds/reorder", feeds::reorder),

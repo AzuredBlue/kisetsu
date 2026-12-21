@@ -529,7 +529,7 @@ pub fn protect_feed(ctx: &Context<'_>, id: i64) -> Result<()> {
     Ok(())
 }
 
-fn validate(ctx: &Context<'_>, p: &Profile) -> Result<()> {
+pub(crate) fn validate(ctx: &Context<'_>, p: &Profile) -> Result<()> {
     if !matches!(p.resolution, 0 | 480 | 720 | 1080) || !(1..=MAX_RULES).contains(&p.rules.len()) {
         return Err(Error::Invalid("Choose a resolution and 1–24 rules.".into()));
     }

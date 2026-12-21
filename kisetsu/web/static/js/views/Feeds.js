@@ -1,3 +1,4 @@
+import { reviewFeedMerge } from '../components/FeedMerge.js';
 import { html, useEffect, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
@@ -63,6 +64,7 @@ export function Feeds() {
             [['download', 'Import from qBittorrent', importFromQbit]],
             [['refresh', 'Clear picked feeds', clearPicked]],
           ]} />`}
+          ${data?.length > 1 ? html`<button type="button" class="btn sm" onClick=${() => reviewFeedMerge(() => { setPicked(null); reload(); })}>Combine into one feed</button>` : null}
           <button type="button" class="btn sm feeds-toggle" aria-expanded=${String(visible)} onClick=${() => show(!open)} title=${visible ? 'Hide what the feeds carry' : 'Show what the feeds carry'}>
             <span>Feed items</span><${Icon} name="down" small class="chev" />
           </button>
