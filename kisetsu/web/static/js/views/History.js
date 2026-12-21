@@ -1,7 +1,7 @@
 import { html, useEffect, useMemo, useRef } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
-import { useNow } from '../router.js';
+import { prefetch, useNow } from '../router.js';
 import { downloads as downloadsData, history as historyData } from '../data.js';
 import { active, percent, word } from '../downloads.js';
 import { LiveProgress } from '../components/Downloads.js';
@@ -12,7 +12,6 @@ import { EmptyState } from '../components/EmptyState.js';
 import { confirmDialog } from '../components/Modal.js';
 import { Poster, posterVars } from '../components/ShowSummary.js';
 import { toast } from '../components/Toast.js';
-import { go, prefetch } from '../router.js';
 import { useEdges } from '../edges.js';
 import { useTheme } from '../theme.js';
 
@@ -23,16 +22,16 @@ const PROBLEMS = ['failed', 'missed'];
 
 // Episodes added as one batch come from one release, so they share a row: only the number differs.
 // Failures and misses share one only when the reason is the same too, since their title may be empty.
-function collapseBatches(items) {
+function collapseBatches(items, completed) {
   const out = [];
   items.forEach(item => {
     const last = out[out.length - 1];
     const same = last && last.show_id === item.show_id && last.kind === item.kind && last.feed === item.feed && last.title === item.title && (!PROBLEMS.includes(item.kind) || last.message === item.message);
     if (same && item.episode && last.episodes.length) {
       last.episodes.push(item.episode);
-      last.fresh ||= item.fresh;
+      last.fresh ||= completed?.has(item.id);
     }
-    else out.push({ ...item, episodes: item.episode ? [item.episode] : [] });
+    else out.push({ ...item, fresh: completed?.has(item.id), episodes: item.episode ? [item.episode] : [] });
   });
   return out;
 }
@@ -87,9 +86,13 @@ function LiveRow({ item, mode }) {
 function useSeen(downloads) {
   useEffect(() => {
     if (!downloads || !downloads.unseen) return undefined;
-    const see = () => { if (!document.hidden) apiFetch('/api/history/seen', { method: 'POST', quiet: true }).catch(() => {}); };
-    see();
-    document.addEventListener('visibilitychange', see);
+    const see = () => {
+      if (!document.hidden && !historyData.stale && !historyData.inflight) {
+        apiFetch('/api/history/seen', { method: 'POST', quiet: true }).catch(() => {});
+      }
+    };
+    if (!document.hidden) return see();
+    document.addEventListener('visibilitychange', see, { once: true });
     return () => document.removeEventListener('visibilitychange', see);
   }, [downloads]);
 }
@@ -101,7 +104,7 @@ export function History() {
   const opening = useRef(null);
   if (!opening.current && downloads) opening.current = new Set(downloads.unseen_completed);
   const completed = opening.current;
-  useSeen(downloads);
+  useSeen(data && !error && !historyData.stale && !historyData.inflight ? downloads : null);
   const live = active();
   useEffect(() => { downloadsData.watch(true); return () => downloadsData.watch(false); }, []);
   const now = useNow(60000);
@@ -117,7 +120,7 @@ export function History() {
       const last = out[out.length - 1];
       if (last && last.label === label) last.items.push(item); else out.push({ label, items: [item] });
     });
-    return out.map(group => ({ ...group, items: collapseBatches(group.items.map(item => ({ ...item, fresh: completed?.has(item.id) }))) }));
+    return out.map(group => ({ ...group, items: collapseBatches(group.items, completed) }));
   }, [data, minute, liveKeys, completed]);
   const clear = async () => {
     if (!(await confirmDialog({ title: 'Clear the history?', body: html`<p>The list of downloads is emptied. Downloads and shows are not touched.</p>`, confirm: 'Clear', danger: true }))) return;

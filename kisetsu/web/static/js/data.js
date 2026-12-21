@@ -26,11 +26,21 @@ function nextLook({ state, progress, eta }, closely) {
   return Math.max(SOONEST_MS, Math.min(percent, eta * 1000, LATEST_MS));
 }
 class LiveDownloads extends Resource {
-  take(answer) {
+  async load() {
+    if (this.inflight) return super.load();
     clearTimeout(this.next);
-    const waits = answer.items.filter(item => item.state !== 'done').map(item => nextLook(item, this.closely));
-    this.slowed = waits.length > 0 && !document.hasFocus();
-    if (waits.length) this.next = setTimeout(() => this.invalidate(), Math.max(Math.min(...waits), this.slowed ? LATEST_MS : 0));
+    await super.load();
+    // A failed poll has no answer to schedule the next one. Retry even on initial failure.
+    if (this.error) this.next = setTimeout(() => this.invalidate(), LATEST_MS);
+  }
+
+  take(answer) {
+    let wait = Infinity;
+    for (const item of answer.items) {
+      if (item.state !== 'done') wait = Math.min(wait, nextLook(item, this.closely));
+    }
+    this.slowed = wait !== Infinity && !document.hasFocus();
+    if (wait !== Infinity) this.next = setTimeout(() => this.invalidate(), Math.max(wait, this.slowed ? LATEST_MS : 0));
     return answer;
   }
 

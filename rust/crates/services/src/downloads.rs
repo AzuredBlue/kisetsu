@@ -77,10 +77,11 @@ const REMOVED_REASON: &str =
 /// A torrent that was never active (still fetching its metadata) has no activity time, so it
 /// counts from when it was added.
 pub fn is_stalled(torrent: &Torrent, now: Timestamp) -> bool {
-    let state = torrent.state.to_lowercase();
     if torrent.finished()
         || torrent.errored()
-        || IDLE_PREFIXES.iter().any(|prefix| state.starts_with(prefix))
+        || IDLE_PREFIXES
+            .iter()
+            .any(|prefix| torrent.state_starts_with(prefix))
     {
         return false;
     }

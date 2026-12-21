@@ -1,5 +1,5 @@
 import { html, render, useEffect, useMemo } from './ui.js';
-import { setErrorHandler, apiFetch } from './api.js';
+import { setErrorHandler } from './api.js';
 import { connect, useResource } from './store.js';
 import { applyTheme, applyUserAccent } from './theme.js';
 import { leaveTarget, requestLeave, useRoute } from './router.js';

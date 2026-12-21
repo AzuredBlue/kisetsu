@@ -18,22 +18,26 @@ const DONE_KEEP: SignedDuration = SignedDuration::from_secs(60);
 
 /// What the torrent is doing, in the UI's words.
 fn torrent_state(ctx: &Context<'_>, torrent: &Torrent) -> &'static str {
-    let state = torrent.state.to_lowercase();
     if torrent.finished() {
         "done"
     } else if torrent.errored() {
         "error"
     } else if torrent.checking() {
         "checking"
-    } else if state.starts_with("paused") || state.starts_with("stopped") {
+    } else if torrent.paused() {
         "paused"
-    } else if state.starts_with("queued") {
+    } else if torrent.state_starts_with("queued") {
         "queued"
-    } else if state.ends_with("metadl") {
+    } else if torrent
+        .state
+        .as_bytes()
+        .last_chunk::<6>()
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b"metaDL"))
+    {
         "starting"
     } else if is_stalled(torrent, ctx.now) {
         "stalled"
-    } else if state == "stalleddl" {
+    } else if torrent.state.eq_ignore_ascii_case("stalledDL") {
         "waiting"
     } else {
         "downloading"

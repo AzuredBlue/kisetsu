@@ -84,16 +84,25 @@ impl Torrent {
         self.amount_left == 0 && self.progress >= 1.0
     }
 
+    /// qBittorrent uses mixed-case ASCII states with direction suffixes (e.g. pausedDL).
+    pub fn state_starts_with(&self, prefix: &str) -> bool {
+        self.state
+            .get(..prefix.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+    }
+
+    pub fn paused(&self) -> bool {
+        self.state_starts_with("paused") || self.state_starts_with("stopped")
+    }
+
     pub fn errored(&self) -> bool {
-        matches!(
-            self.state.to_lowercase().as_str(),
-            "error" | "missingfiles" | "unknown"
-        )
+        ["error", "missingFiles", "unknown"]
+            .iter()
+            .any(|s| self.state.eq_ignore_ascii_case(s))
     }
 
     pub fn checking(&self) -> bool {
-        let state = self.state.to_lowercase();
-        state.starts_with("checking") || state == "moving"
+        self.state_starts_with("checking") || self.state.eq_ignore_ascii_case("moving")
     }
 
     /// A torrent no field is known of yet.
@@ -1061,6 +1070,21 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn torrent_states_ignore_ascii_case_and_handle_short_values() {
+        let mut torrent = Torrent::unknown("hash");
+        for state in ["pausedDL", "StoppedUP"] {
+            torrent.state = state.into();
+            assert!(torrent.paused());
+        }
+        torrent.state = "CheckingResumeData".into();
+        assert!(torrent.checking());
+        torrent.state = "missingFiles".into();
+        assert!(torrent.errored());
+        torrent.state = "DL".into();
+        assert!(!torrent.paused() && !torrent.checking() && !torrent.errored());
+    }
 
     struct FakeClock(Mutex<f64>);
 

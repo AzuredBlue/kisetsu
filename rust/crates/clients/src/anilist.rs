@@ -252,18 +252,16 @@ impl AniListClient {
     }
 
     /// The entries of the list saved to disk; none when it cannot be read.
-    fn saved_entries(&self) -> Vec<ListEntry> {
-        let Some(path) = &self.cache_path else {
-            return Vec::new();
-        };
+    fn saved_entries(&self) -> Option<Vec<ListEntry>> {
+        let path = self.cache_path.as_ref()?;
         let read = File::open(path)
             .map_err(serde_json::Error::io)
             .and_then(|file| serde_json::from_reader::<_, SavedList>(BufReader::new(file)));
         match read {
-            Ok(saved) => saved.entries,
+            Ok(saved) => Some(saved.entries),
             Err(error) => {
                 tracing::warn!("Could not read the saved AniList list: {error}");
-                Vec::new()
+                None
             }
         }
     }
@@ -272,12 +270,17 @@ impl AniListClient {
 
     /// The list as last fetched or loaded from disk.
     pub fn user_list(&self) -> Vec<ListEntry> {
+        self.cached_entries().unwrap_or_default()
+    }
+
+    // A missing or unreadable cache differs from a successful sync of an empty list.
+    fn cached_entries(&self) -> Option<Vec<ListEntry>> {
         let state = locked(&self.state);
         if state.listing.saved {
             drop(state);
             return self.saved_entries();
         }
-        state.listing.entries.clone()
+        Some(state.listing.entries.clone())
     }
 
     /// When `user_list` was fetched.
@@ -483,7 +486,9 @@ impl AniListClient {
             return Ok(Vec::new());
         }
         if reuse_within.is_some_and(|within| self.fresh_list(username, within)) {
-            return Ok(self.user_list());
+            if let Some(entries) = self.cached_entries() {
+                return Ok(entries);
+            }
         }
         self.fetch_list(username, DEFAULT_RETRIES)
     }
@@ -1067,6 +1072,24 @@ mod tests {
         let restarted = client("{}", Some(path));
         assert_eq!(restarted.user_list(), fetched);
         assert!(restarted.user_list_at().is_some());
+    }
+
+    #[test]
+    fn setup_refetches_if_the_recent_list_becomes_unreadable() {
+        let _asking = locked(&ASKING);
+        let path = tempfile_dir("damaged").join("list.json");
+        let client = client(
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":{"id":7,"status":"RELEASING"}}]}]}}}"#,
+            Some(path.clone()),
+        );
+        assert!(client.user_exists("someone").unwrap());
+        std::fs::write(&path, "{").unwrap();
+        let recovered = client
+            .fetch_user_list("someone", Some(LIST_REUSE_SECONDS))
+            .unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].anilist_id, 7);
+        assert_eq!(client.user_list(), recovered);
     }
 
     #[test]

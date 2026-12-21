@@ -14,7 +14,7 @@ import { FilenameEditor } from '../components/Filenames.js';
 import { useDraft } from '../components/useDraft.js';
 import { toast } from '../components/Toast.js';
 import { EpisodeList, ReleaseList, useRowAction } from '../components/Episodes.js';
-import { airSummary, deleteShow, dimmed, doneText, Poster, ProgressBar, StatusTag, togglePause, whenClass } from '../components/ShowSummary.js';
+import { airSummary, deleteShow, doneText, Poster, ProgressBar, togglePause, whenClass } from '../components/ShowSummary.js';
 
 // The values the side form starts from.
 function initialForm(page) {
@@ -111,8 +111,8 @@ export function Show({ route }) {
     return go(target);
   };
 
-  if (page.error && page.error.status === 404) return html`<div class="page"><div class="empty">This show is gone.</div><button class="btn" onClick=${() => go(leaveTarget())}>Back to shows</button></div>`;
-  if (!data && page.error) return html`<div class="page"><${LoadError} what="this show" error=${page.error} reload=${page.reload} /><button type="button" class="btn" onClick=${() => go(leaveTarget())}>Back to shows</button></div>`;
+  if (page.error && page.error.status === 404) return html`<div class="page"><div class="empty">This show is gone.</div><button class="btn" onClick=${() => go(leaveTarget())}>Back</button></div>`;
+  if (!data && page.error) return html`<div class="page"><${LoadError} what="this show" error=${page.error} reload=${page.reload} /><button type="button" class="btn" onClick=${() => go(leaveTarget())}>Back</button></div>`;
   if (!data) {
     return html`<div class="show-page">
       <div class="show-banner on-art"></div>

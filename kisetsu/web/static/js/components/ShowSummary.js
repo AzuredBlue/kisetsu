@@ -98,14 +98,15 @@ export function StatusTag({ show }) {
 // The cover is asked for with CORS, so its edge colour can be read from it (``edges.js``); should that ever be
 // refused, it is shown without.
 export function Poster({ show, dim: dimmedOverride, small = false, sizes }) {
-  const [broken, setBroken] = useState(false);
-  const [plain, setPlain] = useState(false);
+  const [failure, setFailure] = useState(null);
+  const plain = failure !== null && failure.cover === show.cover;
+  const broken = plain && failure.broken;
   const dim = (dimmedOverride === undefined ? dimmed(show) : dimmedOverride) ? ' dim' : '';
   const art = show.cover && !broken
-    ? html`<img key=${plain ? 'plain' : 'cors'} sizes=${sizes} srcset=${sizes ? coverSet(show.cover) : undefined} src=${small ? mediumCover(show.cover) : show.cover} alt=${show.title} loading="lazy" class=${dim.trim()}
+    ? html`<img key=${plain ? 'plain' : 'cors'} sizes=${sizes} srcset=${sizes ? coverSet(show.cover) : undefined} src=${small ? mediumCover(show.cover) : show.cover} alt=${show.title} loading="lazy" decoding="async" class=${dim.trim()}
         crossorigin=${plain ? undefined : 'anonymous'}
         onLoad=${(e) => { if (!plain) readEdge(e.currentTarget, show.cover); }}
-        onError=${() => (plain ? setBroken(true) : setPlain(true))} />`
+        onError=${() => setFailure({ cover: show.cover, broken: plain })} />`
     : html`<div class=${`no-art${dim}`}>${initials(show.title)}</div>`;
   return html`<div class="poster on-art" data-poster-id=${show.id}>${art}</div>`;
 }

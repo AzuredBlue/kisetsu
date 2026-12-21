@@ -135,7 +135,7 @@ export async function go(target) {
   const route = parseHash(origin);
   const opening = typeof target === 'number' && route.name !== 'show';
   const closing = typeof target !== 'number' && route.name === 'show';
-  const backTab = route.name === 'calendar' ? 'calendar' : 'shows';
+  const backTab = showOrigin(route);
   if (!(opening || closing) || reduceMotion() || !document.startViewTransition) {
     if (opening) returnTab = backTab;
     window.location.hash = hash;
@@ -204,10 +204,20 @@ export async function go(target) {
   });
 }
 
+function showOrigin(route) {
+  return ['history', 'feeds', 'calendar'].includes(route.name) ? route.name : 'shows';
+}
+
 export function useRoute() {
-  const [route, setRoute] = useState(parseHash());
+  const [route, setRoute] = useState(() => parseHash());
   useEffect(() => {
-    const fn = () => setRoute(parseHash());
+    // Ordinary links and browser history bypass go(), including links from Downloads.
+    const fn = (event) => {
+      const next = parseHash(new URL(event.newURL).hash);
+      const previous = parseHash(new URL(event.oldURL).hash);
+      if (next.name === 'show' && previous.name !== 'show') returnTab = showOrigin(previous);
+      setRoute(next);
+    };
     window.addEventListener('hashchange', fn);
     return () => window.removeEventListener('hashchange', fn);
   }, []);

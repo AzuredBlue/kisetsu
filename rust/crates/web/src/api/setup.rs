@@ -173,11 +173,7 @@ pub(super) fn review(call: &mut Call<'_, '_>) -> ApiResult {
         Ok(rows)
     })?;
     let mut rows = rows;
-    rows.sort_by(|a, b| {
-        a.2.is_empty()
-            .cmp(&b.2.is_empty())
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
+    rows.sort_by_cached_key(|(title, _, episodes)| (episodes.is_empty(), title.to_lowercase()));
     let shows: Vec<Value> = rows
         .into_iter()
         .map(|(title, show, episodes)| {

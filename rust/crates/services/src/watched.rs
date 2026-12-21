@@ -221,8 +221,7 @@ fn holders(ctx: &Context<'_>, info_hash: &str) -> Result<Vec<(Download, Episode)
 }
 
 fn still_seeding(torrent: &Torrent, held: &[(Download, Episode)], now: Timestamp) -> bool {
-    let state = torrent.state.to_lowercase();
-    if torrent.errored() || state.starts_with("paused") || state.starts_with("stopped") {
+    if torrent.errored() || torrent.paused() {
         return false;
     }
     let finished = torrent

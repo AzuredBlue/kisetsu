@@ -1,4 +1,4 @@
-import { html, useEffect, useMemo, useState } from '../ui.js';
+import { html, useMemo, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { autostart as autostartData, settings as settingsData, tray as trayData, update as updateData } from '../data.js';

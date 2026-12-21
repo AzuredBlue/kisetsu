@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
 use kisetsu_db::StoredEnum;
-use kisetsu_db::schema::{Event, EventKind, Feed, Show};
+use kisetsu_db::schema::{Event, EventKind, Show};
 use kisetsu_db::storage::Column;
 use kisetsu_services::Result;
 use kisetsu_services::context::{Context, get_state, set_state};
@@ -62,6 +62,19 @@ pub fn unseen(ctx: &Context<'_>) -> Result<(i64, Vec<i64>)> {
 /// Only the last grab of an episode can still be queued. Even events outside the page,
 /// like an adoption, can settle it. Check just the shows with grabs on this page.
 fn retain_current_grabs(ctx: &Context<'_>, events: &mut Vec<Event>) -> Result<()> {
+    // The page is newest first. A later outcome on the page already rules out a
+    // queued grab, so only unresolved grabs need a search through older events.
+    let mut settled = HashSet::new();
+    events.retain(|event| {
+        let (Some(show), Some(episode)) = (event.show_id, event.episode) else {
+            return true;
+        };
+        if event.kind == EventKind::Grabbed {
+            return !settled.contains(&(show, episode));
+        }
+        settled.insert((show, episode));
+        true
+    });
     let shows = events
         .iter()
         .filter(|event| event.kind == EventKind::Grabbed && event.episode.is_some())
@@ -114,39 +127,45 @@ pub fn history(ctx: &Context<'_>, limit: i64) -> Result<Value> {
     )?;
     retain_current_grabs(ctx, &mut rows)?;
     let mut seen = HashSet::new();
-    let mut events = Vec::new();
-    for event in rows {
-        // A deletion is its own entry: the download it ends stays listed on its day.
-        let key = (
-            event.show_id,
-            event.episode,
-            event.title.clone(),
-            event.kind == EventKind::Deleted,
-        );
-        if seen.insert(key) {
-            events.push(event);
-        }
+    let events: Vec<_> = rows
+        .iter()
+        .filter(|event| {
+            // A deletion is its own entry: the download it ends stays listed on its day.
+            seen.insert((
+                event.show_id,
+                event.episode,
+                &event.title,
+                event.kind == EventKind::Deleted,
+            ))
+        })
+        .take(usize::try_from(limit).unwrap_or(0))
+        .collect();
+    if events.is_empty() {
+        return Ok(Value::Array(Vec::new()));
     }
-    events.truncate(usize::try_from(limit).unwrap_or(0));
-    let shows: HashMap<i64, Show> = if events.is_empty() {
-        HashMap::new()
-    } else {
-        let ids = events
+    let ids = events
+        .iter()
+        .filter_map(|event| event.show_id)
+        .collect::<BTreeSet<_>>();
+    let mut shows = HashMap::new();
+    if !ids.is_empty() {
+        let ids = ids
             .iter()
-            .filter_map(|event| event.show_id)
-            .map(|id| id.to_string())
+            .map(i64::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        Show::select(ctx.conn, &format!("WHERE id IN ({ids})"), [])?
-            .into_iter()
-            .filter_map(|show| show.id.map(|id| (id, show)))
-            .collect()
-    };
-    let feeds: HashMap<i64, String> = Feed::select(ctx.conn, "", [])?
-        .into_iter()
-        .filter_map(|feed| feed.id.map(|id| (id, feed.name)))
-        .collect();
-    let language = &ctx.settings.title_language;
+        for show in Show::select(ctx.conn, &format!("WHERE id IN ({ids})"), [])? {
+            if let Some(id) = show.id {
+                let title = show.title(&ctx.settings.title_language);
+                shows.insert(id, (title, show.cover_image, show.cover_color));
+            }
+        }
+    }
+    let feeds: HashMap<i64, String> = ctx
+        .conn
+        .prepare_cached("SELECT id, name FROM feeds")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
     let rows: Vec<Value> = events
         .iter()
         .map(|event| {
@@ -156,9 +175,9 @@ pub fn history(ctx: &Context<'_>, limit: i64) -> Result<Value> {
                 "at": iso(Some(event.at)),
                 "kind": value_of(event.kind),
                 "show_id": event.show_id,
-                "show": show.map(|show| show.title(language)),
-                "cover": show.and_then(|show| show.cover_image.clone()),
-                "cover_color": show.and_then(|show| show.cover_color.clone()),
+                "show": show.map(|(title, _, _)| title),
+                "cover": show.and_then(|(_, cover, _)| cover.as_ref()),
+                "cover_color": show.and_then(|(_, _, color)| color.as_ref()),
                 "episode": event.episode,
                 "feed": event.feed_id.and_then(|id| feeds.get(&id)),
                 "title": event.title,
@@ -209,7 +228,8 @@ mod tests {
              (4, '2026-09-10 10:01:00', 'GRABBED', 1, 2, 'Retry', ''),
              (5, '2026-09-10 10:03:00', 'DONE', 1, 3, 'Third', ''),
              (6, '2026-09-10 10:04:00', 'DELETED', 1, 3, 'Third', ''),
-             (7, '2026-09-10 10:05:00', 'GRABBED', NULL, 1, 'Removed show', '');",
+             (7, '2026-09-10 10:05:00', 'GRABBED', NULL, 1, 'Removed show', ''),
+             (8, '2026-09-10 10:02:00', 'GRABBED', 1, 3, 'Earlier release', '');",
         )
         .unwrap();
         let mut caches = Caches::default();
@@ -222,5 +242,8 @@ mod tests {
             .map(|row| row["id"].as_i64().unwrap())
             .collect();
         assert_eq!(ids, [7, 6, 5, 4]);
+        assert_eq!(page[1]["show"], "Show");
+        assert_eq!(history(&ctx, 1).unwrap(), json!([page[0]]));
+        assert_eq!(history(&ctx, 0).unwrap(), json!([]));
     }
 }

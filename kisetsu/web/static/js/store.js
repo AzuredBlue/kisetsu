@@ -1,6 +1,6 @@
 // Server data lives here. A resource is fetched when a view first uses it and again whenever the
 // server says (over the event stream) that its topic changed. Only the downloads under way are polled (data.js).
-import { useEffect, useState } from './ui.js';
+import { useLayoutEffect, useState } from './ui.js';
 import { apiFetch, earlyAt } from './api.js';
 
 // Components that show the connection state; each resource keeps its own listeners.
@@ -95,7 +95,7 @@ function notifyConnection() { connectionListeners.forEach(fn => fn()); }
 
 export function useResource(r) {
   const [, rerender] = useState(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const fn = () => rerender(n => n + 1);
     r.listeners.add(fn);
     r.users += 1;
@@ -111,7 +111,7 @@ export function useResource(r) {
 
 export function useConnection() {
   const [, rerender] = useState(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const fn = () => rerender(n => n + 1);
     connectionListeners.add(fn);
     return () => connectionListeners.delete(fn);
@@ -176,6 +176,3 @@ function openStream() {
   };
   return source;
 }
-
-// Refetch now, whatever the topic: for a button the user presses.
-export function refetch(r) { return r.load(); }
