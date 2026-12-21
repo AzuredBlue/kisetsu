@@ -1,10 +1,8 @@
 # Kisetsu
 
-A small, lightweight, rust-based app that reads your AniList watching list and has qBittorrent download each new episode of your seasonal anime, by adding each torrent itself.
+Kisetsu downloads your seasonal anime for you. It reads your AniList, checks your RSS feeds for new episodes and sends them to qBittorrent.
 
-The WebUI is available at `http://localhost:8085`.
-
-## Images
+It's a small program written in Rust that runs in the background on Windows or Linux. You control it from your browser at `http://localhost:8085`.
 
 <div align="center">
 
@@ -15,111 +13,134 @@ The WebUI is available at `http://localhost:8085`.
 | ![Settings](docs/images/settings.png) | ![Calendar](docs/images/calendar.png) |
 </div>
 
---- 
+## What it does
 
-## Features
-- **AniList Sync**: Automatically imports your seasonal anime watchlist.
-- **RSS Feeds Ranking**: Give priority to certain RSS feeds for downloading your seasonal anime. Falls back automatically to other feeds if needed. Kisetsu reads the feeds itself, so qBittorrent's RSS does not need to be set up.
-- **Direct Downloads**: Adds each new episode to qBittorrent itself and replaces a release when a v2 appears (see [How it downloads](#how-it-downloads)).
-- **Rename files**: Automatically rename files downloaded to match a format of your preference.
-- **Windows and Linux**: Runs on both; settings and the database live in `%APPDATA%\kisetsu` on Windows and `~/.config/kisetsu` on Linux.
-- **Calendar**: Creates a calendar for your seasonal anime.
-- **Backup and Restore**: Export your settings, shows, feeds and history to one file from Settings, and restore it there or in the first-run setup on another machine. Your qBittorrent password stays out of the file, so you type it again when moving to a different qBittorrent.
-
----
+- Follows the Watching and Planning lists of your AniList account.
+- Downloads each new episode from the release groups you like, in the order you like them.
+- Swaps a release for its v2 when one comes out.
+- Renames the files, if you want.
+- Shows a calendar of what airs when.
+- Backs up your settings, shows, feeds and history to one file, so you can move to another PC.
 
 ## Installation
 
-### Option 1: A release
-Each release on GitHub has the program for Windows (`kisetsu-<version>-x86_64-pc-windows-msvc.exe`) and Linux (`kisetsu-<version>-x86_64-unknown-linux-gnu`). It is the whole app, web UI included: put it in a folder of its own and run it. On Linux, make it executable first (`chmod +x`).
+### Download it
 
-### Option 2: Build from source
-Needs [Rust](https://rustup.rs) (1.85 or newer).
+Get the file for your system from the [latest release](https://github.com/AzuredBlue/kisetsu/releases/latest):
+
+- Windows: `kisetsu-<version>-x86_64-pc-windows-msvc.exe`
+- Linux: `kisetsu-<version>-x86_64-unknown-linux-gnu`
+
+That one file is the whole app. Put it in its own folder and run it. On Linux, run `chmod +x` on it first.
+
+### Or build it yourself
+
+You need [Rust](https://rustup.rs) 1.85 or newer.
 
 ```bash
 git clone https://github.com/AzuredBlue/kisetsu.git
 cd kisetsu/rust
 cargo build --release
-
-# Run:
 ./target/release/kisetsu
 ```
 
----
+## Getting started
 
-## Usage
+1. In qBittorrent, turn on the Web UI (Options, Web UI).
+2. Run Kisetsu and open `http://localhost:8085`.
+3. Follow the setup. It asks for your qBittorrent login, your RSS feeds, the release groups you prefer and your AniList username.
 
-After running it, you can open **`http://localhost:8085`** in your browser, where you can change some settings like the base download directory and connecting with your AniList and qBit.
+After that, new episodes download as they come out. To have Kisetsu always running, turn on **Start with Windows** in **Settings**, or use a systemd service on Linux.
 
-The UI only listens on `127.0.0.1` by default. Run `kisetsu --host 0.0.0.0` to expose it to your LAN (there is no authentication), and `--port` to change the port.
+Only your own PC can open the page. To open it from other devices at home, run `kisetsu --host 0.0.0.0`. There is no login, so anyone on your network can use it.
 
-After syncing with your AniList and making sure it can connect to qBit's WebUI, it will automatically download each new episode of your seasonal shows, picking the best release based on your RSS feed ranking.
+## Feeds and profiles
 
-### Profiles
+A **feed** is where Kisetsu looks for episodes. A **profile** decides which ones it takes.
 
-Add RSS or Torznab sources you trust under **RSS Feeds**. The built-in **Any** profile uses their existing order and global quality setting. To narrow the selection, create a profile in **Profiles**, then choose it in a show's **Feed** settings.
+You usually need just one feed, as long as it carries all the groups you like. Kisetsu reads RSS feeds and Torznab feeds, such as the ones from Jackett or Prowlarr.
 
-- **Global** follows Settings. Choose 480p, 720p or 1080p to set a different minimum and preferred resolution. Releases without a resolution can still match.
-- Rules run in order. Each rule can use one feed or any feed. **Include all** and **Exclude any** use comma-separated, case-insensitive title fragments. Feed priority breaks ties between sources matching the same rule.
-- Only the profile name is required. **Trusted only** checks the listing’s own RSS or Torznab trust marker. No second feed is needed. A missing or negative marker blocks that listing, even if a later rule would accept it. If a feed never provides this marker, leave the option off or choose a source that supports it. A trust marker reflects the source’s judgment and cannot guarantee file safety or publisher identity.
-- The first accepted download locks the show to its feed and rule. Changing the profile resets the rule while keeping a picked or locked feed. Unlock the feed to rediscover across sources. Duplicate a profile to change rules that are already locked.
+A profile is a list of rules, best first. For example:
 
-### Episode filenames
+1. SubsPlease
+2. Erai-raws, without HEVC
+3. Any group
 
-Files downloaded can be renamed automatically using **Rename files** in **Settings**.
+If SubsPlease releases the episode, Kisetsu takes it right away. If only Erai-raws has it, Kisetsu gives SubsPlease five minutes to show up, then takes the Erai-raws one.
 
-The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue Box S02 - 03.mkv` for episode 3. To include the source tag and quality, try `[{group}] {name} {season} - {episode} [{resolution}]`.
+After its first download, a show sticks to that rule and feed, so the rest of the season comes from the same place. To let it choose again, open the show and press **Unlock** under **Profile**.
 
-Other options include:
+Each rule can check:
 
-| Token | Meaning |
+- **Release group**: the group's name, without brackets. Separate several with commas.
+- **Feed**: one feed, or any of them.
+- **Title has all of / any of / none of**: words to look for in the title, such as `WEB`, `HEVC` or `REPACK`.
+- **Trusted only**: skips every release the feed doesn't mark as trusted, even if a later rule would take it. Some feeds never mark any.
+
+Leave a field empty and it isn't checked. Press **Preview** to see which releases a profile would take. It doesn't download anything.
+
+You can have several profiles. New shows get the default one, and you can pick another when you add a show or on its page.
+
+## How downloading works
+
+- **Checking feeds**: when an episode airs, Kisetsu looks for it every 5 minutes for a day, or until it finds it. The rest of the time it checks once an hour or less. You can change this under **Settings → Advanced**.
+- **v2 releases**: the old version is only deleted once the new one has finished downloading.
+- **Missed episodes**: if an episode never appears, it's marked as missed. Press **Search older** on the show to look for it. If it turns up later, it's still downloaded.
+- **After being offline**: if the feed has older pages, Kisetsu reads them to catch up on what it missed. Not every feed has them.
+- **qBittorrent's RSS**: Kisetsu doesn't use it, so you don't need to set it up. If you already have feeds there, **Import from qBittorrent** copies them.
+
+## Renaming files
+
+Turn on **Rename files** in **Settings**. The default format is `{name} {season} - {episode}`, which gives you `Blue Box S02 - 03.mkv`. There are ready-made formats for Plex and Jellyfin, and each show can have its own.
+
+If you change your mind, turn it off and the files get their original names back.
+
+<details>
+<summary>Everything you can use in a filename</summary>
+
+The format needs `{episode}` or `{source}`. The rest is optional.
+
+| Token | What it becomes |
 | --- | --- |
-| `{name}` | AniList title in the selected language |
-| `{season}` | Season from the titles, release or original filename, such as S02 |
-| `{episode}` | Matched episode, such as 03 or 112 |
-| `{episode:1}`, `{episode:02}`, `{episode:03}` | Minimum width of 1, 2 or 3 digits |
-| `{title}` | Episode title from AniList when an explicitly numbered entry is available |
-| `{source}` | Release episode number before mapping, falling back to the matched number |
-| `{group}`, `{resolution}`, `{version}` | Source tag, resolution such as 1080p, and version starting at v2 (v1 is omitted) |
-| `{codec}`, `{audio}` | Video and audio codecs, such as HEVC and AAC |
-| `{language}` | Language tags such as JPN+ENG, or Dual or Multi when languages are unspecified |
-| `{media_source}` | Source such as WEB-DL, WEBRip or BluRay |
-| `{year}`, `{anilist}` | AniList season year and media ID |
+| `{name}` | The show's name |
+| `{season}` | The season, such as S02 |
+| `{episode}` | The episode number, such as 03 |
+| `{episode:1}`, `{episode:02}`, `{episode:03}` | The episode number with at least 1, 2 or 3 digits |
+| `{source}` | The episode number the release itself uses |
+| `{title}` | The episode's title, if AniList has it |
+| `{group}` | The release group |
+| `{resolution}` | Such as 1080p |
+| `{version}` | v2 or later, empty for the first version |
+| `{codec}`, `{audio}` | Such as HEVC and AAC |
+| `{language}` | Such as JPN+ENG, Dual or Multi |
+| `{media_source}` | Such as WEB-DL or BluRay |
+| `{year}` | The year the show airs |
+| `{anilist}` | The show's AniList ID |
 
-Must include `{episode}` or `{source}`. This can be overriden by a show's custom filename. 
-
-You can always revert by turning off the feature.
+</details>
 
 ## Updating
 
-A release checks GitHub for a newer version once a day. When there is one, **Settings** shows it with an **Update** button: Kisetsu downloads the new program, checks its signature, and restarts into it. Kisetsu needs to be able to write to its own folder for this; otherwise, download the new release and replace the program yourself while Kisetsu is stopped.
+Kisetsu looks for a new version once a day. When there is one, an **Update** button appears in **Settings**. If it can't update itself, for example because it can't write to its own folder, close it and replace the file with the new one.
 
-A build from source never updates itself. To update it:
+If you built it yourself, update it with:
 
 ```bash
 git pull
 cd rust && cargo build --release
 ```
 
-The database is migrated by itself the first time the new version starts. Before each migration step, a copy of it (`kisetsu.db.v<version>.<date>.bak`) is saved next to it. The copies a migration makes are all kept, along with the newest earlier ones up to three in all; older ones are deleted. A database made by a newer version is refused rather than touched, so go back to that version or point Kisetsu at another database.
+Your data is kept. If an update changes the database, Kisetsu first saves a copy next to it. Older versions can't open a database that a newer one has changed.
+
+The database is in `%APPDATA%\kisetsu` on Windows and `~/.config/kisetsu` on Linux.
 
 ## Command line
 
 | Command | What it does |
 |:---|:---|
-| `kisetsu [PORT]` | Starts the app. `--port` (default 8085) and `--host` (default `127.0.0.1`) change where it listens. |
-| `kisetsu --sandbox` | Runs a throwaway copy on port 8086 with a temporary database. Downloads are only pretended and logged; your real settings, qBittorrent and files are not touched. |
-| `kisetsu --no-tray` | On Windows, runs without the tray icon. |
+| `kisetsu --port 9000` | Uses another port. The default is 8085. |
+| `kisetsu --host 0.0.0.0` | Lets other devices on your network open it. |
+| `kisetsu --no-tray` | Runs without the tray icon. |
+| `kisetsu --sandbox` | Starts a separate copy on port 8086 to try things out. It only pretends to download, and forgets everything when you close it. |
 
-`KISETSU_STATIC_DIR` makes Kisetsu serve the web UI from a folder (such as `kisetsu/web/static` in a checkout) instead of the copy built into it, so UI changes show without a rebuild.
-
-## How it downloads
-
-Kisetsu fetches your RSS feeds itself (every 15 minutes by default, adjustable under **Settings**, and every few minutes for shows that are due to air) and adds each new episode to qBittorrent. To start from the feeds you already have in qBittorrent, use **Import from qBittorrent** on the RSS Feeds page; nothing is written back to qBittorrent's RSS list.
-
-- **Replacements**: when a v2 appears, it is added paused, rechecked and resumed. The v1 is kept until the v2 has completed, whether it is then seeding or stopped by its seed limit, then deleted with its files (unless both share the same files). If the replacement fails, the episode goes back to its previous release and the v2 is tried again a few hours later.
-- **Feed lock**: once a release really arrives from a feed, the show downloads only from that feed so episodes stay consistent. You can pick another feed in the show's editor.
-- **Missed episodes**: an aired episode that never showed up in the feeds is marked as missed. It stays eligible: if a release turns up later, or **Search older** on the show finds one, it is downloaded.
-- **Look early for new shows (h)** (Settings, Advanced): for a show's first episodes, how long before AniList's air time Kisetsu starts looking for a release (default 6).
-
-It is recommended to run Kisetsu at startup. On Windows, turn on **Start with Windows** under **Settings**; on Linux, use a systemd service.
+If you're working on the web UI, set `KISETSU_STATIC_DIR` to `kisetsu/web/static` in your checkout. Changes then show up without a rebuild.
