@@ -26,7 +26,7 @@ use kisetsu_db::schema::{
 use kisetsu_db::store;
 use kisetsu_domain::patterns::compress_home_path;
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -456,6 +456,9 @@ pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result
     }
     ctx.checkpoint().map_err(restore_failed)?;
     *ctx.caches = Caches::default();
+    if let Err(error) = crate::profiles::ensure_default(ctx) {
+        warn!("Could not set up the default profile: {error}");
+    }
     ctx.emit(&["*"]);
     let home = std::env::home_dir().unwrap_or_default();
     let saved_as =

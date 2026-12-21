@@ -41,6 +41,7 @@ struct Run {
     /// Why a site cut the searches short; the shows not yet started are then left alone.
     stopped: Option<String>,
     added: usize,
+    incomplete: bool,
 }
 
 impl Jobs {
@@ -81,6 +82,7 @@ impl Jobs {
             let reviewing = self.engine.read(|ctx| setup_reviewing(ctx.conn))?;
             let options = DueOptions {
                 force: everything,
+                everywhere: everything,
                 paused: reviewing,
                 ..DueOptions::default()
             };
@@ -125,17 +127,21 @@ impl Jobs {
     }
 
     /// Searches the show's feed sites for past episodes now; returns how many releases were found.
-    pub fn search_older(&self, show_id: i64) -> Result<usize> {
+    pub fn search_older(&self, show_id: i64) -> Result<(usize, bool)> {
         let options = DueOptions {
+            show_id: Some(show_id),
             force: true,
             everywhere: true,
             ..DueOptions::default()
         };
-        let added = self.backfill_show(show_id, options, false)?;
+        let due = self
+            .engine
+            .call(move |ctx| backfill::due(ctx, options, None))?;
+        let (added, incomplete) = self.search_report(due, true)?;
         if added > 0 {
             self.poke_now(&["grab"]);
         }
-        Ok(added)
+        Ok((added, incomplete))
     }
 
     pub(super) fn backfill_show(
@@ -169,6 +175,10 @@ impl Jobs {
     /// Unless `exhaustive`, a show's lower feeds are skipped once its missing episodes are found.
     /// A search a site cut short (rate limiting) stops the shows not yet started.
     pub(super) fn search(&self, due: Vec<Due>, exhaustive: bool) -> Result<usize> {
+        self.search_report(due, exhaustive).map(|(added, _)| added)
+    }
+
+    fn search_report(&self, due: Vec<Due>, exhaustive: bool) -> Result<(usize, bool)> {
         self.load_grouping()?;
         let mut due = due;
         let run = Mutex::new(Run::default());
@@ -194,8 +204,8 @@ impl Jobs {
         }
         self.search_each(&due, exhaustive, &run)?;
         self.keep_grouping()?;
-        let added = locked(&run).added;
-        Ok(added)
+        let state = locked(&run);
+        Ok((state.added, state.incomplete))
     }
 
     /// Searches for each show on its own, up to [`SEARCH_CONCURRENCY`] shows at a time.
@@ -273,6 +283,7 @@ impl Jobs {
             }
             None => backfill::search(item, &matcher, now, &searcher, !exhaustive, Some(grouping)),
         });
+        let incomplete = found.failed || found.stopped.is_some();
         let stopped = found.stopped.clone();
         let (stored, kept) = (item.clone(), found);
         let added = self
@@ -280,6 +291,7 @@ impl Jobs {
             .call(move |ctx| backfill::apply(ctx, &stored, &kept))?;
         let mut state = locked(run);
         state.added += added;
+        state.incomplete |= incomplete;
         if let Some(reason) = stopped {
             if state.stopped.is_none() {
                 warn!("Past-release search stopped: {reason}");

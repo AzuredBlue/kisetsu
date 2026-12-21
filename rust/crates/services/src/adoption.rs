@@ -172,12 +172,11 @@ pub fn carriers(
     Ok(feed.zip(item.map(|item| (*item).clone())))
 }
 
-/// The feed the newest saved file came from, and what its release is called there.
+/// The feed the newest saved file came from, and its listing there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedFilesFeed {
     pub feed: Feed,
-    pub release_group: Option<String>,
-    pub title: Option<String>,
+    pub item: FeedItem,
 }
 
 /// The feed the newest saved file came from, if exactly one feed carries it.
@@ -192,23 +191,15 @@ pub fn feed_from_saved_files(
 ) -> Result<Option<SavedFilesFeed>> {
     let mut best: Option<(i64, SavedFilesFeed)> = None;
     for name in names {
-        let Some((feed, _)) = carriers(ctx, show, name, "")? else {
+        let Some((feed, item)) = carriers(ctx, show, name, "")? else {
             continue;
         };
         if feed.id.is_some_and(|id| excluded.contains(&id)) {
             continue;
         }
-        let parsed = parse_release_title(name);
-        let episode = parsed.episode.unwrap_or(0);
+        let episode = parse_release_title(name).episode.unwrap_or(0);
         if best.as_ref().is_none_or(|(newest, _)| episode >= *newest) {
-            best = Some((
-                episode,
-                SavedFilesFeed {
-                    feed,
-                    release_group: parsed.release_group,
-                    title: Some(parsed.title),
-                },
-            ));
+            best = Some((episode, SavedFilesFeed { feed, item }));
         }
     }
     Ok(best.map(|(_, found)| found))
@@ -660,15 +651,11 @@ fn adopt(
     }
     // Only a feed that actually carries this release is recorded; an assigned feed is a guess
     // and never the lock.
-    if let Some(feed) = feed.filter(|_| show.feed_state != FeedState::Locked) {
-        feeds::lock(
-            ctx,
-            show,
-            &feed,
-            Evidence::AdoptedUnique,
-            item.as_ref().and_then(|item| item.parsed_title.as_deref()),
-            item.as_ref().and_then(|item| item.release_group.as_deref()),
-        )?;
+    if let Some((feed, item)) = feed
+        .zip(item)
+        .filter(|_| show.feed_state != FeedState::Locked)
+    {
+        feeds::lock_listing(ctx, show, &feed, &item, Evidence::AdoptedUnique)?;
     }
     Ok(())
 }
@@ -689,11 +676,16 @@ pub fn failed_feed_ids(ctx: &Context<'_>, show: &Show) -> Result<Vec<i64>> {
     Ok(ids)
 }
 
-/// The shows still open to a feed, with the names of their saved release files.
+/// The shows still open to a feed, with the names of their saved release files. The files of a
+/// show Kisetsu downloaded for itself prove nothing more: it was unlocked on purpose.
 fn saved_file_candidates(ctx: &Context<'_>) -> Result<Vec<(Show, Vec<String>)>> {
     let shows = Show::select(
         ctx.conn,
         "WHERE completed = 0 AND paused = 0 AND feed_state IN ('NONE', 'CANDIDATE', 'ASSIGNED') \
+         AND NOT EXISTS (SELECT 1 FROM downloads \
+             JOIN episodes ON episodes.id = downloads.episode_id \
+             WHERE episodes.show_id = shows.id AND downloads.feed_id IS NOT NULL \
+             AND downloads.state IN ('DONE', 'SUPERSEDED')) \
          ORDER BY id",
         [],
     )?;
@@ -720,16 +712,11 @@ pub fn lock_from_saved_files(ctx: &mut Context<'_>) -> Result<(usize, Vec<i64>)>
             }
             continue;
         };
-        feeds::lock(
-            ctx,
-            &mut show,
-            &found.feed,
-            Evidence::SavedFilesUnique,
-            found.title.as_deref(),
-            found.release_group.as_deref(),
-        )?;
+        let (feed, item) = (&found.feed, &found.item);
+        if feeds::lock_listing(ctx, &mut show, feed, item, Evidence::SavedFilesUnique)? {
+            locked += 1;
+        }
         library::release(ctx, show.id.unwrap_or_default());
-        locked += 1;
     }
     Ok((locked, unmatched))
 }
@@ -770,14 +757,7 @@ pub fn reattribute(ctx: &mut Context<'_>) -> Result<usize> {
             .or(dl.parsed_title.take());
         dl.update(ctx.conn)?;
         if show.feed_state != FeedState::Locked {
-            feeds::lock(
-                ctx,
-                &mut show,
-                &feed,
-                Evidence::AdoptedUnique,
-                item.parsed_title.as_deref(),
-                item.release_group.as_deref(),
-            )?;
+            feeds::lock_listing(ctx, &mut show, &feed, &item, Evidence::AdoptedUnique)?;
         }
         done += 1;
     }

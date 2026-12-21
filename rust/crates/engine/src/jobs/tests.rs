@@ -935,6 +935,230 @@ fn a_burst_of_pokes_runs_the_job_at_most_once_a_second() {
 // -- past releases --
 
 #[test]
+fn a_week_away_recovers_a_release_buried_under_a_thousand_newer_listings() {
+    use kisetsu_clients::nyaa;
+    let env = Env::new();
+    airing(&env, 3);
+    env.add_feed("Nyaa", NYAA);
+    full_sync(&env);
+    env.jobs.sync_anilist(false).unwrap();
+    env.jobs.ready.store(true, Ordering::Release);
+    post(&env, NYAA, "Old listing", START);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.advance(DAY * 7);
+    let mut listings = Vec::new();
+    for n in 0..1050 {
+        let when = at(START, DAY * 7 - SignedDuration::from_mins(n * 9));
+        listings.push(article(
+            &format!("Other release {n}"),
+            Some(when),
+            None,
+            None,
+            None,
+        ));
+    }
+    listings.push(article(
+        &title(3),
+        Some(at(START, SignedDuration::from_hours(1))),
+        None,
+        None,
+        None,
+    ));
+    listings.push(article("Old listing", Some(START), None, None, None));
+    for (i, page) in listings.chunks(nyaa::PAGE_SIZE).enumerate() {
+        let url = if i == 0 {
+            NYAA.to_owned()
+        } else {
+            nyaa::page_url(NYAA, i + 1)
+        };
+        env.feeds().items.insert(url, page.to_vec());
+    }
+    env.jobs.ensure_recent_feeds().unwrap();
+    assert!(env.feeds().fetched().contains(&nyaa::page_url(NYAA, 15)));
+    let count = || {
+        env.engine
+            .read(|ctx| {
+                Ok(ctx
+                    .conn
+                    .query_row("SELECT COUNT(*) FROM feed_items", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(), listings.len() as i64);
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&3], "DOWNLOADING");
+    let reads = env.feeds().fetched().len();
+    env.jobs.refresh_feeds(true).unwrap();
+    assert_eq!(env.feeds().fetched().len(), reads + 1);
+    assert_eq!(count(), listings.len() as i64);
+}
+
+#[test]
+fn an_interrupted_archive_keeps_new_releases_and_resumes_after_restart() {
+    use kisetsu_clients::nyaa;
+    let env = Env::new();
+    env.add_feed("Nyaa", NYAA);
+    post(&env, NYAA, "Old listing", START);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.advance(DAY * 7);
+    for page in 1..=4 {
+        let url = if page == 1 {
+            NYAA.to_owned()
+        } else {
+            nyaa::page_url(NYAA, page)
+        };
+        let rows = (0..75)
+            .map(|i| {
+                article(
+                    &format!("Release {page}-{i}"),
+                    Some(at(START, DAY * 6)),
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        env.feeds().items.insert(url, rows);
+    }
+    let fourth = nyaa::page_url(NYAA, 4);
+    env.feeds().fail(&fourth, "offline");
+    env.jobs.refresh_feeds(true).unwrap();
+    assert!(locked(&env.jobs.state).backfill_all);
+    let status = || {
+        env.engine
+            .read(|ctx| {
+                let feed = Feed::select(ctx.conn, "", [])?.remove(0);
+                let count: i64 =
+                    ctx.conn
+                        .query_row("SELECT count(*) FROM feed_items", [], |r| r.get(0))?;
+                Ok((feed.last_ok_at, feed.last_error.is_some(), count))
+            })
+            .unwrap()
+    };
+    assert_eq!(status(), (Some(START), true, 226));
+    // Trying the page again does not ask for the searches again.
+    locked(&env.jobs.state).backfill_all = false;
+    env.jobs.refresh_feeds(true).unwrap();
+    assert!(!locked(&env.jobs.state).backfill_all);
+    env.feeds().errors.remove(&fourth);
+    let jobs = Jobs::new(
+        env.engine.clone(),
+        env.scheduler.clone(),
+        env.remote.clone(),
+    );
+    jobs.ensure_recent_feeds().unwrap();
+    assert_eq!(status(), (Some(at(START, DAY * 7)), false, 301));
+    assert_eq!(
+        env.feeds()
+            .fetched()
+            .iter()
+            .filter(|url| **url == nyaa::page_url(NYAA, 2))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_profile_takes_a_matching_release_without_waiting_for_an_idle_feed() {
+    use kisetsu_services::profiles::{self, Profile, Rule};
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("First", TOP);
+    env.add_feed("Second", NYAA);
+    env.engine
+        .call(|ctx| {
+            let id = profiles::save(
+                ctx,
+                Profile {
+                    id: 0,
+                    name: "Seasonal".into(),
+                    resolution: 0,
+                    rules: vec![Rule {
+                        feed: 0,
+                        release_group: "Grp".into(),
+                        include: String::new(),
+                        exclude: String::new(),
+                        trusted: false,
+                        confirm: 0,
+                    }],
+                },
+            )?;
+            profiles::set_default(ctx, id)
+        })
+        .unwrap();
+    post(&env, NYAA, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+}
+
+#[test]
+fn search_older_continues_past_a_full_page_of_rejected_releases() {
+    use kisetsu_clients::{nyaa, sites};
+    use kisetsu_services::profiles::{self, Profile, Rule};
+    let env = Env::new();
+    airing(&env, 1);
+    let feed = env.add_feed("Nyaa", NYAA);
+    full_sync(&env);
+    env.jobs.sync_anilist(false).unwrap();
+    env.jobs.ready.store(true, Ordering::Release);
+    let show = env.show(1);
+    let id = show.id.unwrap();
+    let due = env
+        .engine
+        .call(move |ctx| {
+            let profile = profiles::save(
+                ctx,
+                Profile {
+                    id: 0,
+                    name: "Preferred".into(),
+                    resolution: 1080,
+                    rules: vec![Rule {
+                        feed,
+                        release_group: "Grp".into(),
+                        trusted: false,
+                        confirm: 0,
+                        include: String::new(),
+                        exclude: String::new(),
+                    }],
+                },
+            )?;
+            profiles::assign(ctx, &show, profile)?;
+            backfill::due(
+                ctx,
+                DueOptions {
+                    force: true,
+                    everywhere: true,
+                    ..DueOptions::default()
+                },
+                None,
+            )
+        })
+        .unwrap();
+    let address = sites::nyaa_search_url(NYAA, &due[0].terms[0]);
+    let decoys = (0..75)
+        .map(|i| {
+            article(
+                &title(1).replace("[Grp]", &format!("[Other{i}]")),
+                Some(START),
+                None,
+                None,
+                None,
+            )
+        })
+        .collect();
+    env.feeds().searchable.insert(NYAA.into(), decoys);
+    post(&env, &nyaa::page_url(&address, 2), &title(1), START);
+    env.jobs.search_older(id).unwrap();
+    assert!(env.feeds().fetched().contains(&nyaa::page_url(&address, 2)));
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+    assert_eq!(env.jobs.search_older(id).unwrap(), (0, false));
+}
+
+#[test]
 fn backfill_finds_a_lost_episode_and_the_next_grab_takes_it() {
     let env = Env::new();
     let first = airing(&env, 3);
@@ -1237,7 +1461,7 @@ fn a_search_for_a_new_show_is_kept_until_the_show_is_added() {
         vec![article(&title(1), Some(START), None, None, None)],
     );
 
-    let searched = env.jobs.search_new_show(&entry).unwrap();
+    let searched = env.jobs.search_new_show(&entry, 0).unwrap();
 
     assert_eq!(searched.preview.anilist_id, 7);
     assert!(
@@ -1249,6 +1473,60 @@ fn a_search_for_a_new_show_is_kept_until_the_show_is_added() {
     assert!(env.jobs.found_for(8).is_empty());
     env.jobs.forget_found(7);
     assert!(env.jobs.found_for(7).is_empty());
+}
+
+#[test]
+fn add_show_previews_the_profile_resolution_and_keeps_the_profile() {
+    use kisetsu_services::addshow;
+    use kisetsu_services::profiles::{self, Profile, Rule};
+    let env = Env::new();
+    let feed = env.add_feed("Nyaa", NYAA);
+    let id = env
+        .engine
+        .call(move |ctx| {
+            let rule = Rule {
+                feed,
+                release_group: "Grp".into(),
+                trusted: false,
+                confirm: 0,
+                include: String::new(),
+                exclude: String::new(),
+            };
+            profiles::save(
+                ctx,
+                Profile {
+                    id: 0,
+                    name: "HD".into(),
+                    resolution: 720,
+                    rules: vec![rule],
+                },
+            )
+        })
+        .unwrap();
+    let entry = ListEntry {
+        total_episodes: Some(12),
+        ..anilist_show(7, "Sousou no Frieren")
+    };
+    let release = title(1).replace("1080p", "720p");
+    env.feeds().searchable.insert(
+        NYAA.to_owned(),
+        vec![article(&release, Some(START), None, None, None)],
+    );
+    let searched = env.jobs.search_new_show(&entry, id).unwrap();
+    assert_eq!(searched.preview.feeds[0].episodes[0].title, release);
+    let found = env.jobs.found_for(7);
+    let saved = env
+        .engine
+        .call(move |ctx| addshow::confirm(ctx, &entry, feed, &[], &found, &Default::default(), id))
+        .unwrap();
+    assert_eq!(
+        env.engine
+            .read(|ctx| profiles::for_show(ctx, Some(saved.show_id)))
+            .unwrap()
+            .unwrap()
+            .id,
+        id
+    );
 }
 
 #[test]
@@ -1372,7 +1650,7 @@ fn a_batch_next_to_files_on_disk_is_counted_by_its_files_and_replaces_the_older_
         ..anilist_show(7, "Grand Blue")
     };
 
-    let searched = env.jobs.search_new_show(&entry).unwrap();
+    let searched = env.jobs.search_new_show(&entry, 0).unwrap();
 
     let offer = &searched.preview.feeds[0].batches[0];
     assert_eq!(offer.item_key, key);
@@ -1390,7 +1668,7 @@ fn a_batch_next_to_files_on_disk_is_counted_by_its_files_and_replaces_the_older_
     let (found, files) = (env.jobs.found_for(7), env.jobs.torrent_files_for(7));
     let keys = vec![key];
     env.engine
-        .call(move |ctx| addshow::confirm(ctx, &entry, feed_id, &keys, &found, &files))
+        .call(move |ctx| addshow::confirm(ctx, &entry, feed_id, &keys, &found, &files, 0))
         .unwrap();
     let waiting = env
         .engine
@@ -1514,14 +1792,14 @@ impl Replacement {
     fn add(&self) {
         use kisetsu_services::addshow;
 
-        self.env.jobs.search_new_show(&self.entry).unwrap();
+        self.env.jobs.search_new_show(&self.entry, 0).unwrap();
         let (entry, feed_id) = (self.entry.clone(), self.feed_id);
         let found = self.env.jobs.found_for(7);
         let files = self.env.jobs.torrent_files_for(7);
         let keys = vec![self.key.clone()];
         self.env
             .engine
-            .call(move |ctx| addshow::confirm(ctx, &entry, feed_id, &keys, &found, &files))
+            .call(move |ctx| addshow::confirm(ctx, &entry, feed_id, &keys, &found, &files, 0))
             .unwrap();
         self.env.jobs.ready.store(true, Ordering::Release);
         self.env.jobs.synced.store(true, Ordering::Release);

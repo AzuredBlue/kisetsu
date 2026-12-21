@@ -18,6 +18,7 @@ use kisetsu_engine::remote::{Remote, WebRemote};
 use kisetsu_engine::runner::{Engine, Parts, QbitFactory};
 use kisetsu_engine::scheduler::Scheduler;
 use kisetsu_services::context::Notify;
+use kisetsu_services::profiles;
 use kisetsu_web::{
     App, Assets, Guard, LogRing, Runtime, ServeError, Server, TrayControl, UpdateControl,
 };
@@ -143,6 +144,9 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     let mut parts = Parts::new(qbit_factory(sandbox, &database));
     parts.notifier = Some(desktop_notices(&database));
     let engine = Arc::new(Engine::start(&database, parts)?);
+    if let Err(error) = engine.call(profiles::ensure_default) {
+        warn!("Could not set up the default profile: {error}");
+    }
     let scheduler = Scheduler::default();
     let remote: Arc<dyn Remote> = Arc::new(WebRemote::new(PathBuf::from(list_cache)));
     let jobs = Arc::new(Jobs::new(

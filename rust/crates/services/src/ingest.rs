@@ -51,13 +51,20 @@ pub fn followed_shows(ctx: &Context<'_>) -> Result<Vec<Show>> {
 /// show or what it is matched by changed.
 pub(crate) fn matchers(ctx: &mut Context<'_>) -> Result<Arc<MatcherSet>> {
     let shows = followed_shows(ctx)?;
-    let mut statement=ctx.conn.prepare_cached("SELECT s.show_id,p.resolution FROM show_profiles s JOIN profiles p ON p.id=s.profile_id WHERE p.resolution>0")?;
+    let minimums: HashMap<_, _> = crate::profiles::list(ctx)?
+        .into_iter()
+        .map(|p| (p.id, p.minimum(ctx.settings.min_resolution)))
+        .collect();
+    let mut statement = ctx
+        .conn
+        .prepare_cached("SELECT show_id,profile_id FROM show_profiles")?;
     let overrides = statement
         .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
         .collect::<std::result::Result<HashMap<_, _>, _>>()?;
     let minimum = |id| {
         overrides
             .get(&id)
+            .and_then(|profile| minimums.get(profile))
             .copied()
             .unwrap_or(ctx.settings.min_resolution)
     };
@@ -255,17 +262,17 @@ pub fn ingest(
             if let Some(show) = show.as_ref().filter(|show| !show.paused) {
                 if let Some(lines) = low {
                     tracing::info!(
-                        "{} [{}] {} — {lines}p is below the preferred {minimum}p",
+                        "{}: skipped {} from {}. {lines}p is below the {minimum}p minimum.",
                         show.title(&ctx.settings.title_language),
-                        feed.name,
-                        item.title
+                        item.title,
+                        feed.name
                     );
                 } else if show.feed_is_fixed() && show.feed_id != feed.id {
                     tracing::info!(
-                        "{} [{}] {} — Show locked or pinned to another feed",
+                        "{}: skipped {} from {}. This show uses another feed.",
                         show.title(&ctx.settings.title_language),
-                        feed.name,
-                        item.title
+                        item.title,
+                        feed.name
                     );
                 }
             }
@@ -533,6 +540,11 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
         [format_timestamp(completed_cutoff)],
     )?;
 
+    // A broad feed can fill the display cap with other groups before the
+    // grabber gets to a recovered episode. Retain the recent search results
+    // while an aired episode is still missing, even across a paused week.
+    let unmatched_cutoff =
+        format_timestamp(ctx.now.saturating_sub(UNMATCHED_KEEP).unwrap_or(ctx.now));
     let counts: Vec<(i64, i64)> = conn
         .prepare_cached("SELECT show_id, count(*) FROM feed_item_matches GROUP BY show_id")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -543,17 +555,17 @@ pub fn prune(ctx: &mut Context<'_>) -> Result<usize> {
         .map(|(show_id, _)| show_id)
     {
         removed += conn.execute(
-            "DELETE FROM feed_item_matches WHERE show_id = ?1 AND item_id NOT IN \
+            "DELETE FROM feed_item_matches WHERE show_id = ?1 AND \
+             (NOT EXISTS (SELECT 1 FROM episodes WHERE show_id=?1 AND status IN ('WANTED','MISSED') AND air_at<=?4) \
+              OR item_id IN (SELECT id FROM feed_items WHERE first_seen_at < ?3)) AND item_id NOT IN \
              (SELECT feed_items.id FROM feed_items \
               JOIN feed_item_matches ON feed_item_matches.item_id = feed_items.id \
               WHERE feed_item_matches.show_id = ?1 \
               ORDER BY feed_items.published_at DESC, feed_items.first_seen_at DESC LIMIT ?2)",
-            (show_id, PER_SHOW_CAP),
+            (show_id, PER_SHOW_CAP,&unmatched_cutoff,format_timestamp(ctx.now)),
         )?;
     }
 
-    let unmatched_cutoff =
-        format_timestamp(ctx.now.saturating_sub(UNMATCHED_KEEP).unwrap_or(ctx.now));
     let gone: Vec<(i64, String)> = conn
         .prepare_cached(
             "SELECT feed_id, guid FROM feed_items \
@@ -581,6 +593,30 @@ mod tests {
     use crate::context::Caches;
     use crate::fakes::{START, anilist_show};
     use crate::shows::show_from_entry;
+
+    #[test]
+    fn recently_recovered_matches_survive_the_cap_until_the_gap_is_filled() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        show_from_entry(&anilist_show(1, "Show"), false)
+            .insert(&conn)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO feeds(id,name,url,priority) VALUES (1,'Nyaa','url',1);
+             INSERT INTO episodes(show_id,number,air_at,schedule_state,status,attempts)
+             VALUES (1,1,'2026-09-25 00:00:00','AIRED','MISSED',0);
+             WITH RECURSIVE items(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM items WHERE n<350)
+             INSERT INTO feed_items(id,feed_id,guid,title,first_seen_at,version)
+             SELECT n,1,n,'Show','2026-09-26 00:00:00',1 FROM items;
+             INSERT INTO feed_item_matches SELECT id,1 FROM feed_items;",
+        )
+        .unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        assert_eq!(prune(&mut ctx).unwrap(), 0);
+        conn.execute("UPDATE episodes SET status='COMPLETED'", [])
+            .unwrap();
+        assert_eq!(prune(&mut ctx).unwrap(), 50);
+    }
 
     #[test]
     fn pruning_uses_each_shows_premiere_and_keeps_undated_items() {

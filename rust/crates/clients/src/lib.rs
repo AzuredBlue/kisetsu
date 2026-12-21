@@ -11,6 +11,7 @@ mod url;
 pub mod anilist;
 pub mod fetch;
 pub mod notify;
+pub mod nyaa;
 pub mod palette;
 pub mod profile;
 pub mod qbittorrent;

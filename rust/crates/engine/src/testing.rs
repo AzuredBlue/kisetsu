@@ -243,6 +243,10 @@ impl FakeRemote {
 }
 
 impl Remote for FakeRemote {
+    fn nyaa_page(&self, address: &str, page: usize) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        self.fetch_feed(&kisetsu_clients::nyaa::page_url(address, page))
+    }
+
     fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
         let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
         self.most_reading.fetch_max(now, Ordering::SeqCst);

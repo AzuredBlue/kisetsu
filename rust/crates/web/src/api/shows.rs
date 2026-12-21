@@ -176,26 +176,30 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
     let (result, feed_changed) = call.runtime().engine.call(move |ctx| {
         let mut show = show_or_404(ctx, id)?;
         let before = show.feed_id;
-        if change.feed_id.is_some() || profile.is_some() {
-            let target = change
-                .feed_id
-                .or_else(|| show.feed_id.filter(|_| show.feed_is_fixed()))
-                .filter(|id| *id > 0);
-            let selected = match profile {
-                Some(0) => None,
-                Some(id) => Some(
-                    kisetsu_services::profiles::list(ctx)?
-                        .into_iter()
-                        .find(|p| p.id == id)
-                        .ok_or_else(|| Error::Invalid("Profile no longer exists.".into()))?,
-                ),
-                None => kisetsu_services::profiles::for_show(ctx, show.id)?,
-            };
-            if selected.is_some_and(|p| target.is_some_and(|id| !p.allows(id))) {
-                return Err(Error::Invalid(
-                    "Choose an allowed feed or reset to auto-discovery.".into(),
-                ));
-            }
+        let selected = match profile {
+            Some(id) => Some(
+                kisetsu_services::profiles::list(ctx)?
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| Error::Invalid("Profile no longer exists.".into()))?,
+            ),
+            None => kisetsu_services::profiles::for_show(ctx, show.id)?,
+        };
+        let refuses = |feed: Option<i64>| {
+            feed.is_some_and(|id| selected.as_ref().is_some_and(|p| !p.allows(id)))
+        };
+        if refuses(change.feed_id.filter(|id| *id > 0)) {
+            return Err(Error::Invalid(
+                "Choose a feed this show's profile reads.".into(),
+            ));
+        }
+        // A new profile picks again. `edit_show` refuses this for a lock without `release_lock`.
+        if profile.is_some()
+            && change.feed_id.is_none()
+            && show.feed_is_fixed()
+            && (change.release_lock || refuses(show.feed_id))
+        {
+            change.feed_id = Some(0);
         }
         let result = shows::edit_show(ctx, &mut show, &change)?;
         if let Some(profile) = profile {
@@ -273,12 +277,21 @@ pub(super) fn search_releases(call: &mut Call<'_, '_>) -> ApiResult {
     })?;
     // Nothing missing means every aired episode is downloaded or in the feeds, so there was
     // nothing to search for.
-    let found = if missing == Some(0) {
-        0
+    let (found, incomplete) = if missing.unwrap_or_default() == 0 {
+        (0, false)
     } else {
         call.runtime().jobs.search_older(id)?
     };
-    ok(&json!({"found": found, "missing": missing}))
+    let remaining = if missing.is_some_and(|n| n > 0) {
+        Some(
+            call.runtime()
+                .engine
+                .read(|ctx| Ok(backfill::missing_episodes(ctx, id, false)?.len()))?,
+        )
+    } else {
+        missing
+    };
+    ok(&json!({"found":found,"missing":missing,"remaining":remaining,"incomplete":incomplete}))
 }
 
 pub(super) fn download(call: &mut Call<'_, '_>) -> ApiResult {

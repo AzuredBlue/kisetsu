@@ -75,6 +75,17 @@ pub(crate) const ROUTES: &[Route] = &[
     route("DELETE", "/api/shows/{show_id}", shows::delete),
     route("GET", "/api/profiles", profiles::list),
     route("POST", "/api/profiles", profiles::save),
+    route("POST", "/api/profiles/preview", profiles::preview),
+    route(
+        "POST",
+        "/api/profiles/{profile_id}/default",
+        profiles::set_default,
+    ),
+    route(
+        "POST",
+        "/api/profiles/{profile_id}/apply",
+        profiles::apply_all,
+    ),
     route("DELETE", "/api/profiles/{profile_id}", profiles::delete),
     route("GET", "/api/feeds", feeds::list),
     route("GET", "/api/feeds/items", feeds::items),

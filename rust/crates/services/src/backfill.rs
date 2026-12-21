@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
 use kisetsu_clients::sites::{self, Grouping, Site};
-use kisetsu_clients::traffic;
+use kisetsu_clients::{nyaa, traffic};
 use kisetsu_db::rusqlite::Params;
 use kisetsu_db::schema::{Episode, Feed, Show};
 use kisetsu_db::storage::format_timestamp;
@@ -37,6 +37,9 @@ const SEARCH_KEY: &str = "backfill:search:";
 /// A show with episodes to search for, and what the search is made of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Due {
+    pub profile: Option<crate::profiles::Profile>,
+    pub global_resolution: i64,
+    pub locked_rule: Option<usize>,
     pub show_id: i64,
     pub name: String,
     pub terms: Vec<String>,
@@ -76,6 +79,7 @@ fn hash_of(
     feeds: &[Feed],
     missing: &[i64],
     subsplease_name: Option<&str>,
+    selection: (Option<&crate::profiles::Profile>, Option<usize>),
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     (
@@ -87,6 +91,7 @@ fn hash_of(
         ctx.settings.min_resolution,
         ctx.tolerance_hours(),
         subsplease_name,
+        selection,
     )
         .hash(&mut hasher);
     terms.hash(&mut hasher);
@@ -391,6 +396,13 @@ pub fn due(
             .then(|| ctx.caches.schedule_names.get(&show_id))
             .flatten()
             .cloned();
+        let locked_rule = show_feeds
+            .iter()
+            .find(|f| f.id == show.feed_id)
+            .map(|feed| crate::feeds::locked_rule(ctx, &show, feed))
+            .transpose()?
+            .flatten();
+        let profile = crate::profiles::for_show(ctx, show.id)?;
         let signature = hash_of(
             ctx,
             &show,
@@ -398,6 +410,7 @@ pub fn due(
             &show_feeds,
             &missing,
             subsplease_name.as_deref(),
+            (profile.as_ref(), locked_rule),
         );
         if let Some(at) = show.last_backfill_at.filter(|_| !options.force) {
             let wait = match previous_search(ctx, &show)? {
@@ -415,6 +428,9 @@ pub fn due(
         };
         let state = grab::show_state(ctx, &show, facts)?;
         result.push(Due {
+            profile,
+            global_resolution: ctx.settings.min_resolution,
+            locked_rule,
             show_id,
             name: show.title(&ctx.settings.title_language),
             terms,
@@ -588,7 +604,7 @@ pub struct Searched {
     /// Why the site cut the search short.
     pub stopped: Option<String>,
     /// A failed feed request is no evidence that the site held nothing.
-    failed: bool,
+    pub failed: bool,
 }
 
 impl Searched {
@@ -609,6 +625,11 @@ pub struct SharedSearch {
 
 /// Asks a site's search for a feed's releases of a term.
 pub trait Searcher {
+    fn nyaa_page(
+        &self,
+        address: &str,
+        page: usize,
+    ) -> std::result::Result<Vec<FeedArticle>, FeedFetchError>;
     /// The releases, or `None` when this kind of feed cannot be searched.
     fn search(
         &self,
@@ -629,6 +650,7 @@ pub fn matcher_for(show: &Show, min_resolution: i64) -> Matcher {
 
 /// The releases of the show among the articles, as (raw number, published).
 fn releases_in(
+    feed: &Feed,
     articles: &[FeedArticle],
     item: &Due,
     matcher: &Matcher,
@@ -638,6 +660,15 @@ fn releases_in(
         .iter()
         .filter(|article| plausible_for_show(article.published_at, item.first_air, now))
         .filter_map(|article| {
+            if let Some(profile) = &item.profile {
+                profile.search_rank(
+                    feed.id?,
+                    &article.title,
+                    article.trusted,
+                    item.global_resolution,
+                    item.locked_rule,
+                )?;
+            }
             let parsed = parse_release_title(&article.title);
             let (matched, _) = decide(matcher, &parsed, false);
             let raw = parsed.episode.filter(|raw| matched && *raw > 0)?;
@@ -702,7 +733,8 @@ impl SiteSearch<'_> {
             mut covered,
         } = starting;
         for feed in site_feeds {
-            if !across_feeds {
+            // A later feed may carry an earlier profile rule.
+            if !across_feeds || item.profile.is_some() {
                 covered = BTreeSet::new();
             } else if item.covers_everything(&covered) {
                 break;
@@ -749,18 +781,49 @@ impl SiteSearch<'_> {
                     stopped = true;
                     break;
                 }
-                let Some(articles) = articles else {
+                let Some(mut articles) = articles else {
                     checking = false;
                     continue;
                 };
                 let size = u64::try_from(articles.len()).unwrap_or(u64::MAX);
-                let complete = grouping.is_some_and(|grouping| grouping.complete(&host, size));
+                let complete = (site != Some(Site::Nyaa) || articles.len() < nyaa::PAGE_SIZE)
+                    && grouping.is_some_and(|grouping| grouping.complete(&host, size));
                 if let Some(grouping) = grouping {
                     grouping.saw(&host, size);
                 }
+                if nyaa::supported(&feed.url) && articles.len() >= nyaa::PAGE_SIZE {
+                    let address = sites::nyaa_search_url(&feed.url, term);
+                    let result = nyaa::extend(
+                        &mut articles,
+                        2,
+                        |page| self.searcher.nyaa_page(&address, page),
+                        |all| {
+                            let matched = releases_in(feed, all, item, self.matcher, self.now);
+                            let covered = item.numbers(&matched, self.now);
+                            item.covers_everything(&covered)
+                                || item.first_air.is_some_and(|start| {
+                                    all.last().and_then(|a| a.published_at).is_some_and(|date| {
+                                        date < start.saturating_sub(WEEK).unwrap_or(start)
+                                    })
+                                })
+                        },
+                    );
+                    if let Err(reason) = result {
+                        warn!("Incomplete search for '{}': {reason}", item.name);
+                        found.failed = true;
+                        checking = false;
+                        if reason.contains("rate limiting") {
+                            found.stopped = Some(reason);
+                            stopped = true;
+                        }
+                    }
+                }
                 found.add(feed.id.unwrap_or_default(), &articles);
-                releases.extend(releases_in(&articles, item, self.matcher, self.now));
+                releases.extend(releases_in(feed, &articles, item, self.matcher, self.now));
                 pages.push((articles, complete));
+                if stopped {
+                    break;
+                }
                 covered = before
                     .union(&item.numbers(&releases, self.now))
                     .copied()
@@ -987,14 +1050,14 @@ pub fn search_shared(
                 Ok(Some(articles)) => articles,
             };
             let size = u64::try_from(articles.len()).unwrap_or(u64::MAX);
-            let complete = grouping.complete(&host, size);
+            let complete = size < nyaa::PAGE_SIZE as u64 && grouping.complete(&host, size);
             grouping.saw(&host, size);
             for at in group {
                 let item = sharing[at];
                 let Some(matcher) = matchers.get(&item.show_id) else {
                     continue;
                 };
-                let releases = releases_in(&articles, item, matcher, now);
+                let releases = releases_in(feed, &articles, item, matcher, now);
                 let covered = item.numbers(&releases, now);
                 if complete || item.covers_everything(&covered) {
                     let kept = articles

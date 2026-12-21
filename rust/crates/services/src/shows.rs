@@ -396,6 +396,7 @@ pub fn apply_anilist(ctx: &mut Context<'_>, seasonal_list: &[ListEntry]) -> Resu
         dismissed.retain(|id| listed.contains(id));
     }
     let paused_all = all_paused(ctx)?;
+    let default = crate::profiles::default_id(ctx)?;
     for data in seasonal_list {
         let anilist_id = data.anilist_id;
         if anilist_id == 0
@@ -412,6 +413,9 @@ pub fn apply_anilist(ctx: &mut Context<'_>, seasonal_list: &[ListEntry]) -> Resu
         }
         let mut show = show_from_entry(data, paused_all);
         show.id = Some(show.insert(ctx.conn)?);
+        if default != 0 {
+            crate::profiles::assign(ctx, &show, default)?;
+        }
         legacy::apply_pending(ctx, &mut show)?;
         apply_list_airing(ctx, &show, data)?;
         existing.insert(anilist_id, show.clone());
@@ -485,7 +489,7 @@ pub fn delete_show(
         ctx.caches.carried.remove(&id);
     }
     ctx.caches.matchers = None;
-    ctx.emit(&["shows", "history"]);
+    ctx.emit(&["shows", "history", "profiles"]);
     Ok(hashes.len())
 }
 
@@ -950,7 +954,7 @@ pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<
             None => {
                 release_feed(ctx, show)?;
                 result.message = format!(
-                    "'{}' set to Auto-Discover.",
+                    "'{}' is unlocked. Its profile picks the next release.",
                     show.title(&ctx.settings.title_language)
                 );
             }

@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use kisetsu_clients::rss::FeedFetchError;
 use kisetsu_clients::traffic::host_of;
+use kisetsu_clients::{nyaa, rss::FeedFetchError};
 use kisetsu_services::feedsync::{self, FeedRef, FetchFailure, FetchResult, Outcome, ReadMode};
 
 use super::*;
@@ -46,20 +46,69 @@ impl Jobs {
         if unanswered && !self.online(true) {
             return None;
         }
+        // Do network work before taking the scheduler locks. Only the RSS page
+        // counts towards the search grouping estimate, never the entire week.
+        let mut recovered = Vec::new();
+        for (mut feed, mut result) in due.into_iter().zip(results) {
+            let count = result.as_ref().map_or(0, Vec::len);
+            if let (Some(previous), Ok(items)) = (feed.previous, &mut result) {
+                if nyaa::supported(&feed.url) {
+                    let cutoff = previous
+                        .saturating_sub(SignedDuration::from_mins(30))
+                        .unwrap_or(previous);
+                    // If the RSS window moved past our latest partial read, fill
+                    // the new gap before continuing into the older one.
+                    if feed
+                        .history_head
+                        .as_ref()
+                        .is_some_and(|head| !items.iter().any(|a| &a.guid == head))
+                    {
+                        feed.history_page = 2;
+                    }
+                    // On retry re-read a boundary page to allow for new postings.
+                    let mut resume = feed.history_page;
+                    feed.history_error = nyaa::extend(
+                        items,
+                        feed.history_page,
+                        |page| {
+                            let older = self.remote.nyaa_page(&feed.url, page)?;
+                            resume = page;
+                            Ok(older)
+                        },
+                        |all| {
+                            all.iter()
+                                .any(|a| a.published_at.is_some_and(|t| t <= cutoff))
+                        },
+                    )
+                    .err();
+                    if feed.history_error.is_some() {
+                        feed.history_page = resume;
+                    }
+                    if items.len() > count {
+                        tracing::info!(
+                            "Recovered {} older listings for '{}'",
+                            items.len() - count,
+                            feed.name
+                        );
+                    }
+                }
+            }
+            recovered.push((feed, result, count));
+        }
         let mut state = locked(&self.state);
         let mut page_sizes = locked(&self.page_sizes);
-        let mut read = Vec::with_capacity(due.len());
-        for (feed, result) in due.into_iter().zip(results) {
+        let mut read = Vec::with_capacity(recovered.len());
+        for (feed, result, count) in recovered {
             let result = result.map_err(|error| FetchFailure::from(&error));
             match &result {
                 Err(_) => {
                     state.backoff.failed(&feed.url, now);
                 }
-                Ok(articles) => {
+                Ok(_) => {
                     state.backoff.succeeded(&feed.url);
                     // A feed is a page of its site's search: how many it lists says how many a
                     // search's page holds.
-                    let count = u64::try_from(articles.len()).unwrap_or(u64::MAX);
+                    let count = u64::try_from(count).unwrap_or(u64::MAX);
                     let largest = page_sizes.entry(host_of(&feed.url)).or_default();
                     *largest = (*largest).max(count);
                 }

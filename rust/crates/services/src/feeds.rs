@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{
-    ACTIVE_DOWNLOAD_STATES, DownloadState, EventKind, Feed, FeedState, OffsetSource, Show,
+    ACTIVE_DOWNLOAD_STATES, DownloadState, EventKind, Feed, FeedItem, FeedState, OffsetSource, Show,
 };
 use kisetsu_domain::schedule::premiere_out_of_reach;
 
@@ -138,6 +138,7 @@ pub fn edit_feed(
         feed.last_error = None;
         // Not read at its new address yet, so the next pass reads it.
         feed.last_fetch_at = None;
+        feed.last_ok_at = None;
         ctx.caches.read_windows.remove(&feed_id(feed));
     }
     if let Some(name) = name.filter(|name| *name != feed.name) {
@@ -392,6 +393,40 @@ pub fn lock(
     Ok(changed)
 }
 
+/// Locks to the feed of a listing the user already has, with the rule that takes it. A listing the
+/// show's profile would not take says nothing of where its next episodes should come from.
+pub fn lock_listing(
+    ctx: &mut Context<'_>,
+    show: &mut Show,
+    feed: &Feed,
+    item: &FeedItem,
+    evidence: Evidence,
+) -> Result<bool> {
+    let rank = match crate::profiles::for_show(ctx, show.id)? {
+        Some(profile) => {
+            let hash = item.info_hash.as_deref();
+            let rank = profile.rank(ctx, feed_id(feed), &item.title, hash, item.trusted, None)?;
+            if rank.is_none() {
+                return Ok(false);
+            }
+            rank
+        }
+        None => None,
+    };
+    lock(
+        ctx,
+        show,
+        feed,
+        evidence,
+        item.parsed_title.as_deref(),
+        item.release_group.as_deref(),
+    )?;
+    if let Some(rank) = rank.filter(|_| show.feed_id == feed.id) {
+        remember_rule(ctx, show, feed.id, rank)?;
+    }
+    Ok(true)
+}
+
 /// The user picks the feed. Moving off a locked feed needs `release_lock`.
 pub fn pin(ctx: &mut Context<'_>, show: &mut Show, feed: &Feed, release_lock: bool) -> Result<()> {
     if show.feed_state == FeedState::Locked && show.feed_id != feed.id {
@@ -452,15 +487,19 @@ pub fn unwind_unproven(
         .map(|state| format!("'{}'", state.name()))
         .collect::<Vec<_>>()
         .join(", ");
+    // One feed carries many groups: with a rule locked, only that group's downloads prove it.
+    let group = locked_group(ctx, show)?;
     let holder = ctx
         .conn
         .prepare_cached(&format!(
             "SELECT downloads.id FROM downloads \
              JOIN episodes ON episodes.id = downloads.episode_id \
-             WHERE episodes.show_id = ? AND downloads.feed_id = ? AND downloads.state IN ({states}) \
+             WHERE episodes.show_id = ?1 AND downloads.feed_id = ?2 AND downloads.state IN ({states}) \
+             AND (?3 IS NULL OR downloads.release_group IS NULL \
+                  OR downloads.release_group = ?3 COLLATE NOCASE) \
              LIMIT 1"
         ))?
-        .exists((show_id, feed_id))?;
+        .exists((show_id, feed_id, &group))?;
     if holder {
         return Ok(false);
     }
@@ -490,8 +529,24 @@ fn saved_files_prove(ctx: &Context<'_>, show: &Show, feed_id: i64) -> Result<boo
     if names.is_empty() {
         return Ok(false);
     }
+    let group = locked_group(ctx, show)?;
     let found = adoption::feed_from_saved_files(ctx, show, &names, &[])?;
-    Ok(found.is_some_and(|found| found.feed.id == Some(feed_id)))
+    Ok(found.is_some_and(|found| {
+        found.feed.id == Some(feed_id)
+            && match (&group, &found.item.release_group) {
+                (Some(locked), Some(saved)) => locked.eq_ignore_ascii_case(saved),
+                _ => true,
+            }
+    }))
+}
+
+/// The release group a show is locked to, when it is locked to a rule.
+fn locked_group(ctx: &Context<'_>, show: &Show) -> Result<Option<String>> {
+    let ruled = ctx
+        .conn
+        .prepare_cached("SELECT 1 FROM release_locks WHERE show_id = ?")?
+        .exists([show.id])?;
+    Ok(show.learned_group.clone().filter(|_| ruled))
 }
 
 /// Puts back to discovery the shows matched before they started airing.
@@ -584,22 +639,12 @@ pub fn check_rule(
         let trusted = profile.rules.iter().any(|r| r.trusted) && ctx.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM feed_items WHERE feed_id=? AND guid=? AND title=? AND info_hash IS ? AND trusted=1)",
             (feed.id,guid,title,hash),|row|row.get::<_,bool>(0))?;
+        let lock = locked_rule(ctx, show, feed)?;
         let rank = profile
-            .rank(ctx, feed_id(feed), title, hash, trusted)?
-            .ok_or_else(|| Error::Invalid("Release does not meet the selected profile.".into()))?;
-        if locked_rule(ctx, show, feed)?.is_some_and(|i| i != rank)
-            || kisetsu_domain::parsing::release_resolution(title).is_some_and(|n| {
-                n < if profile.resolution == 0 {
-                    ctx.settings.min_resolution
-                } else {
-                    profile.resolution
-                }
-            })
-        {
-            return Err(Error::Invalid(
-                "Release does not meet the locked rule or resolution.".into(),
-            ));
-        }
+            .rank(ctx, feed_id(feed), title, hash, trusted, lock)?
+            .ok_or_else(|| {
+                Error::Invalid(profile.why_not(ctx, feed_id(feed), title, trusted, lock))
+            })?;
         return Ok(Some(rank));
     }
     let Some(rules) =

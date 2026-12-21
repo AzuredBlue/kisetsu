@@ -56,6 +56,10 @@ pub type FetchResult = std::result::Result<Vec<FeedArticle>, FetchFailure>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedRef {
+    pub previous: Option<Timestamp>,
+    pub history_page: usize,
+    pub history_head: Option<String>,
+    pub history_error: Option<String>,
     pub id: i64,
     pub name: String,
     pub url: String,
@@ -64,11 +68,33 @@ pub struct FeedRef {
 impl From<&Feed> for FeedRef {
     fn from(feed: &Feed) -> Self {
         Self {
+            previous: feed.last_ok_at,
+            history_page: 2,
+            history_head: None,
+            history_error: None,
             id: feed_id(feed),
             name: feed.name.clone(),
             url: feed.url.clone(),
         }
     }
+}
+
+// Save progress in the same transaction as the recovered articles. A new
+// address or a successful read invalidates an old cursor, even for a reused ID.
+fn planned(ctx: &Context<'_>, feed: &Feed) -> Result<FeedRef> {
+    let mut source = FeedRef::from(feed);
+    if let Some(previous) = source.previous.filter(|_| feed.failing_since.is_some()) {
+        let saved =
+            crate::context::get_state(ctx.conn, &format!("nyaa:history:{}", source.id), "")?;
+        let mut parts = saved.splitn(3, ':');
+        if let (Some(stamp), Some(page), Some(head)) = (parts.next(), parts.next(), parts.next()) {
+            if stamp == previous.as_second().to_string() {
+                source.history_page = page.parse::<usize>().unwrap_or(2).max(2);
+                source.history_head = Some(head.to_owned());
+            }
+        }
+    }
+    Ok(source)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -216,9 +242,9 @@ pub enum ReadMode {
 pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
     let all_feeds = Feed::select(ctx.conn, "ORDER BY priority, id", [])?;
     match mode {
-        ReadMode::Manual => return Ok(all_feeds.iter().map(FeedRef::from).collect()),
+        ReadMode::Manual => return all_feeds.iter().map(|f| planned(ctx, f)).collect(),
         ReadMode::StartupOrImport => {
-            return Ok(all_feeds
+            return all_feeds
                 .iter()
                 .filter(|feed| {
                     // A URL edit clears last_fetch_at. A failed read must not count as fresh.
@@ -230,14 +256,14 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
                             && age < RECENT_READ
                     })
                 })
-                .map(FeedRef::from)
-                .collect());
+                .map(|f| planned(ctx, f))
+                .collect();
         }
         ReadMode::Routine => {}
     }
     let needed = needed(ctx, &all_feeds)?;
     let idle = idle_read(ctx, &all_feeds)?;
-    Ok(all_feeds
+    all_feeds
         .iter()
         .filter(|feed| {
             let id = feed_id(feed);
@@ -250,8 +276,8 @@ pub fn plan_fetch(ctx: &Context<'_>, mode: ReadMode) -> Result<Vec<FeedRef>> {
                 .is_some_and(|every| since >= (*every - READ_SLACK).max(RECENT_READ))
                 || (idle.contains(&id) && since >= IDLE_FEED_REFRESH)
         })
-        .map(FeedRef::from)
-        .collect())
+        .map(|f| planned(ctx, f))
+        .collect()
 }
 
 /// Stores what the reads returned and records each feed's health. A failed result carries the
@@ -305,18 +331,53 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
             }
             Ok(articles) => articles,
         };
-        if feed.failing_since.is_some() {
+        if feed.failing_since.is_some() && source.history_error.is_none() {
             info!("Feed '{}' can be read again.", feed.name);
         }
         if feed.failing_since.is_some() || feed.last_error.as_deref().is_some_and(|e| !e.is_empty())
         {
             ctx.emit(&["feeds"]);
         }
-        feed.last_ok_at = Some(ctx.now);
-        feed.failing_since = None;
-        feed.last_error = None;
+        // A partial archive read can still supply today's shows. Keep the last
+        // successful watermark for the next poll and also run targeted searches.
+        if let Some(error) = &source.history_error {
+            if source.history_head.is_none() {
+                warn!("Partial feed history for '{}': {error}", feed.name);
+            }
+            if let (Some(previous), Some(head)) = (source.previous, articles.first()) {
+                crate::context::set_state(
+                    ctx.conn,
+                    &format!("nyaa:history:{id}"),
+                    &format!(
+                        "{}:{}:{}",
+                        previous.as_second(),
+                        source.history_page,
+                        head.guid
+                    ),
+                )?;
+            }
+            feed.last_error = Some(error.clone());
+            feed.failing_since = feed.failing_since.or(Some(ctx.now));
+            ctx.emit(&["feeds"]);
+        } else {
+            if feed.failing_since.is_some() {
+                ctx.conn.execute(
+                    "DELETE FROM app_state WHERE key=?",
+                    [format!("nyaa:history:{id}")],
+                )?;
+            }
+            feed.last_ok_at = Some(ctx.now);
+            feed.failing_since = None;
+            feed.last_error = None;
+        }
         feed.update(ctx.conn)?;
-        if !articles.is_empty() && stored_feeds.contains(id) && is_gap(ctx, &feed, articles)? {
+        // A read that resumes an interrupted one has had its search asked for already.
+        let gap = if source.history_error.is_some() {
+            source.history_head.is_none()
+        } else {
+            !articles.is_empty() && stored_feeds.contains(id) && is_gap(ctx, &feed, articles)?
+        };
+        if gap {
             outcome.gaps.push(*id);
         }
         let dated = articles.iter().filter_map(|article| article.published_at);
@@ -326,7 +387,10 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
             newest = ?dated.clone().max(),
             "Parsed RSS feed"
         );
-        if let Some(oldest) = dated.min() {
+        if let Some(oldest) = dated
+            .min()
+            .filter(|_| source.history_error.is_none() && source.history_page == 2)
+        {
             ctx.caches.read_windows.insert(*id, (oldest, ctx.now));
         }
         let stored = ingest::ingest(ctx, &feed, articles)?;
@@ -422,8 +486,8 @@ pub fn plan_hunt(ctx: &Context<'_>) -> Result<HuntInfo> {
     let due: Vec<FeedRef> = wanted
         .iter()
         .filter(|feed| due_at(feed) <= ctx.now)
-        .map(|feed| FeedRef::from(*feed))
-        .collect();
+        .map(|feed| planned(ctx, feed))
+        .collect::<Result<_>>()?;
     let wait_seconds = if due.is_empty() {
         wanted
             .iter()
