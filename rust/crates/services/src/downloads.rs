@@ -28,6 +28,7 @@ use crate::events::{self, Subject};
 use crate::feeds::{self, Evidence};
 use crate::library::{self, same_dir};
 use crate::older_files;
+use crate::profiles::Listing;
 use crate::tags;
 
 pub mod naming;
@@ -310,14 +311,7 @@ pub fn start_download(
     item: &FeedItem,
     options: StartOptions,
 ) -> Result<Option<Download>> {
-    feeds::check_rule(
-        ctx,
-        show,
-        feed,
-        &item.guid,
-        &item.title,
-        item.info_hash.as_deref(),
-    )?;
+    feeds::check_rule(ctx, show, feed, item.into())?;
     if active_download(ctx, episode)?.is_some()
         || item.torrent_url.as_deref().is_none_or(str::is_empty)
     {
@@ -590,33 +584,19 @@ fn attempt_add(
         );
     }
     let selected_rule = if let Some(feed) = feeds::feed_by_id(ctx, dl.feed_id)? {
-        match feeds::check_rule(
-            ctx,
-            show,
-            &feed,
-            dl.feed_item_guid.as_deref().unwrap_or_default(),
-            &dl.title,
-            dl.info_hash.as_deref(),
-        ) {
-            Ok(rank) => rank,
+        let release = Listing {
+            feed: feeds::feed_id(&feed),
+            title: &dl.title,
+            trusted: feeds::still_trusted(ctx, dl)?,
+        };
+        match feeds::check_rule(ctx, show, &feed, release) {
+            Ok(rule) => Some(rule),
             Err(Error::Invalid(reason)) => return cancel(ctx, dl, episode, &reason, None),
             Err(error) => return Err(error),
         }
     } else {
         None
     };
-    if let Some(rank) = selected_rule {
-        if let Some(p) = crate::profiles::for_show(ctx, show.id)? {
-            if p.rules[rank].confirm != 0 {
-                // Bind the request to the confirmed content, never a listing's arbitrary URL.
-                let hash = dl
-                    .info_hash
-                    .as_deref()
-                    .ok_or_else(|| Error::Invalid("Missing confirmed hash".into()))?;
-                dl.torrent_url = Some(format!("magnet:?xt=urn:btih:{hash}"));
-            }
-        }
-    }
     let category = show
         .category
         .clone()
@@ -682,8 +662,8 @@ fn attempt_add(
             dl.info_hash = Some(existing.hash);
         }
     }
-    if let Some(rank) = selected_rule {
-        feeds::remember_rule(ctx, show, dl.feed_id, rank)?;
+    if let Some(rule) = selected_rule {
+        feeds::remember_rule(ctx, show, dl.feed_id, rule)?;
     }
     // qBittorrent accepted the release, so its feed is proven for this show.
     if let Some(feed) = feeds::feed_by_id(ctx, dl.feed_id)? {
@@ -1145,7 +1125,6 @@ pub fn cancel_download(
 enum CancelTorrent {
     Leave,
     Delete,
-    DropBatch,
 }
 
 fn cancel_for(
@@ -1163,7 +1142,6 @@ fn cancel_for(
             let kept = old.as_ref().and_then(|old| old.info_hash.as_deref());
             delete_torrent(ctx, dl.info_hash.as_deref(), kept)
         }
-        CancelTorrent::DropBatch => drop_batch_torrent(ctx, dl),
     };
     if let Err(error) = removed {
         let error = qbit_error(error)?;
@@ -1232,59 +1210,6 @@ pub fn cancel_episode(
         }
     }
     Ok(canceled)
-}
-
-/// After the user switched feeds: deletes what is still downloading from another feed.
-///
-/// A finished torrent is never touched, nor is a download whose feed is unknown. Returns the
-/// episode numbers that are wanted again.
-pub fn cancel_from_other_feeds(
-    ctx: &mut Context<'_>,
-    show: &mut Show,
-    keep_feed_id: Option<i64>,
-    reason: &str,
-) -> Result<Vec<i64>> {
-    // Keep torrents that finished since the last pass too.
-    if let Err(error) = ctx.qbit()?.sync(false) {
-        warn!(
-            "{}: kept what is downloading from the old feed, as qBittorrent could not be read: {error}",
-            show.title(&ctx.settings.title_language)
-        );
-        return Ok(Vec::new());
-    }
-    let states =
-        state_list(&[ACTIVE_DOWNLOAD_STATES.as_slice(), &[DownloadState::Failed]].concat());
-    let downloads = Download::select(
-        ctx.conn,
-        &format!(
-            "WHERE episode_id IN (SELECT id FROM episodes WHERE show_id = ?) AND state IN ({states}) \
-             AND feed_id IS NOT NULL AND feed_id IS NOT ? \
-             ORDER BY (SELECT number FROM episodes WHERE episodes.id = downloads.episode_id), id"
-        ),
-        (show.id, keep_feed_id),
-    )?;
-    let mut reset = Vec::new();
-    for mut dl in downloads {
-        let Some(mut episode) = episode_of(ctx, dl.episode_id)? else {
-            continue;
-        };
-        let torrent = match dl.info_hash.clone() {
-            Some(hash) => torrent_of(ctx, &hash)?,
-            None => locate(ctx, &mut dl)?,
-        };
-        if torrent.is_some_and(|torrent| torrent.finished()) {
-            continue;
-        }
-        let cleanup = if is_batch_download(&dl) {
-            CancelTorrent::DropBatch
-        } else {
-            CancelTorrent::Delete
-        };
-        if cancel_for(ctx, show, &mut episode, &mut dl, reason, cleanup)? {
-            reset.push(episode.number);
-        }
-    }
-    Ok(reset)
 }
 
 /// Whether a tracked torrent is really gone: missing on consecutive passes while the list did

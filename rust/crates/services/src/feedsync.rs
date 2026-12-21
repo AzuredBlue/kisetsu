@@ -153,16 +153,11 @@ fn needed(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<BTreeMap<i64, SignedD
             late
         };
         let fixed = has_own_feed(state, feed_of_show);
-        let ids: Vec<i64> = if let Some(p) = crate::profiles::for_show(ctx, Some(row.get(3)?))? {
-            all_feeds
-                .iter()
-                .map(feed_id)
-                .filter(|&id| p.reads(id, fixed))
-                .collect()
-        } else {
-            fixed.map_or_else(|| all_feeds.iter().map(feed_id).collect(), |id| vec![id])
-        };
-        for id in ids {
+        let profile = crate::profiles::for_show(ctx, Some(row.get(3)?))?;
+        for id in all_feeds.iter().map(feed_id) {
+            if !profile.reads(id, fixed) {
+                continue;
+            }
             let slot = needed.entry(id).or_insert(every);
             *slot = (*slot).min(every);
         }
@@ -181,18 +176,13 @@ fn idle_read(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<HashSet<i64>> {
     let mut allowed = HashSet::new();
     for show in &shows {
         let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
-        if let Some(p) = crate::profiles::for_show(ctx, show.id)? {
-            allowed.extend(
-                all_feeds
-                    .iter()
-                    .map(feed_id)
-                    .filter(|&id| p.reads(id, fixed)),
-            );
-        } else if let Some(id) = fixed {
-            allowed.insert(id);
-        } else {
-            return Ok(all_feeds.iter().map(feed_id).collect());
-        }
+        let profile = crate::profiles::for_show(ctx, show.id)?;
+        allowed.extend(
+            all_feeds
+                .iter()
+                .map(feed_id)
+                .filter(|&id| profile.reads(id, fixed)),
+        );
     }
     Ok(allowed)
 }
@@ -465,22 +455,9 @@ pub fn plan_hunt(ctx: &Context<'_>) -> Result<HuntInfo> {
             continue;
         };
         let fixed = has_own_feed(show.feed_state, show.feed_id);
-        let chosen: Vec<&Feed> = if let Some(p) = crate::profiles::for_show(ctx, show.id)? {
-            all_feeds
-                .iter()
-                .filter(|f| p.reads(feed_id(f), fixed))
-                .collect()
-        } else {
-            match fixed {
-                Some(own) => all_feeds
-                    .iter()
-                    .filter(|feed| feed.id == Some(own))
-                    .collect(),
-                None => all_feeds.iter().collect(),
-            }
-        };
-        for feed in chosen {
-            if !wanted.contains(&feed) {
+        let profile = crate::profiles::for_show(ctx, show.id)?;
+        for feed in &all_feeds {
+            if profile.reads(feed_id(feed), fixed) && !wanted.contains(&feed) {
                 wanted.push(feed);
             }
         }

@@ -57,7 +57,7 @@ pub enum Refusal {
 /// What searching for a new show needs: its names and the feeds whose sites can be searched.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    pub profile: Option<crate::profiles::Profile>,
+    pub profile: crate::profiles::Profile,
     pub global_resolution: i64,
     pub terms: Vec<String>,
     pub feeds: Vec<Feed>,
@@ -286,9 +286,7 @@ pub fn matcher_for(entry: &ListEntry, min_resolution: i64) -> Matcher {
 pub fn search_plan(ctx: &Context<'_>, entry: &ListEntry, profile_id: i64) -> Result<Plan> {
     let profile = crate::profiles::selected(ctx, profile_id)?;
     let mut all_feeds = feeds::ranked(ctx)?;
-    if let Some(p) = &profile {
-        all_feeds.retain(|f| p.reads(feeds::feed_id(f), None));
-    }
+    all_feeds.retain(|feed| profile.allows(feeds::feed_id(feed)));
     let (searchable, unsearchable): (Vec<Feed>, Vec<Feed>) = all_feeds
         .into_iter()
         .partition(|feed| sites::site_of(&feed.url).is_some());
@@ -296,9 +294,7 @@ pub fn search_plan(ctx: &Context<'_>, entry: &ListEntry, profile_id: i64) -> Res
         terms: sites::search_terms(titles(entry).into_iter().map(Some)),
         feeds: searchable,
         unsearchable: unsearchable.into_iter().map(|feed| feed.name).collect(),
-        min_resolution: profile.as_ref().map_or(ctx.settings.min_resolution, |p| {
-            p.minimum(ctx.settings.min_resolution)
-        }),
+        min_resolution: profile.minimum(ctx.settings.min_resolution),
         profile,
         global_resolution: ctx.settings.min_resolution,
         watched: if ctx.settings.delete_watched {
@@ -528,7 +524,7 @@ fn covered(span: Option<(i64, i64)>, target: i64, whole: bool) -> Vec<i64> {
 fn batches(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Vec<Batch>> {
     let aliases = show.effective_aliases();
     let profile = crate::profiles::for_show(ctx, show.id)?;
-    let matcher = build_matcher(&aliases, None, crate::profiles::minimum(ctx, show.id)?);
+    let matcher = build_matcher(&aliases, None, profile.minimum(ctx.settings.min_resolution));
     let target = match show.total_episodes.filter(|total| *total != 0) {
         Some(total) => total,
         None => i64::try_from(shows::ensure_episodes(ctx, show)?.len()).unwrap_or(i64::MAX),
@@ -553,19 +549,11 @@ fn batches(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Vec<Batch>> {
         {
             continue;
         }
-        if let Some(p) = &profile {
-            if p.rank(
-                ctx,
-                feeds::feed_id(feed),
-                &item.title,
-                item.info_hash.as_deref(),
-                item.trusted,
-                None,
-            )?
+        if profile
+            .rank((&item).into(), ctx.settings.min_resolution, None)
             .is_none()
-            {
-                continue;
-            }
+        {
+            continue;
         }
         let name = strip_batch(&item.title);
         let parsed = parse_release_title(&name);
@@ -824,7 +812,7 @@ pub fn preview(
         let profile = crate::profiles::for_show(ctx, show.id)?;
         groups = feeds::ranked(ctx)?
             .into_iter()
-            .filter(|f| profile.as_ref().is_none_or(|p| p.allows(feeds::feed_id(f))))
+            .filter(|feed| profile.allows(feeds::feed_id(feed)))
             .map(|feed| FeedOffer {
                 feed_id: feed.id.unwrap_or_default(),
                 feed_name: feed.name,
@@ -927,12 +915,12 @@ pub fn confirm(
             ..Confirmed::default()
         });
     };
-    if crate::profiles::for_show(ctx, show.id)?.is_some_and(|p| !p.allows(feed_id)) {
+    if !crate::profiles::for_show(ctx, show.id)?.allows(feed_id) {
         return Err(crate::Error::Invalid(
             "This profile does not allow the selected feed.".into(),
         ));
     }
-    feeds::pin(ctx, &mut show, &feed, false)?;
+    feeds::pin(ctx, &mut show, &feed)?;
     if let Some(folder) = &folder {
         let saved = adoption::feed_from_saved_files(ctx, &show, &folder.files, &[])?;
         if let Some(saved) = saved.filter(|saved| saved.feed.id == feed.id) {

@@ -35,8 +35,6 @@ const ALL_PAUSED_KEY: &str = "all_paused";
 /// Why a change to a show was not made. The messages are shown to the user.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
-    #[error("Selected feed not found")]
-    FeedNotFound,
     #[error(
         "Some of this show's downloads are still moving to their folder. Try again in a moment."
     )]
@@ -55,14 +53,6 @@ pub struct ApplyResult {
     pub logs: Vec<String>,
 }
 
-/// What editing a show did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EditResult {
-    pub message: String,
-    /// The numbers of the episodes whose downloads from the old feed were canceled.
-    pub canceled: Vec<i64>,
-}
-
 /// The changes the user asks for in a show. A field left `None` stays as it is.
 #[derive(Debug, Clone, Default)]
 pub struct Edit {
@@ -72,11 +62,8 @@ pub struct Edit {
     pub category: Option<String>,
     /// A negative ratio means the default.
     pub seed_ratio: Option<f64>,
-    /// 0 or less returns the show to Auto-Discover; any other value pins that feed. Moving off a
-    /// proven feed needs `release_lock`; what is still downloading from the old feed is then
-    /// canceled.
-    pub feed_id: Option<i64>,
-    pub release_lock: bool,
+    /// Lets go of the feed the show is held to, so that its profile picks again.
+    pub unlock: bool,
     pub episode_offset: Option<i64>,
     pub filenames: Option<downloads::naming::Rules>,
 }
@@ -887,23 +874,10 @@ fn plan_folder_move(
     }
 }
 
-/// Applies the user's changes to a show.
-pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<EditResult> {
+/// Applies the user's changes to a show; returns what to tell them.
+pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<String> {
     if let Some(rules) = &edit.filenames {
         downloads::naming::save_rules(ctx, show, rules)?;
-    }
-    let feed = match edit.feed_id.filter(|id| *id > 0) {
-        Some(id) => Some(feeds::feed_by_id(ctx, Some(id))?.ok_or(Refusal::FeedNotFound)?),
-        None => None,
-    };
-    if edit.feed_id.is_some()
-        && show.feed_state == FeedState::Locked
-        && !edit.release_lock
-        && feed.as_ref().is_none_or(|feed| show.feed_id != feed.id)
-    {
-        return Err(Error::FeedLocked {
-            title: show.title("english"),
-        });
     }
     let mut moves: Option<Vec<MovePlan>> = None;
     let mut moves_unreachable = false;
@@ -945,49 +919,17 @@ pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<
     }
     // What is saved so far is what the steps below read.
     show.update(ctx.conn)?;
-    let mut result = EditResult {
-        message: "Saved.".to_owned(),
-        canceled: Vec::new(),
-    };
-    if edit.feed_id.is_some() {
-        match &feed {
-            None => {
-                release_feed(ctx, show)?;
-                result.message = format!(
-                    "'{}' is unlocked. Its profile picks the next release.",
-                    show.title(&ctx.settings.title_language)
-                );
-            }
-            Some(feed) => {
-                feeds::pin(ctx, show, feed, edit.release_lock)?;
-                result.canceled = downloads::cancel_from_other_feeds(
-                    ctx,
-                    show,
-                    feed.id,
-                    "Canceled: the show's feed was changed.",
-                )?;
-                result.message = format!("Pinned to '{}'.", feed.name);
-                if !result.canceled.is_empty() {
-                    let numbers = result
-                        .canceled
-                        .iter()
-                        .map(i64::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    result.message.push_str(&format!(
-                        " Canceled {} unfinished download(s) from the old feed (Ep {numbers}); they will be fetched from the new one.",
-                        result.canceled.len()
-                    ));
-                }
-            }
-        }
+    let mut message = "Saved.".to_owned();
+    if edit.unlock {
+        release_feed(ctx, show)?;
+        message = format!(
+            "'{}' is unlocked. Its profile picks the next release.",
+            show.title(&ctx.settings.title_language)
+        );
     }
     if let Some(offset) = edit.episode_offset {
-        let target = match feed {
-            Some(feed) => Some(feed),
-            None => feeds::feed_by_id(ctx, show.feed_id)?,
-        };
-        set_manual_offset(ctx, show, target.as_ref(), offset)?;
+        let feed = feeds::feed_by_id(ctx, show.feed_id)?;
+        set_manual_offset(ctx, show, feed.as_ref(), offset)?;
     }
     show.update(ctx.conn)?;
     if edit.aliases.is_some() {
@@ -998,15 +940,15 @@ pub fn edit_show(ctx: &mut Context<'_>, show: &mut Show, edit: &Edit) -> Result<
         Some(plan) => {
             ctx.checkpoint()?;
             let moved = library::relocate_torrents(ctx, &plan)?;
-            result.message.push(' ');
-            result.message.push_str(&moved.logs.join(" "));
+            message.push(' ');
+            message.push_str(&moved.logs.join(" "));
         }
-        None if moves_unreachable => result.message.push_str(
+        None if moves_unreachable => message.push_str(
             " qBittorrent could not be reached, so the downloads already made stayed in the old folder.",
         ),
         None => {}
     }
-    Ok(result)
+    Ok(message)
 }
 
 #[cfg(test)]

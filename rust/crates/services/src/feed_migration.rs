@@ -109,7 +109,6 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
         || order != original
         || profile.rules.iter().any(|r| {
             r.trusted
-                || r.confirm != 0
                 || !r.release_group.is_empty()
                 || !r.include.is_empty()
                 || !r.include_any.is_empty()
@@ -171,7 +170,6 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
             rule: Rule {
                 feed: id,
                 trusted: filter.trusted,
-                confirm: 0,
                 release_group: group,
                 include: filter.include.join(","),
                 exclude: filter.exclude.join(","),
@@ -363,7 +361,7 @@ mod tests {
             .unwrap()
             .added
             .remove(0);
-        feeds::pin(&mut ctx, &mut show, &second, false).unwrap();
+        feeds::pin(&mut ctx, &mut show, &second).unwrap();
         let items = ["[Team] One - 01 (1080p)", "[TeamRaws] One - 02 (1080p)"]
             .map(|t| article(t, Some(START), None, None, None));
         ingest::ingest(&mut ctx, &first, &items).unwrap();
@@ -385,8 +383,13 @@ mod tests {
         assert_eq!(feeds::locked_rule(&ctx, &show, &second).unwrap(), Some(1));
         let p = profiles::list(&ctx).unwrap().remove(0);
         let rank = |title| {
-            p.rank(&ctx, feeds::feed_id(&second), title, None, false, None)
-                .unwrap()
+            let feed = feeds::feed_id(&second);
+            let listing = profiles::Listing {
+                feed,
+                title,
+                trusted: false,
+            };
+            p.rank(listing, 1080, None)
         };
         assert_eq!(rank(&items[1].title), Some(0));
         assert_eq!(rank("[Team] One - 01 (1080p HEVC)"), Some(1));
@@ -499,39 +502,21 @@ mod tests {
             format!("{base}?apikey=private&cat=5070&t=search")
         );
         let p = profiles::list(&ctx).unwrap().remove(0);
+        let listing = |at: usize| profiles::Listing {
+            feed: feeds::feed_id(&shared),
+            title: &items[at].title,
+            trusted: false,
+        };
         for (index, item) in items.iter().enumerate() {
             assert!(!item.title.contains("{Tags:"));
             assert!(!item.trusted);
-            assert_eq!(
-                p.rank(
-                    &ctx,
-                    feeds::feed_id(&shared),
-                    &item.title,
-                    item.info_hash.as_deref(),
-                    item.trusted,
-                    None
-                )
-                .unwrap(),
-                Some(index)
-            );
+            assert_eq!(p.rank(listing(index), 1080, None), Some(index));
         }
         let preview = profiles::preview(&ctx, &p).unwrap();
         assert_eq!(preview.rows.len(), 2);
         let mut trusted = p;
         trusted.rules[0].trusted = true;
-        assert_eq!(
-            trusted
-                .rank(
-                    &ctx,
-                    feeds::feed_id(&shared),
-                    &items[0].title,
-                    None,
-                    false,
-                    None
-                )
-                .unwrap(),
-            None
-        );
+        assert_eq!(trusted.rank(listing(0), 1080, None), None);
     }
 
     #[test]

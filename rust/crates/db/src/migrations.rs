@@ -220,8 +220,7 @@ fn v12(tx: &Transaction<'_>) -> Result<()> {
 
 fn v13(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch("CREATE TABLE profiles(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE NOT NULL, resolution INTEGER NOT NULL, rules TEXT NOT NULL);
-        CREATE TABLE show_profiles(show_id INTEGER PRIMARY KEY REFERENCES shows(id) ON DELETE CASCADE, profile_id INTEGER NOT NULL REFERENCES profiles(id));
-        CREATE INDEX profile_confirmation ON feed_items(feed_id,info_hash);")?;
+        CREATE TABLE show_profiles(show_id INTEGER PRIMARY KEY REFERENCES shows(id) ON DELETE CASCADE, profile_id INTEGER NOT NULL REFERENCES profiles(id));")?;
     Ok(())
 }
 

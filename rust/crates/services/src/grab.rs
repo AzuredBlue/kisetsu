@@ -34,6 +34,7 @@ use crate::facts::facts_for;
 use crate::feeds::{self, Carrier};
 use crate::ingest::{self, followed_shows};
 use crate::library;
+use crate::profiles::{self, Profile};
 use crate::watched;
 
 /// An episode older than this is not taken from an item whose publish date says nothing.
@@ -58,6 +59,8 @@ pub struct GrabResult {
 pub struct Resolved {
     pub preferred: i64,
     pub item: FeedItem,
+    /// The rule of the show's profile that takes it.
+    pub rule: usize,
     /// The number the feed gives the episode.
     pub raw: i64,
     /// The episode's number in the show.
@@ -71,7 +74,7 @@ pub struct Resolved {
 /// What grabbing for one show needs: its episodes, schedule and the downloads they hold.
 #[derive(Debug, Clone)]
 pub struct ShowState {
-    profile: Option<crate::profiles::Profile>,
+    profile: Profile,
     preferred: i64,
     quality_upgrades: bool,
     pub episodes: Vec<Episode>,
@@ -119,6 +122,23 @@ impl ShowState {
 
     fn failed_versions(&self, episode: &Episode) -> Option<&HashSet<i64>> {
         self.failed.get(&episode.id.unwrap_or_default())
+    }
+
+    /// Whether the version of the entry already failed for good.
+    fn failed_for_good(&self, entry: &Resolved) -> bool {
+        self.episode(entry.number)
+            .and_then(|episode| self.failed_versions(episode))
+            .is_some_and(|versions| versions.contains(&entry.version))
+    }
+
+    /// Whether the entry is for an episode still to get. A failed one is only served by a version
+    /// newer than the one that failed.
+    fn lacks(&self, entry: &Resolved) -> bool {
+        self.episode(entry.number).is_some_and(|episode| {
+            wants(episode)
+                || (episode.status == EpisodeStatus::Failed
+                    && entry.version > self.held_version(episode))
+        })
     }
 }
 
@@ -173,15 +193,10 @@ pub fn show_state(ctx: &Context<'_>, show: &Show, facts: &ShowFacts) -> Result<S
         .enumerate()
         .map(|(at, episode)| (episode.number, at))
         .collect();
-    let profile = crate::profiles::for_show(ctx, show.id)?;
-    let preferred = profile
-        .as_ref()
-        .map(|p| p.minimum(ctx.settings.min_resolution))
-        .filter(|n| *n > 0)
-        .unwrap_or(ctx.settings.min_resolution);
+    let profile = profiles::for_show(ctx, show.id)?;
     Ok(ShowState {
+        preferred: profile.minimum(ctx.settings.min_resolution),
         profile,
-        preferred,
         quality_upgrades: crate::context::get_state(ctx.conn, "quality_upgrades", "0")? == "1",
         index,
         current,
@@ -209,7 +224,7 @@ pub fn show_matcher(ctx: &Context<'_>, show: &Show) -> Matcher {
         build_matcher(
             &show.effective_aliases(),
             show.learned_name.as_deref(),
-            crate::profiles::minimum(ctx, show.id).unwrap_or(ctx.settings.min_resolution),
+            profiles::minimum(ctx, show.id).unwrap_or(ctx.settings.min_resolution),
         )
     })
 }
@@ -295,27 +310,23 @@ pub fn resolve(
         Some(matcher) => matcher.clone(),
         None => show_matcher(ctx, show),
     };
-    let mut matcher = narrowed_for(base, show, state, feed);
-    let mut items = items_of(ctx, show, feed)?;
-    let custom = &state.profile;
-    let profile = custom.is_some();
-    let mut ranks = HashMap::new();
-    if let Some(p) = custom {
-        matcher.min_resolution = state.preferred;
-        let lock = feeds::locked_rule(ctx, show, feed)?;
-        for item in &items {
-            let feed = feeds::feed_id(feed);
-            let hash = item.info_hash.as_deref();
-            if let Some(rank) = p.rank(ctx, feed, &item.title, hash, item.trusted, lock)? {
-                ranks.insert(item.id, rank);
-            } else if let Some(rejected) = options.rejected.as_deref_mut() {
-                rejected.push((
-                    item.clone(),
-                    p.why_not(ctx, feed, &item.title, item.trusted, lock),
-                ));
-            }
+    let matcher = narrowed_for(base, show, state, feed);
+    let mut turn_down = |item: FeedItem, reason: &dyn Fn(&FeedItem) -> String| {
+        if let Some(rejected) = options.rejected.as_deref_mut() {
+            let reason = reason(&item);
+            rejected.push((item, reason));
         }
-        items.retain(|item| ranks.contains_key(&item.id));
+    };
+    let lock = feeds::locked_rule(ctx, show, feed)?;
+    let global = ctx.settings.min_resolution;
+    let mut items = Vec::new();
+    for item in items_of(ctx, show, feed)? {
+        match state.profile.rank((&item).into(), global, lock) {
+            Some(rule) => items.push((item, rule)),
+            None => turn_down(item, &|item| {
+                state.profile.why_not(item.into(), global, lock)
+            }),
+        }
     }
     let tolerance = ctx.tolerance_hours();
     let mut names = show.effective_aliases();
@@ -346,7 +357,7 @@ pub fn resolve(
     let mut newest_raw = None;
     let parsed: Vec<_> = items
         .iter()
-        .map(|item| {
+        .map(|(item, _)| {
             let parsed = parse_release_title(&item.title);
             let matched = decide_dated(&matcher, &parsed, |_| {
                 item.published_at.is_some_and(|published| {
@@ -365,40 +376,32 @@ pub fn resolve(
         })
         .collect();
     let mut resolved = Vec::new();
-    let mut best: BTreeMap<i64, i64> = BTreeMap::new();
-
-    for (item, (parsed, matched, other_title)) in items.iter().zip(&parsed) {
-        let mut turn_down = |reason: String| {
-            if let Some(rejected) = options.rejected.as_deref_mut() {
-                rejected.push((item.clone(), reason));
-            }
-        };
-        if *matched == DatedMatch::Rejected {
-            turn_down(why_not_matched(ctx, &matcher, &item.title));
+    for ((item, rule), (parsed, matched, other_title)) in items.into_iter().zip(parsed) {
+        if matched == DatedMatch::Rejected {
+            turn_down(item, &|item| why_not_matched(&matcher, &item.title));
             continue;
         }
-        if *other_title {
-            turn_down(
+        if other_title {
+            turn_down(item, &|_| {
                 "A movie, special, side story or another show whose name holds this one's, not one of the episodes. \
                  If it is this show, add its full name as a custom alias."
-                    .to_owned(),
-            );
+                    .to_owned()
+            });
             continue;
         }
         let raw = parsed
             .episode
             .or_else(|| (state.target_count == 1).then_some(1));
         let Some(raw) = raw.filter(|raw| *raw > 0) else {
-            turn_down(
-                "Its name has no episode number (a recap like \"12.5\", or a special).".to_owned(),
-            );
+            turn_down(item, &|_| {
+                "Its name has no episode number (a recap like \"12.5\", or a special).".to_owned()
+            });
             continue;
         };
         if unanchored && raw > state.target_count {
-            turn_down(
-                "No schedule or offset ties this absolute number to the finished series."
-                    .to_owned(),
-            );
+            turn_down(item, &|_| {
+                "No schedule or offset ties this absolute number to the finished series.".to_owned()
+            });
             continue;
         }
         let local_number =
@@ -413,9 +416,9 @@ pub fn resolve(
         }
         .map_episode(raw, item.published_at, newest_raw);
         let Some(number) = mapped.local else {
-            turn_down(format!(
-                "Its episode {raw} does not fit this season's aired episodes (yet)."
-            ));
+            turn_down(item, &|_| {
+                format!("Its episode {raw} does not fit this season's aired episodes (yet).")
+            });
             continue;
         };
         if mapped.by_date {
@@ -427,7 +430,7 @@ pub fn resolve(
             }
         }
         let Some(episode) = state.episode(number) else {
-            turn_down(format!("This season has no episode {number}."));
+            turn_down(item, &|_| format!("This season has no episode {number}."));
             continue;
         };
         if published_before_air(
@@ -435,10 +438,10 @@ pub fn resolve(
             episode.air_at.or(state.first_air),
             tolerance,
         ) {
-            turn_down(
+            turn_down(item, &|_| {
                 "Published before this episode aired, so it is an earlier season's release."
-                    .to_owned(),
-            );
+                    .to_owned()
+            });
             continue;
         }
         let version = parsed.version.max(1);
@@ -458,82 +461,64 @@ pub fn resolve(
                     );
                 !unaired
             });
-        let preferred = state.preferred;
-        let mut entries = vec![Resolved {
-            preferred,
-            item: item.clone(),
+        let entry = Resolved {
+            preferred: state.preferred,
+            item,
+            rule,
             raw,
             number,
             version,
             shared: pair.is_some(),
-        }];
-        if let Some(second) = second {
-            entries.push(Resolved {
-                preferred,
-                item: item.clone(),
-                raw: raw + 1,
-                number: second.number,
-                version,
-                shared: true,
-            });
-        }
-        for entry in entries {
-            let failed_for_good = state
-                .episode(entry.number)
-                .and_then(|episode| state.failed_versions(episode))
-                .is_some_and(|versions| versions.contains(&version));
-            if !failed_for_good {
-                let top = best.entry(entry.number).or_insert(0);
-                *top = (*top).max(version);
-            }
-            resolved.push(entry);
-        }
+        };
+        let second = second.map(|second| Resolved {
+            raw: raw + 1,
+            number: second.number,
+            ..entry.clone()
+        });
+        resolved.push(entry);
+        resolved.extend(second);
     }
     // Choose a single rule before comparing versions. A lower-priority group's
     // v2 must never displace another group's v1 or supply a second episode.
-    if profile {
-        let rank = |entry: &Resolved| ranks.get(&entry.item.id).copied();
-        let winner = resolved
-            .iter()
-            .filter(|entry| {
-                state.episode(entry.number).is_some_and(|ep| {
-                    (wants(ep)
-                        || ep.status == EpisodeStatus::Failed
-                            && entry.version > state.held_version(ep))
-                        && !state
-                            .failed_versions(ep)
-                            .is_some_and(|versions| versions.contains(&entry.version))
-                })
-            })
-            .filter_map(rank)
-            .min();
-        if let Some(winner) = winner {
-            resolved.retain(|entry| rank(entry) == Some(winner));
-            best.clear();
-            for entry in &resolved {
-                if !state
-                    .episode(entry.number)
-                    .and_then(|ep| state.failed_versions(ep))
-                    .is_some_and(|v| v.contains(&entry.version))
-                {
-                    let top = best.entry(entry.number).or_default();
-                    *top = (*top).max(entry.version);
-                }
-            }
+    let first = resolved
+        .iter()
+        .filter(|entry| state.lacks(entry) && !state.failed_for_good(entry))
+        .map(|entry| entry.rule)
+        .min();
+    if let Some(first) = first {
+        let (kept, mut later): (Vec<_>, Vec<_>) =
+            resolved.into_iter().partition(|entry| entry.rule == first);
+        resolved = kept;
+        // A double episode is two entries of one item.
+        later.dedup_by_key(|entry| entry.item.id);
+        for entry in later {
+            turn_down(entry.item, &|_| {
+                format!(
+                    "An earlier rule of this show's profile has a release: {}.",
+                    state.profile.rule_name(first)
+                )
+            });
+        }
+    }
+    let mut best: BTreeMap<i64, i64> = BTreeMap::new();
+    for entry in &resolved {
+        if !state.failed_for_good(entry) {
+            let top = best.entry(entry.number).or_insert(0);
+            *top = (*top).max(entry.version);
         }
     }
     Ok((resolved, best))
 }
 
 /// Why a release carrying the show's name is still not taken as one of its episodes.
-pub fn why_not_matched(_ctx: &Context<'_>, matcher: &Matcher, title: &str) -> String {
+fn why_not_matched(matcher: &Matcher, title: &str) -> String {
     if is_batch(title) {
         return "A batch (several episodes in one torrent). Download it by hand, or add the show again from Add show to take it.".to_owned();
     }
     let minimum = matcher.min_resolution;
     if let Some(resolution) = release_resolution(title).filter(|resolution| *resolution < minimum) {
         return format!(
-            "{resolution}p is below your preferred quality ({minimum}p, in Settings), and lower ones are never taken."
+            "{resolution}p is below the {minimum}p minimum, and lower ones are never taken."
         );
     }
     if season_conflict(title, &matcher.aliases) {
@@ -575,7 +560,7 @@ pub fn unmatched_releases(
             item.title.clone()
         };
         if broad_match(&relaxed, &parse_release_title(&name)) {
-            let why = why_not_matched(ctx, matcher, &item.title);
+            let why = why_not_matched(matcher, &item.title);
             found.push((item, why));
         }
     }
@@ -1083,16 +1068,10 @@ fn grab_show(
         for entry in &read.resolved {
             let reason = match &chosen {
                 Some(selected) => format!("This show uses {} instead", selected.name),
-                None if show.feed_state == FeedState::Candidate
-                    && state.episode(entry.number).is_some_and(wants) =>
-                {
-                    if state.profile.is_some() {
-                        "Waiting for a higher-priority profile rule".to_owned()
-                    } else {
-                        "Waiting for a higher-priority feed".to_owned()
-                    }
+                None if show.candidate_since.is_some() && state.lacks(entry) => {
+                    "Waiting for a higher-priority profile rule".to_owned()
                 }
-                _ => continue,
+                None => continue,
             };
             skip(feed, &entry.item, entry.number, &reason);
         }
@@ -1117,7 +1096,8 @@ fn grab_show(
     Ok(())
 }
 
-/// The feed to grab from now: the locked, pinned or assigned one, else the discovery winner.
+/// The feed to grab from now, or `None` while the show has none or waits for an earlier rule of
+/// its profile.
 fn choose_feed(
     ctx: &mut Context<'_>,
     show: &mut Show,
@@ -1125,89 +1105,58 @@ fn choose_feed(
     candidates: &[Feed],
     resolved_by_feed: &[FeedRead],
 ) -> Result<Option<Feed>> {
-    if show.feed_is_fixed() {
-        return Ok(candidates.first().cloned());
+    let own = candidates
+        .iter()
+        .find(|feed| feed.id == show.feed_id)
+        .filter(|_| show.feed_is_fixed() || show.feed_state == FeedState::Assigned);
+    if let Some(own) = own {
+        if feeds::locked_rule(ctx, show, own)?.is_some() {
+            return Ok(Some(own.clone()));
+        }
     }
-    let mut carriers = Vec::new();
-    let profile = &state.profile;
-    let mut best_rule = usize::MAX;
-    for (feed, FeedRead { resolved, best, .. }) in candidates.iter().zip(resolved_by_feed) {
-        let carried: Vec<&Resolved> = resolved
-            .iter()
-            .filter(|entry| {
-                let Some(episode) = state.episode(entry.number) else {
-                    return false;
-                };
-                // A failed episode is still served by a version newer than the one that failed.
-                let serves = wants(episode)
-                    || (episode.status == EpisodeStatus::Failed
-                        && entry.version > state.held_version(episode));
-                serves && entry.version >= best.get(&entry.number).copied().unwrap_or(entry.version)
-            })
-            .collect();
-        if !carried.is_empty() {
-            if let Some(p) = profile {
-                let mut rank = usize::MAX;
-                for e in &carried {
-                    if let Some(i) = p.rank(
-                        ctx,
-                        feeds::feed_id(feed),
-                        &e.item.title,
-                        e.item.info_hash.as_deref(),
-                        e.item.trusted,
-                        None,
-                    )? {
-                        rank = rank.min(i);
-                    }
-                }
-                if rank > best_rule {
-                    continue;
-                }
-                if rank < best_rule {
-                    carriers.clear();
-                    best_rule = rank;
-                }
-            }
-            let first = carried
+    // The best rule, then the release published first, then the feed's id.
+    let best = candidates
+        .iter()
+        .zip(resolved_by_feed)
+        .filter_map(|(feed, read)| {
+            let carried: Vec<&Resolved> = read
+                .resolved
                 .iter()
-                .filter(|entry| is_dated(entry.item.published_at))
+                .filter(|entry| {
+                    let newest = read.best.get(&entry.number).copied();
+                    state.lacks(entry) && entry.version >= newest.unwrap_or(entry.version)
+                })
+                .collect();
+            let rule = carried.iter().map(|entry| entry.rule).min()?;
+            let published_at = carried
+                .iter()
                 .filter_map(|entry| entry.item.published_at)
+                .filter(|at| is_dated(Some(*at)))
                 .min();
-            carriers.push(Carrier {
+            let carrier = Carrier {
                 feed: feed.clone(),
-                published_at: first,
-            });
-        }
-    }
-    if carriers.is_empty() {
-        // A profile edit or a trust revocation can remove the pending release.
-        if profile.is_some() && show.feed_state == FeedState::Candidate {
-            show.feed_id = None;
-            show.feed_state = FeedState::None;
-            show.candidate_since = None;
-            show.update(ctx.conn)?;
-            ctx.emit(&["shows"]);
-        }
-        // An assigned feed is still read: it may teach its numbering even when nothing there is
-        // wanted.
-        if show.feed_state == FeedState::Assigned {
-            return Ok(candidates
-                .iter()
-                .find(|feed| feed.id == show.feed_id)
-                .cloned());
-        }
-        return Ok(None);
-    }
-    if profile.is_some() {
-        // Break ties within the winning rule by publication time and stable ID.
-        if let Some(best) = carriers
-            .iter()
-            .min_by_key(|c| (c.published_at.is_none(), c.published_at, c.feed.id))
-        {
-            return feeds::assign_ranked(ctx, show, best, best_rule == 0);
-        }
-    }
-    feeds::assign(ctx, show, &carriers, &Default::default())
+                published_at,
+            };
+            Some((rule, carrier))
+        })
+        .min_by_key(|(rule, carrier)| {
+            let at = carrier.published_at;
+            (*rule, at.is_none(), at, carrier.feed.id)
+        });
+    let Some((rule, best)) = best else {
+        // A profile edit or a trust revocation can take away the release it waited with.
+        feeds::stop_waiting(ctx, show)?;
+        // Its own feed is still read: it may teach its numbering or correct a release even when
+        // nothing there is wanted.
+        return Ok(own.cloned());
+    };
+    let first = if show.feed_is_fixed() {
+        state.profile.first_rule_for(feeds::feed_id(&best.feed))
+    } else {
+        Some(0)
+    };
+    let free = feeds::choose(ctx, show, &best, first == Some(rule))?;
+    Ok(free.then_some(best.feed))
 }
 
 /// Starts the download of one resolved item when the episode may take it; returns the reason if skipped.
@@ -1328,6 +1277,12 @@ fn take(
     }
     if downloads::active_download(ctx, &episode)?.is_some() {
         return Ok(Some("Already downloading"));
+    }
+    // The first release this pass took locked the show to its rule.
+    if feeds::locked_rule(ctx, show, feed)?.is_some_and(|rule| rule != entry.rule) {
+        return Ok(Some(
+            "This show just took a release of another profile rule",
+        ));
     }
     record_evidence(ctx, show, state, feed, entry.raw, entry.number)?;
     let item_id = item.id.unwrap_or_default();
@@ -1556,9 +1511,12 @@ mod tests {
     fn fallback_wait_expires_or_ends_when_the_first_rule_arrives() {
         use crate::profiles::{self, Profile, Rule};
         let minute_ago = START.checked_sub(1.minute()).unwrap();
-        for (preferred_arrives, published, remaining) in
-            [(false, Some(minute_ago), 240), (true, None, 300)]
-        {
+        for (pinned, preferred_arrives, published, remaining) in [
+            (false, false, Some(minute_ago), 240),
+            (false, true, None, 300),
+            (true, false, None, 300),
+            (true, true, Some(minute_ago), 240),
+        ] {
             let conn = store::open_in_memory().unwrap();
             let mut caches = Caches::default();
             let mut qbit = FakeQbit::new(FakeClock::new(START));
@@ -1569,21 +1527,19 @@ mod tests {
                 .with_qbit(&mut qbit)
                 .with_download_tags(&mut tags);
             ctx.settings.base_dir = format!("{}/{{name}}", folder.path().display());
-            let (show, feed, _) = numbering_fixture(
+            let (mut show, feed, _) = numbering_fixture(
                 &mut ctx,
                 "Frieren",
                 r#"["Frieren"]"#,
                 START.checked_sub(2.hours()).unwrap(),
                 &[("[Other] Frieren - 01 [1080p]", published)],
             );
+            if pinned {
+                feeds::pin(&mut ctx, &mut show, &feed).unwrap();
+            }
             let rule = |name: &str| Rule {
-                feed: 0,
                 release_group: name.into(),
-                trusted: false,
-                confirm: 0,
-                include: String::new(),
-                include_any: String::new(),
-                exclude: String::new(),
+                ..Rule::default()
             };
             let id = profiles::save(
                 &mut ctx,
@@ -1607,7 +1563,11 @@ mod tests {
             assert_eq!(
                 (pending.feed_state, pending.feed_id, pending.candidate_since),
                 (
-                    FeedState::Candidate,
+                    if pinned {
+                        FeedState::Pinned
+                    } else {
+                        FeedState::Candidate
+                    },
                     feed.id,
                     Some(published.unwrap_or(START))
                 )
@@ -1628,9 +1588,14 @@ mod tests {
             assert_eq!(result.started, 1, "{result:?}");
             let show = Show::find(&conn, "WHERE id=?", [show.id]).unwrap().unwrap();
             assert_eq!(
+                (show.feed_state, show.candidate_since),
+                (FeedState::Locked, None)
+            );
+            assert_eq!(
                 feeds::locked_rule(&ctx, &show, &feed).unwrap(),
                 Some(usize::from(!preferred_arrives))
             );
+            assert_eq!(feeds::next_candidate_due(&ctx).unwrap(), None);
         }
     }
 
@@ -1837,12 +1802,8 @@ mod tests {
             use crate::profiles::{self, Profile, Rule};
             let rule = |term: &str| Rule {
                 feed: feed.id.unwrap(),
-                confirm: 0,
-                release_group: String::new(),
-                trusted: false,
                 include: term.into(),
-                include_any: String::new(),
-                exclude: String::new(),
+                ..Rule::default()
             };
             let id = profiles::save(
                 &mut ctx,
@@ -1883,9 +1844,7 @@ mod tests {
         );
         if profile {
             assert_eq!(feeds::locked_rule(&ctx, &show, &feed).unwrap(), Some(0));
-            assert!(
-                feeds::check_rule(&ctx, &show, &feed, &older.guid, &older.title, None).is_err()
-            );
+            assert!(feeds::check_rule(&ctx, &show, &feed, (&older).into()).is_err());
             let mut released = show.clone();
             feeds::release(&mut ctx, &mut released).unwrap();
             assert_eq!(feeds::locked_rule(&ctx, &show, &feed).unwrap(), None);

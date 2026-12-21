@@ -93,7 +93,6 @@ pub(crate) const ROUTES: &[Route] = &[
     route("POST", "/api/feeds/merge", feeds::merge),
     route("GET", "/api/feeds/items", feeds::items),
     route("POST", "/api/feeds", feeds::add),
-    route("POST", "/api/feeds/reorder", feeds::reorder),
     route("POST", "/api/feeds/sync", feeds::sync_from_qbit),
     route("PATCH", "/api/feeds/{feed_id}", feeds::edit),
     route("DELETE", "/api/feeds/{feed_id}", feeds::delete),

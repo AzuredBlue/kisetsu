@@ -3,12 +3,13 @@
 //! This module is the only writer of a show's feed state. A lock is set only from evidence that
 //! a real release came from the feed; an assignment is a guess and never becomes the lock.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{
-    ACTIVE_DOWNLOAD_STATES, DownloadState, EventKind, Feed, FeedItem, FeedState, OffsetSource, Show,
+    ACTIVE_DOWNLOAD_STATES, Download, DownloadState, EventKind, Feed, FeedItem, FeedState,
+    OffsetSource, Show,
 };
 use kisetsu_domain::schedule::premiere_out_of_reach;
 
@@ -18,8 +19,9 @@ use crate::error::{Error, Result};
 use crate::events::{self, Subject};
 use crate::facts::facts_for;
 use crate::library;
+use crate::profiles::Listing;
 
-/// A lower-ranked feed that carries a release first waits this long for a higher-ranked one.
+/// A release only a later profile rule takes waits this long for one of an earlier rule.
 pub const CANDIDATE_GRACE: SignedDuration = SignedDuration::from_secs(300);
 
 /// What proved that a show's releases really come from a feed.
@@ -62,28 +64,12 @@ pub fn feed_by_id(ctx: &Context<'_>, id: Option<i64>) -> Result<Option<Feed>> {
     }
 }
 
-/// The feeds, best first.
+/// The feeds in the order they were added.
 pub fn ranked(ctx: &Context<'_>) -> Result<Vec<Feed>> {
     Ok(Feed::select(ctx.conn, "ORDER BY priority, id", [])?)
 }
 
-fn reprioritise(ctx: &Context<'_>) -> Result<()> {
-    set_priorities(ctx, ranked(ctx)?)
-}
-
-/// Gives the feeds priorities 1.. in the order given.
-fn set_priorities(ctx: &Context<'_>, order: Vec<Feed>) -> Result<()> {
-    for (index, mut feed) in order.into_iter().enumerate() {
-        let priority = i64::try_from(index + 1).unwrap_or(i64::MAX);
-        if feed.priority != priority {
-            feed.priority = priority;
-            feed.update(ctx.conn)?;
-        }
-    }
-    Ok(())
-}
-
-/// Adds a feed at the lowest priority; a URL that is already listed is returned as it is.
+/// Adds a feed at the end; a URL that is already listed is returned as it is.
 pub fn add_feed(
     ctx: &mut Context<'_>,
     name: &str,
@@ -93,11 +79,12 @@ pub fn add_feed(
     if let Some(existing) = Feed::find(ctx.conn, "WHERE url = ?", [url])? {
         return Ok(existing);
     }
+    let last = ranked(ctx)?.last().map_or(0, |feed| feed.priority);
     let mut feed = Feed {
         id: None,
         name: name.to_owned(),
         url: url.to_owned(),
-        priority: i64::try_from(ranked(ctx)?.len() + 1).unwrap_or(i64::MAX),
+        priority: last + 1,
         qbit_path: qbit_path.map(str::to_owned),
         last_fetch_at: None,
         last_ok_at: None,
@@ -151,21 +138,6 @@ fn leaf(path: &str) -> &str {
         .unwrap_or(after_backslash)
 }
 
-/// Gives the listed feeds priorities 1..n in that order; feeds not listed follow in their old order.
-pub fn reorder_feeds(ctx: &mut Context<'_>, feed_ids: &[i64]) -> Result<()> {
-    let mut remaining = ranked(ctx)?;
-    let mut order = Vec::with_capacity(remaining.len());
-    for wanted in feed_ids {
-        if let Some(at) = remaining.iter().position(|feed| feed.id == Some(*wanted)) {
-            order.push(remaining.remove(at));
-        }
-    }
-    order.extend(remaining);
-    set_priorities(ctx, order)?;
-    ctx.emit(&["feeds", "shows"]);
-    Ok(())
-}
-
 /// Adds the feeds in qBittorrent's RSS tree that Kisetsu does not list yet; returns the new ones.
 pub fn import_from_qbit(ctx: &mut Context<'_>) -> Result<Vec<Feed>> {
     let mut known: HashSet<String> = ranked(ctx)?.into_iter().map(|feed| feed.url).collect();
@@ -200,7 +172,6 @@ pub fn forget_feed(ctx: &mut Context<'_>, feed: &Feed) -> Result<usize> {
     ctx.caches.read_windows.remove(&feed_id(feed));
     ctx.conn
         .execute("DELETE FROM feeds WHERE id = ?", [feed.id])?;
-    reprioritise(ctx)?;
     ctx.emit(&["feeds", "shows"]);
     Ok(shows.len())
 }
@@ -237,113 +208,76 @@ fn drop_offsets(
     Ok(())
 }
 
-/// The carriers that may be used, best-ranked feed first.
-pub fn carriers_in_order<'a>(
-    ctx: &Context<'_>,
-    carriers: &'a [Carrier],
-    excluded: &HashSet<i64>,
-) -> Result<Vec<&'a Carrier>> {
-    let rank: HashMap<i64, usize> = ranked(ctx)?
-        .iter()
-        .enumerate()
-        .map(|(index, feed)| (feed_id(feed), index))
-        .collect();
-    let mut usable: Vec<&Carrier> = carriers
-        .iter()
-        .filter(|carrier| !excluded.contains(&feed_id(&carrier.feed)))
-        .collect();
-    usable.sort_by_key(|carrier| {
-        rank.get(&feed_id(&carrier.feed))
-            .copied()
-            .unwrap_or(rank.len())
-    });
-    Ok(usable)
-}
-
-/// Decides which feed a show without a proven one may download from now.
+/// Whether the show may take the release `best` carries now; takes its feed when it may.
 ///
-/// `carriers` are the feeds that carry a release the show could use. The best-ranked feed is
-/// taken at once when it is the top-ranked feed overall; a lower-ranked one is only a candidate
-/// until the grace period, counted from when it published the release, has passed without a
-/// higher-ranked feed carrying it. Returns the feed to grab from, or `None` while the show has
-/// to wait.
-pub fn assign(
-    ctx: &mut Context<'_>,
-    show: &mut Show,
-    carriers: &[Carrier],
-    excluded: &HashSet<i64>,
-) -> Result<Option<Feed>> {
-    if show.feed_is_fixed() {
-        return feed_by_id(ctx, show.feed_id);
-    }
-    let usable = carriers_in_order(ctx, carriers, excluded)?;
-    let Some(best) = usable.first() else {
-        return if show.feed_state == FeedState::Assigned {
-            feed_by_id(ctx, show.feed_id)
-        } else {
-            Ok(None)
-        };
-    };
-    if show.feed_state == FeedState::Assigned
-        && usable.iter().any(|carrier| carrier.feed.id == show.feed_id)
-    {
-        return feed_by_id(ctx, show.feed_id);
-    }
-    let top = ranked(ctx)?
-        .into_iter()
-        .find(|feed| !excluded.contains(&feed_id(feed)));
-    assign_ranked(
-        ctx,
-        show,
-        best,
-        top.is_some_and(|top| top.id == best.feed.id),
-    )
-}
-
-/// Both RSS priority and profile rule order use the same persistent candidate and timer.
-pub(crate) fn assign_ranked(
+/// A release of the profile's first choice is taken at once. Any other waits out the grace
+/// period, counted from when it was published, in case an earlier rule's release still arrives.
+pub(crate) fn choose(
     ctx: &mut Context<'_>,
     show: &mut Show,
     best: &Carrier,
     first_choice: bool,
-) -> Result<Option<Feed>> {
-    if first_choice || (show.feed_state == FeedState::Assigned && show.feed_id == best.feed.id) {
+) -> Result<bool> {
+    // A show that already has its feed keeps it while it waits for a better rule there.
+    let settled = show.feed_is_fixed()
+        || (show.feed_state == FeedState::Assigned && show.feed_id == best.feed.id);
+    if !first_choice {
+        let since = show
+            .candidate_since
+            .filter(|_| show.feed_id == best.feed.id)
+            .unwrap_or_else(|| best.published_at.unwrap_or(ctx.now));
+        if grace_over(since) > ctx.now {
+            let mut waiting = show.clone();
+            waiting.candidate_since = Some(since);
+            if !settled {
+                waiting.feed_id = best.feed.id;
+                waiting.feed_state = FeedState::Candidate;
+            }
+            if waiting != *show {
+                *show = waiting;
+                show.update(ctx.conn)?;
+                ctx.emit(&["shows"]);
+            }
+            return Ok(false);
+        }
+    }
+    stop_waiting(ctx, show)?;
+    if !settled {
         set_assigned(ctx, show, &best.feed)?;
-        return Ok(Some(best.feed.clone()));
     }
-    if show.feed_state != FeedState::Candidate || show.feed_id != best.feed.id {
-        show.feed_id = best.feed.id;
-        show.feed_state = FeedState::Candidate;
-        show.candidate_since = Some(best.published_at.unwrap_or(ctx.now));
-        show.update(ctx.conn)?;
-        ctx.emit(&["shows"]);
-    }
-    let since = show.candidate_since.unwrap_or(ctx.now);
-    if since
-        .checked_add(CANDIDATE_GRACE)
-        .is_ok_and(|due| due > ctx.now)
-    {
-        return Ok(None);
-    }
-    set_assigned(ctx, show, &best.feed)?;
-    Ok(Some(best.feed.clone()))
+    Ok(true)
 }
 
-/// When the earliest pending candidate becomes assignable, for the scheduler's timer.
+/// Ends the wait for an earlier rule's release: one is taken, or none is left to take.
+pub(crate) fn stop_waiting(ctx: &mut Context<'_>, show: &mut Show) -> Result<()> {
+    if show.candidate_since.is_none() && show.feed_state != FeedState::Candidate {
+        return Ok(());
+    }
+    show.candidate_since = None;
+    if show.feed_state == FeedState::Candidate {
+        show.feed_id = None;
+        show.feed_state = FeedState::None;
+    }
+    show.update(ctx.conn)?;
+    ctx.emit(&["shows"]);
+    Ok(())
+}
+
+fn grace_over(since: Timestamp) -> Timestamp {
+    since.checked_add(CANDIDATE_GRACE).unwrap_or(Timestamp::MAX)
+}
+
+/// When the first show waiting for an earlier rule may take what it has, for the scheduler's
+/// timer.
 pub fn next_candidate_due(ctx: &Context<'_>) -> Result<Option<Timestamp>> {
-    let candidates = Show::select(
+    let waiting = Show::select(
         ctx.conn,
-        "WHERE feed_state = ? AND paused = 0 AND completed = 0",
-        [FeedState::Candidate.name()],
+        "WHERE candidate_since IS NOT NULL AND paused = 0 AND completed = 0",
+        [],
     )?;
-    Ok(candidates
+    Ok(waiting
         .iter()
-        .filter_map(|show| {
-            show.candidate_since
-                .unwrap_or(ctx.now)
-                .checked_add(CANDIDATE_GRACE)
-                .ok()
-        })
+        .filter_map(|show| show.candidate_since.map(grace_over))
         .min())
 }
 
@@ -362,8 +296,7 @@ pub fn set_assigned(ctx: &mut Context<'_>, show: &mut Show, feed: &Feed) -> Resu
 
 /// Makes a feed the show's only source because a real release came from it.
 ///
-/// A show pinned or locked to another feed is not moved (only `pin` with `release_lock` does
-/// that); returns whether the lock was set.
+/// A show pinned or locked to another feed is not moved; returns whether the lock was set.
 pub fn lock(
     ctx: &mut Context<'_>,
     show: &mut Show,
@@ -402,7 +335,8 @@ pub fn lock(
 }
 
 /// Locks to the feed of a listing the user already has, with the rule that takes it. A listing the
-/// show's profile would not take says nothing of where its next episodes should come from.
+/// show's profile, or the rule it already keeps on that feed, would not take says nothing of where
+/// its next episodes should come from.
 pub fn lock_listing(
     ctx: &mut Context<'_>,
     show: &mut Show,
@@ -410,16 +344,10 @@ pub fn lock_listing(
     item: &FeedItem,
     evidence: Evidence,
 ) -> Result<bool> {
-    let rank = match crate::profiles::for_show(ctx, show.id)? {
-        Some(profile) => {
-            let hash = item.info_hash.as_deref();
-            let rank = profile.rank(ctx, feed_id(feed), &item.title, hash, item.trusted, None)?;
-            if rank.is_none() {
-                return Ok(false);
-            }
-            rank
-        }
-        None => None,
+    let profile = crate::profiles::for_show(ctx, show.id)?;
+    let kept = locked_rule(ctx, show, feed)?;
+    let Some(rank) = profile.rank(item.into(), ctx.settings.min_resolution, kept) else {
+        return Ok(false);
     };
     lock(
         ctx,
@@ -429,34 +357,25 @@ pub fn lock_listing(
         item.parsed_title.as_deref(),
         item.release_group.as_deref(),
     )?;
-    if let Some(rank) = rank.filter(|_| show.feed_id == feed.id) {
+    if show.feed_id == feed.id {
         remember_rule(ctx, show, feed.id, rank)?;
     }
     Ok(true)
 }
 
-/// The user picks the feed. Moving off a locked feed needs `release_lock`.
-pub fn pin(ctx: &mut Context<'_>, show: &mut Show, feed: &Feed, release_lock: bool) -> Result<()> {
-    if show.feed_state == FeedState::Locked && show.feed_id != feed.id {
-        if !release_lock {
-            return Err(Error::FeedLocked {
+/// The user picks the feed. A show locked to another one has to be released first.
+pub fn pin(ctx: &mut Context<'_>, show: &mut Show, feed: &Feed) -> Result<()> {
+    if show.feed_state == FeedState::Locked {
+        return if show.feed_id == feed.id {
+            Ok(())
+        } else {
+            Err(Error::FeedLocked {
                 title: show.title("english"),
-            });
-        }
-        drop_offsets(
-            ctx,
-            show,
-            show.feed_id,
-            &[OffsetSource::Inferred, OffsetSource::Confirmed],
-        )?;
-        forget_rule(ctx, show)?;
-        show.learned_name = None;
-        show.learned_group = None;
+            })
+        };
     }
-    if !(show.feed_state == FeedState::Locked && show.feed_id == feed.id) {
-        show.feed_id = feed.id;
-        show.feed_state = FeedState::Pinned;
-    }
+    show.feed_id = feed.id;
+    show.feed_state = FeedState::Pinned;
     show.candidate_since = None;
     show.update(ctx.conn)?;
     ctx.emit(&["shows"]);
@@ -635,27 +554,30 @@ pub fn locked_rule(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Option
         .optional()?)
 }
 
+/// The rule that takes a release for the show from this feed, or why none does.
 pub fn check_rule(
     ctx: &Context<'_>,
     show: &Show,
     feed: &Feed,
-    guid: &str,
-    title: &str,
-    hash: Option<&str>,
-) -> Result<Option<usize>> {
-    if let Some(profile) = crate::profiles::for_show(ctx, show.id)? {
-        let trusted = profile.rules.iter().any(|r| r.trusted) && ctx.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM feed_items WHERE feed_id=? AND guid=? AND title=? AND info_hash IS ? AND trusted=1)",
-            (feed.id,guid,title,hash),|row|row.get::<_,bool>(0))?;
-        let lock = locked_rule(ctx, show, feed)?;
-        let rank = profile
-            .rank(ctx, feed_id(feed), title, hash, trusted, lock)?
-            .ok_or_else(|| {
-                Error::Invalid(profile.why_not(ctx, feed_id(feed), title, trusted, lock))
-            })?;
-        return Ok(Some(rank));
-    }
-    Ok(None)
+    release: Listing<'_>,
+) -> Result<usize> {
+    let global = ctx.settings.min_resolution;
+    let profile = crate::profiles::for_show(ctx, show.id)?;
+    let lock = locked_rule(ctx, show, feed)?;
+    profile
+        .rank(release, global, lock)
+        .ok_or_else(|| Error::Invalid(profile.why_not(release, global, lock)))
+}
+
+/// Whether the feed still marks the release of this download as trusted.
+pub fn still_trusted(ctx: &Context<'_>, dl: &Download) -> Result<bool> {
+    Ok(ctx
+        .conn
+        .prepare_cached(
+            "SELECT 1 FROM feed_items
+             WHERE feed_id = ? AND guid = ? AND title = ? AND torrent_url IS ? AND trusted = 1",
+        )?
+        .exists((dl.feed_id, &dl.feed_item_guid, &dl.title, &dl.torrent_url))?)
 }
 
 pub fn remember_rule(

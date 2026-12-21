@@ -26,6 +26,7 @@ use crate::facts::facts_for;
 use crate::feeds;
 use crate::grab;
 use crate::ingest;
+use crate::profiles::Listing;
 
 /// The same search is not repeated for the same missing episodes within this time,
 const REPEAT: SignedDuration = SignedDuration::from_hours(6);
@@ -37,7 +38,7 @@ const SEARCH_KEY: &str = "backfill:search:";
 /// A show with episodes to search for, and what the search is made of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Due {
-    pub profile: Option<crate::profiles::Profile>,
+    pub profile: crate::profiles::Profile,
     pub global_resolution: i64,
     pub locked_rule: Option<usize>,
     pub show_id: i64,
@@ -79,7 +80,7 @@ fn hash_of(
     feeds: &[Feed],
     missing: &[i64],
     subsplease_name: Option<&str>,
-    selection: (Option<&crate::profiles::Profile>, Option<usize>),
+    selection: (&crate::profiles::Profile, Option<usize>),
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     (
@@ -128,16 +129,13 @@ pub fn forget_search(ctx: &Context<'_>, show_id: i64) -> Result<()> {
 /// The feeds a show's search may ask.
 fn searchable_feeds(ctx: &Context<'_>, show: &Show) -> Result<Vec<Feed>> {
     let mut all_feeds = feeds::ranked(ctx)?;
-    if let Some(profile) = crate::profiles::for_show(ctx, show.id)? {
-        let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
-        all_feeds.retain(|f| profile.reads(feeds::feed_id(f), fixed));
-    } else if show.feed_is_fixed() {
-        // A locked show reads one feed; searching others would only fill the store with releases
-        // it may not use.
-        all_feeds.retain(|feed| feed.id == show.feed_id);
-        all_feeds.truncate(1);
-    }
-    all_feeds.retain(|feed| sites::site_of(&feed.url).is_some());
+    let profile = crate::profiles::for_show(ctx, show.id)?;
+    // A locked show reads one feed; searching others would only fill the store with releases it
+    // may not use.
+    let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
+    all_feeds.retain(|feed| {
+        profile.reads(feeds::feed_id(feed), fixed) && sites::site_of(&feed.url).is_some()
+    });
     Ok(all_feeds)
 }
 
@@ -410,7 +408,7 @@ pub fn due(
             &show_feeds,
             &missing,
             subsplease_name.as_deref(),
-            (profile.as_ref(), locked_rule),
+            (&profile, locked_rule),
         );
         if let Some(at) = show.last_backfill_at.filter(|_| !options.force) {
             let wait = match previous_search(ctx, &show)? {
@@ -616,11 +614,19 @@ impl Searched {
     }
 }
 
-/// A shared first feed page and the episode numbers it already supplied.
+/// A shared first feed page and the episodes it already settled.
 #[derive(Default)]
 pub struct SharedSearch {
     found: Searched,
-    covered: BTreeSet<i64>,
+    settled: BTreeSet<i64>,
+}
+
+/// The releases of a show in what a feed listed, each as (raw number, published).
+#[derive(Default)]
+struct Releases {
+    all: Vec<(i64, Option<Timestamp>)>,
+    /// Those of the first rule the show may take: no other feed has a better one.
+    best: Vec<(i64, Option<Timestamp>)>,
 }
 
 /// Asks a site's search for a feed's releases of a term.
@@ -649,33 +655,40 @@ pub fn matcher_for(show: &Show, min_resolution: i64) -> Matcher {
     )
 }
 
-/// The releases of the show among the articles, as (raw number, published).
+/// The releases of the show among the articles.
 fn releases_in(
     feed: &Feed,
     articles: &[FeedArticle],
     item: &Due,
     matcher: &Matcher,
     now: Timestamp,
-) -> Vec<(i64, Option<Timestamp>)> {
-    articles
-        .iter()
-        .filter(|article| plausible_for_show(article.published_at, item.first_air, now))
-        .filter_map(|article| {
-            if let Some(profile) = &item.profile {
-                profile.search_rank(
-                    feed.id?,
-                    &article.title,
-                    article.trusted,
-                    item.global_resolution,
-                    item.locked_rule,
-                )?;
+) -> Releases {
+    let mut found = Releases::default();
+    for article in articles {
+        if !plausible_for_show(article.published_at, item.first_air, now) {
+            continue;
+        }
+        let listing = Listing {
+            feed: feeds::feed_id(feed),
+            title: &article.title,
+            trusted: article.trusted,
+        };
+        let Some(rule) = item
+            .profile
+            .rank(listing, item.global_resolution, item.locked_rule)
+        else {
+            continue;
+        };
+        let parsed = parse_release_title(&article.title);
+        let (matched, _) = decide(matcher, &parsed, false);
+        if let Some(raw) = parsed.episode.filter(|raw| matched && *raw > 0) {
+            found.all.push((raw, article.published_at));
+            if rule == item.locked_rule.unwrap_or(0) {
+                found.best.push((raw, article.published_at));
             }
-            let parsed = parse_release_title(&article.title);
-            let (matched, _) = decide(matcher, &parsed, false);
-            let raw = parsed.episode.filter(|raw| matched && *raw > 0)?;
-            Some((raw, article.published_at))
-        })
-        .collect()
+        }
+    }
+    found
 }
 
 /// One search of a site; a rate-limited site is recorded as the reason to stop.
@@ -714,8 +727,8 @@ impl SiteSearch<'_> {
     ///
     /// A feed's remaining terms are skipped once its results already cover every missing
     /// episode; until then the next term may still reach releases the earlier ones did not. With
-    /// `across_feeds` what one feed found counts for the next, and once every missing episode is
-    /// covered the remaining feeds are not asked at all.
+    /// `across_feeds` the remaining feeds are not asked at all once every missing episode has a
+    /// release of the show's first rule; short of that, a later feed may have a better one.
     ///
     /// With `grouping` a nyaa feed is asked for all the show's names in one search, once a check
     /// has shown the site answers that as it answers the names one by one. A page short of full
@@ -731,17 +744,15 @@ impl SiteSearch<'_> {
         let item = self.item;
         let SharedSearch {
             mut found,
-            mut covered,
+            mut settled,
         } = starting;
         for feed in site_feeds {
-            // A later feed may carry an earlier profile rule.
-            if !across_feeds || item.profile.is_some() {
-                covered = BTreeSet::new();
-            } else if item.covers_everything(&covered) {
+            if !across_feeds {
+                settled = BTreeSet::new();
+            } else if item.covers_everything(&settled) {
                 break;
             }
-            let before = covered.clone();
-            let mut releases: Vec<(i64, Option<Timestamp>)> = Vec::new();
+            let mut releases = Releases::default();
             let host = traffic::host_of(&feed.url);
             let site = sites::site_of(&feed.url);
             // Several names in one search is nyaa's form; even there it is used only once checked.
@@ -802,7 +813,7 @@ impl SiteSearch<'_> {
                         |page| self.searcher.listing_page(source, &address, page),
                         |all| {
                             let matched = releases_in(feed, all, item, self.matcher, self.now);
-                            let covered = item.numbers(&matched, self.now);
+                            let covered = item.numbers(&matched.all, self.now);
                             item.covers_everything(&covered)
                                 || item.first_air.is_some_and(|start| {
                                     all.last().and_then(|a| a.published_at).is_some_and(|date| {
@@ -822,15 +833,15 @@ impl SiteSearch<'_> {
                     }
                 }
                 found.add(feed.id.unwrap_or_default(), &articles);
-                releases.extend(releases_in(feed, &articles, item, self.matcher, self.now));
+                let listed = releases_in(feed, &articles, item, self.matcher, self.now);
+                releases.all.extend(listed.all);
+                releases.best.extend(listed.best);
                 pages.push((articles, complete));
                 if stopped {
                     break;
                 }
-                covered = before
-                    .union(&item.numbers(&releases, self.now))
-                    .copied()
-                    .collect();
+                let mut covered = item.numbers(&releases.all, self.now);
+                covered.extend(&settled);
                 if groupable && works == Some(true) && *term == grouped && complete {
                     // The grouped page held every match: the names alone could find nothing more.
                     break;
@@ -852,6 +863,7 @@ impl SiteSearch<'_> {
             if found.stopped.is_some() {
                 return found;
             }
+            settled.extend(item.numbers(&releases.best, self.now));
         }
         found
     }
@@ -903,10 +915,10 @@ impl SiteSearch<'_> {
 
 /// Runs the searches for one show: hosts in turn, each host's requests one after another.
 ///
-/// With `stop_when_found` the feeds are asked one after another by priority instead, and the
-/// lower ones are skipped once what was found covers every missing episode. That saves most
-/// searches of a first run; it is not for finding which feed holds a show's saved files, nor for
-/// showing what every feed carries.
+/// With `stop_when_found` the feeds are asked one after another instead, and the rest are skipped
+/// once every missing episode has a release of the show's first rule. That saves most searches of
+/// a first run; it is not for finding which feed holds a show's saved files, nor for showing what
+/// every feed carries.
 pub fn search(
     item: &Due,
     matcher: &Matcher,
@@ -1061,7 +1073,7 @@ pub fn search_shared(
                     continue;
                 };
                 let releases = releases_in(feed, &articles, item, matcher, now);
-                let covered = item.numbers(&releases, now);
+                let covered = item.numbers(&releases.all, now);
                 if complete || item.covers_everything(&covered) {
                     let kept = articles
                         .iter()
@@ -1078,7 +1090,7 @@ pub fn search_shared(
                                 articles: vec![(feed.id.unwrap_or_default(), kept)],
                                 ..Searched::default()
                             },
-                            covered,
+                            settled: item.numbers(&releases.best, now),
                         },
                     ));
                 }

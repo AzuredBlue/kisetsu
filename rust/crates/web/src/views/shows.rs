@@ -30,7 +30,7 @@ fn status_label(status: ShowStatus) -> &'static str {
         ShowStatus::Working => "Working",
         ShowStatus::Upcoming => "Upcoming",
         ShowStatus::Waiting => "Waiting",
-        // Looking for its first release: the feeds are tried by priority.
+        // Looking for its first release.
         ShowStatus::Testing => "Searching",
     }
 }
@@ -489,9 +489,8 @@ pub fn show_view(ctx: &mut Context<'_>, show: &Show) -> Result<Value> {
         return Ok(Value::Null);
     };
     let show_id = show.id.unwrap_or_default();
-    if let Some(profile) = kisetsu_services::profiles::for_show(ctx, show.id)? {
-        page.insert("profile_id".into(), json!(profile.id));
-    }
+    let profile = kisetsu_services::profiles::for_show(ctx, show.id)?;
+    page.insert("profile_id".into(), json!(profile.id));
     if let Some(feed) = kisetsu_services::feeds::feed_by_id(ctx, show.feed_id)? {
         if let Some(rank) = kisetsu_services::feeds::locked_rule(ctx, show, &feed)? {
             page.insert(

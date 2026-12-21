@@ -150,7 +150,7 @@ pub fn apply_pending(ctx: &mut Context<'_>, show: &mut Show) -> Result<bool> {
     let feed_for = |url: &str| all_feeds.iter().find(|feed| feed.url == url);
     show.update(ctx.conn)?;
     if let Some(pinned) = entry.pinned_feed_url.as_deref().and_then(feed_for) {
-        feeds::pin(ctx, show, pinned, false)?;
+        feeds::pin(ctx, show, pinned)?;
     }
     for item in &entry.offsets {
         let (Some(feed), Some(source)) = (

@@ -748,12 +748,13 @@ fn a_manual_refresh_during_a_schedule_retry_still_reads_the_list() {
 #[test]
 fn a_paused_candidate_does_not_keep_grabbing_after_the_fallback_grace() {
     use kisetsu_db::schema::PausedBy;
-    use kisetsu_services::shows;
+    use kisetsu_services::{profiles, shows};
 
     let env = Env::new();
     airing(&env, 1);
-    let top = env.add_feed("Top", TOP);
+    env.add_feed("Top", TOP);
     let fallback = env.add_feed("Fallback", NYAA);
+    env.engine.call(profiles::ensure_default).unwrap();
     post(&env, NYAA, &title(1), START);
     env.jobs.startup().unwrap();
     assert_eq!(env.jobs.grab().unwrap(), Some(Duration::from_secs(300)));
@@ -770,26 +771,11 @@ fn a_paused_candidate_does_not_keep_grabbing_after_the_fallback_grace() {
         .call(move |ctx| shows::resume(ctx, &mut show))
         .unwrap();
     env.jobs.grab().unwrap();
-    let mut show = env.show(1);
+    let show = env.show(1);
     assert_eq!(
         (show.feed_id, show.feed_state),
         (Some(fallback), FeedState::Locked)
     );
-    env.engine
-        .call(move |ctx| {
-            shows::edit_show(
-                ctx,
-                &mut show,
-                &shows::Edit {
-                    feed_id: Some(top),
-                    release_lock: true,
-                    ..Default::default()
-                },
-            )
-        })
-        .unwrap();
-    assert_eq!(env.show(1).feed_id, Some(top));
-    assert!(env.qbit().truth.is_empty());
 }
 
 #[test]
@@ -1158,13 +1144,8 @@ fn a_profile_takes_a_matching_release_without_waiting_for_an_idle_feed() {
                     name: "Seasonal".into(),
                     resolution: 0,
                     rules: vec![Rule {
-                        feed: 0,
                         release_group: "Grp".into(),
-                        include: String::new(),
-                        include_any: String::new(),
-                        exclude: String::new(),
-                        trusted: false,
-                        confirm: 0,
+                        ..Rule::default()
                     }],
                 },
             )?;
@@ -1207,11 +1188,7 @@ fn search_older_continues_past_a_full_page_of_rejected_releases() {
                         rules: vec![Rule {
                             feed,
                             release_group: "Grp".into(),
-                            trusted: false,
-                            confirm: 0,
-                            include: String::new(),
-                            include_any: String::new(),
-                            exclude: String::new(),
+                            ..Rule::default()
                         }],
                     },
                 )?;
@@ -1578,11 +1555,7 @@ fn add_show_previews_the_profile_resolution_and_keeps_the_profile() {
             let rule = Rule {
                 feed,
                 release_group: "Grp".into(),
-                trusted: false,
-                confirm: 0,
-                include: String::new(),
-                include_any: String::new(),
-                exclude: String::new(),
+                ..Rule::default()
             };
             profiles::save(
                 ctx,
@@ -1614,7 +1587,6 @@ fn add_show_previews_the_profile_resolution_and_keeps_the_profile() {
     assert_eq!(
         env.engine
             .read(|ctx| profiles::for_show(ctx, Some(saved.show_id)))
-            .unwrap()
             .unwrap()
             .id,
         id
@@ -1979,95 +1951,6 @@ fn a_batch_replaces_a_taken_over_torrent_and_deletes_loose_older_files_but_not_h
         let gone = (2..5).contains(&index);
         assert_eq!(r.folder.join(name).exists(), !gone, "{name}");
     }
-}
-
-#[test]
-fn switching_feeds_keeps_batch_files_and_drops_only_the_last_reference() {
-    use kisetsu_services::downloads;
-    let r = replacement();
-    r.add();
-    let batch = r.batch_hash();
-    let partial = r.folder.join("[SubsPlease] Grand Blue - 01v2.mkv.!qB");
-    std::fs::write(&partial, "partial").unwrap();
-    let other = r.env.add_feed("New", TOP);
-    let first = r.feed_id;
-    let shared = r.downloads().into_iter().find(|dl| dl.batch).unwrap();
-    let switch = |keep| {
-        r.env
-            .engine
-            .call(move |ctx| {
-                let mut show = Show::find(ctx.conn, "", [])?.unwrap();
-                downloads::cancel_from_other_feeds(ctx, &mut show, Some(keep), "Feed changed")
-            })
-            .unwrap()
-    };
-    r.env
-        .engine
-        .call(move |ctx| {
-            ctx.conn.execute(
-                "UPDATE downloads SET feed_id = ?, state = 'FAILED' WHERE id = ?",
-                (other, shared.id),
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    assert!(!switch(other).is_empty());
-    assert!(r.env.qbit().truth.contains_key(&batch));
-    assert_eq!(switch(first).len(), 1);
-    assert!(!r.env.qbit().truth.contains_key(&batch));
-    assert!(!r.env.qbit().deleted_with_files.contains(&batch));
-    r.env.jobs.settle().unwrap();
-    assert_eq!(std::fs::read(&partial).unwrap(), b"partial");
-    assert!(r.disk.iter().all(|file| r.folder.join(file).exists()));
-}
-
-#[test]
-fn a_feed_switch_keeps_the_failed_batch_cleanup_available_to_retry() {
-    use kisetsu_db::schema::DownloadState;
-    use kisetsu_services::shows;
-
-    let r = replacement();
-    r.add();
-    let batch = r.batch_hash();
-    let old = r.downloads().into_iter().find(|dl| dl.adopted).unwrap();
-    let next = r.env.add_feed("New", TOP);
-    r.env
-        .qbit()
-        .overrides
-        .entry("delete".to_owned())
-        .or_default()
-        .push_back(QbitError::Unavailable("offline".to_owned()));
-    let switch = || {
-        let mut show = r.env.show(7);
-        r.env.engine.call(move |ctx| {
-            shows::edit_show(
-                ctx,
-                &mut show,
-                &shows::Edit {
-                    feed_id: Some(next),
-                    release_lock: true,
-                    ..Default::default()
-                },
-            )
-        })
-    };
-
-    assert!(!switch().unwrap().canceled.is_empty());
-    assert_eq!(r.env.show(7).feed_id, Some(next));
-    assert!(r.env.qbit().truth.contains_key(&batch));
-    let pending = r
-        .downloads()
-        .into_iter()
-        .find(|dl| dl.batch && dl.state != DownloadState::Canceled)
-        .unwrap();
-    assert_eq!(pending.info_hash.as_deref(), Some(batch.as_str()));
-    assert!(pending.last_error.unwrap().contains("Cleanup failed"));
-
-    assert_eq!(switch().unwrap().canceled.len(), 1);
-    assert!(!r.env.qbit().truth.contains_key(&batch));
-    assert!(!r.env.qbit().deleted_with_files.contains(&batch));
-    assert!(r.env.qbit().truth.contains_key(&old.info_hash.unwrap()));
-    assert_eq!(r.env.statuses(7)[&1], "COMPLETED");
 }
 
 #[test]

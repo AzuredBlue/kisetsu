@@ -56,7 +56,6 @@ pub fn feeds(ctx: &Context<'_>) -> Result<Value> {
                 "id": feed.id,
                 "name": feed.name,
                 "url": feed.url,
-                "priority": feed.priority,
                 "qbit_path": feed.qbit_path,
                 "shows": usage.get(&id).copied().unwrap_or(0),
                 "locked": locked.get(&id).copied().unwrap_or(0),

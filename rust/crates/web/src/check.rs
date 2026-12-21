@@ -283,10 +283,6 @@ impl<'p> Reader<'p> {
         self.optional(object, name, boolean)
     }
 
-    pub fn required_integers(&mut self, object: &Value, name: &str) -> Option<Vec<i64>> {
-        self.list(object, name, true, integer)
-    }
-
     pub fn required_strings(&mut self, object: &Value, name: &str) -> Option<Vec<String>> {
         self.list(object, name, true, string)
     }
@@ -501,15 +497,15 @@ mod tests {
 
     #[test]
     fn every_problem_of_a_body_is_reported_with_its_place() {
-        let found = problems_of(&json!({"ids": [1, "a"], "extra": 1}), |reader, body| {
-            reader.required_integers(body, "ids");
+        let found = problems_of(&json!({"names": ["a", 1], "extra": 1}), |reader, body| {
+            reader.required_strings(body, "names");
             reader.required_string(body, "name");
-            reader.forbid_others(body, &["ids", "name"]);
+            reader.forbid_others(body, &["names", "name"]);
         });
         assert_eq!(
             found,
             [
-                r#"int_parsing [Key("body"), Key("ids"), Index(1)]"#,
+                r#"string_type [Key("body"), Key("names"), Index(1)]"#,
                 r#"missing [Key("body"), Key("name")]"#,
                 r#"extra_forbidden [Key("body"), Key("extra")]"#,
             ]

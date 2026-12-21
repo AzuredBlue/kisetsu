@@ -7,7 +7,7 @@ use kisetsu_clients::qbittorrent::QbitError;
 use kisetsu_db::schema::{FeedState, PausedBy};
 use kisetsu_services::manual::{FeedGroup, Match, Rejected};
 use kisetsu_services::shows::{Delete, Edit};
-use kisetsu_services::{Error, Result, backfill, library, manual, shows};
+use kisetsu_services::{Error, Result, backfill, library, manual, profiles, shows};
 use serde_json::{Value, json};
 use tracing::{info, warn};
 
@@ -138,6 +138,7 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
     let body = call.object(&mut problems);
     let mut change = Edit::default();
     let mut profile = None;
+    let mut release_lock = false;
     if let Some(body) = &body {
         let mut reader = Reader::new(&mut problems, "body");
         change.save_folder = reader.optional_string(body, "save_folder");
@@ -145,8 +146,7 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
         change.category = reader.optional_string(body, "category");
         change.seed_ratio = reader.optional_float(body, "seed_ratio");
         profile = reader.optional_integer(body, "profile_id");
-        change.feed_id = reader.optional_integer(body, "feed_id");
-        change.release_lock = reader.flag(body, "release_lock");
+        release_lock = reader.flag(body, "release_lock");
         if let Some(value) = body.get("filenames") {
             change.filenames = Some(serde_json::from_value(value.clone()).map_err(|_| {
                 ApiError::Invalid("Use whole numbers for the season and episode offset.".into())
@@ -161,7 +161,6 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
                 "category",
                 "seed_ratio",
                 "profile_id",
-                "feed_id",
                 "release_lock",
                 "episode_offset",
                 "filenames",
@@ -173,53 +172,35 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
         .filenames
         .as_ref()
         .is_some_and(|rules| rules.template.contains("{title}"));
-    let (result, feed_changed) = call.runtime().engine.call(move |ctx| {
+    let message = call.runtime().engine.call(move |ctx| {
         let mut show = show_or_404(ctx, id)?;
-        let before = show.feed_id;
-        let selected = match profile {
-            Some(id) => Some(
-                kisetsu_services::profiles::list(ctx)?
-                    .into_iter()
-                    .find(|p| p.id == id)
-                    .ok_or_else(|| Error::Invalid("Profile no longer exists.".into()))?,
-            ),
-            None => kisetsu_services::profiles::for_show(ctx, show.id)?,
-        };
-        let refuses = |feed: Option<i64>| {
-            feed.is_some_and(|id| selected.as_ref().is_some_and(|p| !p.allows(id)))
-        };
-        if refuses(change.feed_id.filter(|id| *id > 0)) {
-            return Err(Error::Invalid(
-                "Choose a feed this show's profile reads.".into(),
-            ));
-        }
-        // A new profile picks again. `edit_show` refuses this for a lock without `release_lock`.
-        if profile.is_some()
-            && change.feed_id.is_none()
-            && show.feed_is_fixed()
-            && (change.release_lock || refuses(show.feed_id))
-        {
-            change.feed_id = Some(0);
-        }
-        let result = shows::edit_show(ctx, &mut show, &change)?;
         if let Some(profile) = profile {
-            kisetsu_services::profiles::assign(ctx, &show, profile)?;
+            // A new profile picks again, unless the show was held to a feed it still reads.
+            let selected = profiles::selected(ctx, profile)?;
+            let cut_off = show.feed_id.is_some_and(|feed| !selected.allows(feed));
+            change.unlock = show.feed_is_fixed() && (release_lock || cut_off);
+            if change.unlock && show.feed_state == FeedState::Locked && !release_lock {
+                return Err(Error::FeedLocked {
+                    title: show.title("english"),
+                });
+            }
         }
-        Ok((
-            result,
-            profile.is_some() || show.feed_id.is_some() && show.feed_id != before,
-        ))
+        let message = shows::edit_show(ctx, &mut show, &change)?;
+        if let Some(profile) = profile {
+            profiles::assign(ctx, &show, profile)?;
+        }
+        Ok(message)
     })?;
     poke(call, "grab");
     if fetch_titles {
         call.runtime().jobs.refresh_episode_titles()?;
     }
-    if feed_changed {
-        // The new feed's RSS may have lost the show's older episodes: search its site for the ones
-        // still missing.
+    if profile.is_some() {
+        // The feeds may not list the show's older episodes from the group the new profile picks:
+        // search their sites for the ones still missing.
         call.runtime().jobs.request_backfill(Some(&[id]));
     }
-    ok(&json!({"message": result.message, "canceled": result.canceled}))
+    ok(&json!({"message": message}))
 }
 
 pub(super) fn pause(call: &mut Call<'_, '_>) -> ApiResult {

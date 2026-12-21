@@ -109,24 +109,6 @@ pub(super) fn add(call: &mut Call<'_, '_>) -> ApiResult {
     ok(&json!({"id": id}))
 }
 
-pub(super) fn reorder(call: &mut Call<'_, '_>) -> ApiResult {
-    let mut problems = Problems::default();
-    let body = call.object(&mut problems);
-    let ids = body.and_then(|body| {
-        let mut reader = Reader::new(&mut problems, "body");
-        let ids = reader.required_integers(&body, "ids");
-        reader.forbid_others(&body, &["ids"]);
-        ids
-    });
-    checked(problems)?;
-    let ids = ids.unwrap_or_default();
-    call.runtime()
-        .engine
-        .call(move |ctx| feeds::reorder_feeds(ctx, &ids))?;
-    poke(call, "grab");
-    success()
-}
-
 pub(super) fn sync_from_qbit(call: &mut Call<'_, '_>) -> ApiResult {
     let added = call
         .runtime()
