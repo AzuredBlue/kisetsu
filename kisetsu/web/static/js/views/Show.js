@@ -8,7 +8,7 @@ import { applyShowPalette } from '../theme.js';
 import { feedMatches, feeds as feedsData, profiles as profilesData, settings as settingsData, shows as showsData, showPage } from '../data.js';
 import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
-import { confirmDialog } from '../components/Modal.js';
+import { confirmDialog, confirmDiscard } from '../components/Modal.js';
 import { SaveBar, Seg } from '../components/Controls.js';
 import { Select } from '../m3/Menu.js';
 import { FilenameEditor } from '../components/Filenames.js';
@@ -128,7 +128,7 @@ export function Show({ route }) {
   const actions = useRowAction(id, () => { page.reload(); matches.reload(); });
 
   const leave = async (target = leaveTarget()) => {
-    if (dirty && !(await confirmDialog({ title: 'Discard unsaved changes?', body: html`<p>The changes on this page have not been saved.</p>`, confirm: 'Discard', danger: true }))) return false;
+    if (dirty && !(await confirmDiscard())) return false;
     return go(target);
   };
 

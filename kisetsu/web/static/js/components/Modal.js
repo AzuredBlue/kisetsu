@@ -23,6 +23,8 @@ export function confirmDialog({ wide = false, ...frame }) {
   return showModal((close) => html`<${ConfirmFrame} close=${close} ...${frame} />`, { wide });
 }
 
+export const confirmDiscard = () => confirmDialog({ title: 'Discard unsaved changes?', body: html`<p>The changes on this page have not been saved.</p>`, confirm: 'Discard', danger: true });
+
 export function ModalHost() {
   const [modal, setModal] = useState(null);
   const panel = useRef(null);

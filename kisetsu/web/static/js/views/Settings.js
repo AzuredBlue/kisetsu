@@ -1,12 +1,13 @@
-import { html, useMemo, useState } from '../ui.js';
+import { html, useEffect, useMemo, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
+import { go, onLeave } from '../router.js';
 import { autostart as autostartData, settings as settingsData, tray as trayData, update as updateData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
 import { exportBackup, restoreBackup } from '../components/Backup.js';
 import { Seg, SaveBar, SetRow, Swatches } from '../components/Controls.js';
 import { LoadError } from '../components/LoadError.js';
-import { confirmDialog, showModal } from '../components/Modal.js';
+import { confirmDialog, confirmDiscard, showModal } from '../components/Modal.js';
 import { episodeLabel, fileSize, plural } from '../format.js';
 import { toast } from '../components/Toast.js';
 import { FilenameChange, FilenameEditor, renameHistory, trackRestoration } from '../components/Filenames.js';
@@ -152,6 +153,10 @@ export function Settings() {
   const [test, setTest] = useState({ state: '', text: '' });
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  useEffect(() => onLeave(async (target) => {
+    if (form.dirty && target !== 'settings' && !(await confirmDiscard())) return false;
+    return go(target);
+  }));
   if (!data) return html`<div class="page wide settings">${error ? html`<${LoadError} what="the settings" error=${error} reload=${reload} />` : null}</div>`;
   const bind = (key) => form.bind(key);
 
