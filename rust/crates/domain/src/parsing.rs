@@ -181,6 +181,8 @@ regexes! {
     SCENE_GROUP = r"-([A-Za-z0-9_]+)(?:\s*\[[0-9a-f]{8}\])?(?:\.(?:mkv|mp4|avi|webm|mov|m4v|ts|torrent))?\s*$", Insensitive;
     EXTRA_FILE = r"\b(?:ncop|nced|op|ed|pv|ova|oad|sp|specials?|trailer|sample|extras?|preview|creditless)\s*\d*\b|\d+\.\d+\s*(?:\[|\(|$)", Insensitive;
     NUMBER_ONLY = r"^(?:E|Ep(?:isode)?[ ._-]*)?([0-9]{1,4})(?:v\d+)?$", Insensitive;
+    /// A bracket that holds only an episode number: "05", "05v2", "Ep.05", "12 END".
+    EPISODE_BRACKET = r"^(?:EP?\.?\s*)?(([0-9０-９]{1,4})(?:v[0-9０-９]+)?)(?:\s*(?:END|FIN))?$", Insensitive;
     SEASON_X_EPISODE = r"\b([0-9]{1,2})x([0-9]{2,3})\b", Insensitive;
     HEVC_TAG = r"\b(?:[xh][. -]?265|hevc)\b", Insensitive;
     AVC_TAG = r"\b(?:[xh][. -]?264|avc)\b", Insensitive;
@@ -566,6 +568,74 @@ pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The title the way most groups write one, which is what the patterns read: "[Group] Show - 05".
+/// Two other styles are rewritten to it, "[Group]_Show_-_05_[1080p]" and "[Group][Show][05][1080p]".
+fn plainly_written(raw_title: &str) -> Cow<'_, str> {
+    bracketed_name(raw_title).map_or_else(|| spaced_name(raw_title), Cow::Owned)
+}
+
+/// The title with its underscores as spaces, when they stand for spaces: nothing else separates the
+/// words, or they set the episode apart ("Show Season 2_-_05"). Any other underscore belongs to the
+/// name ("SAC_2045", "Ranma 1_2"), and so does one in the group's tag.
+fn spaced_name(raw_title: &str) -> Cow<'_, str> {
+    if !raw_title.contains('_') {
+        return Cow::Borrowed(raw_title);
+    }
+    let after_group = LEADING_GROUP
+        .find(raw_title)
+        .map_or(0, |group| group.as_str().trim_end().len());
+    let (group, name) = raw_title.split_at(after_group);
+    let separates = name.contains("_-_")
+        || !BRACKETED
+            .replace_all(name, "")
+            .contains(char::is_whitespace);
+    if separates {
+        Cow::Owned(format!("{group}{}", name.replace('_', " ")))
+    } else {
+        Cow::Borrowed(raw_title)
+    }
+}
+
+/// "[Group][Show][05][1080p]" as "[Group] Show - 05 [1080p]", or None when text stands outside the
+/// brackets or none of them holds an episode number after a name.
+fn bracketed_name(raw_title: &str) -> Option<String> {
+    let between = [' ', '_'];
+    let (group, mut rest) = raw_title.trim().strip_prefix('[')?.split_once(']')?;
+    let mut name: Vec<&str> = Vec::new();
+    let episode = loop {
+        let tag = rest.trim_start_matches(between).strip_prefix('[')?;
+        let (tag, after) = tag.split_once(']')?;
+        rest = after;
+        let tag = tag.trim();
+        let episode = EPISODE_BRACKET
+            .find(tag)
+            .filter(|found| {
+                !found
+                    .group(2)
+                    .map(number)
+                    .is_some_and(is_year_or_resolution)
+            })
+            .and_then(|found| found.group(1));
+        match episode {
+            Some(episode) if !name.is_empty() => break episode,
+            // What names the show has letters and is no quality tag.
+            None if tag.contains(char::is_alphabetic) && !is_non_group_tag(tag) => name.push(tag),
+            _ => {}
+        }
+    };
+    let tags = VIDEO_EXTENSION.replace_all(rest, "");
+    let outside = BRACKETED.replace_all(&tags, "");
+    outside
+        .trim_matches(between)
+        .is_empty()
+        .then(|| format!("[{group}] {} - {episode} {rest}", name.join(" ")))
+}
+
+/// Whether a number on its own is more likely a year or a resolution than an episode.
+fn is_year_or_resolution(number: i64) -> bool {
+    (1950..=2039).contains(&number) || matches!(number, 360 | 480 | 540 | 720 | 1080 | 1440 | 2160)
+}
+
 /// Whether `VERSION_TAG` can match: a "v" with no letter before it, then a digit, a
 /// space or an "e".
 fn has_version_mark(raw_title: &str) -> bool {
@@ -584,6 +654,7 @@ fn has_version_mark(raw_title: &str) -> bool {
 /// The release's version: "v2", "[v3]", "ver. 2", or a REPACK or PROPER (2, or one more than the
 /// REPACK's number); 1 when it names none.
 pub fn extract_release_version(raw_title: &str) -> i64 {
+    let raw_title = &*plainly_written(raw_title);
     if let Some(value) = has_version_mark(raw_title)
         .then(|| VERSION_TAG.find(raw_title))
         .flatten()
@@ -605,22 +676,23 @@ pub fn extract_release_version(raw_title: &str) -> i64 {
 /// A double release ("- 01-02") reads as its first episode; `episode_pair` gives the second.
 /// The name is empty when nothing before the episode names the show, as in "[Group] [Show] - 01".
 pub fn parse_release_title(raw_title: &str) -> ParsedRelease {
-    let named_batch = BATCH_REGEX.is_match(raw_title);
+    let plain = plainly_written(raw_title);
+    let named_batch = BATCH_REGEX.is_match(&plain);
     let range = if named_batch {
         None
     } else {
-        range_match(raw_title)
+        range_match(&plain)
     };
     if let Some(pair) = range.as_ref().filter(|(_, _, span)| is_pair(*span)) {
-        let mut parsed = parse_release_title(&first_of_pair(raw_title, pair));
+        let mut parsed = parse_release_title(&first_of_pair(&plain, pair));
         parsed.raw_title = raw_title.to_owned();
         parsed.batch = false;
         return parsed;
     }
 
-    let version = extract_release_version(raw_title);
-    let release_group = extract_release_group_tag(raw_title);
-    let mut cleaned = raw_title.trim().to_owned();
+    let version = extract_release_version(&plain);
+    let release_group = extract_release_group_tag(&plain);
+    let mut cleaned = plain.trim().to_owned();
     if let Some(group) = &release_group {
         cleaned = remove_group(&cleaned, group);
     }
@@ -734,10 +806,7 @@ pub fn batch_file_episode(name: &str) -> Option<i64> {
         .and_then(|m| m.group(1))
         .map(number)
         .or_else(|| parse_release_title(name).episode)?;
-    (n > 0
-        && !(1950..=2039).contains(&n)
-        && !matches!(n, 360 | 480 | 540 | 720 | 1080 | 1440 | 2160))
-    .then_some(n)
+    (n > 0 && !is_year_or_resolution(n)).then_some(n)
 }
 
 /// The part of a title before its episode and season numbers, with the episode and season.
@@ -987,7 +1056,8 @@ impl AliasWords {
 /// The lines a release says it has ("720p" is 720, "4K" is 2160, "1280x720" is 720), or None when
 /// it says nothing.
 pub fn release_resolution(raw_title: &str) -> Option<i64> {
-    let raw_title = ascii_digits(raw_title);
+    let raw_title = plainly_written(raw_title);
+    let raw_title = ascii_digits(&raw_title);
     if let Some(found) = RESOLUTION.find(&raw_title) {
         return Some(found.group(1).map_or(2160, number));
     }
@@ -1046,13 +1116,13 @@ fn range_match(raw_title: &str) -> Option<RangeMatch<'_>> {
 
 /// The first and last episode a title names as a range, or None when it names none.
 pub fn batch_range(raw_title: &str) -> Option<(i64, i64)> {
-    range_match(raw_title).map(|(_, _, span)| span)
+    range_match(&plainly_written(raw_title)).map(|(_, _, span)| span)
 }
 
 /// The two episodes of a double release ("- 01-02", "- 12 + 13"): one torrent of two episodes in
 /// a row. None for anything else; a longer range, or one called a batch, is a batch.
 pub fn episode_pair(raw_title: &str) -> Option<(i64, i64)> {
-    if BATCH_REGEX.is_match(raw_title) {
+    if BATCH_REGEX.is_match(&plainly_written(raw_title)) {
         return None;
     }
     batch_range(raw_title).filter(|&span| is_pair(span))
@@ -1185,13 +1255,16 @@ pub fn season_conflict(raw_title: &str, aliases: &[impl AsRef<str>]) -> bool {
 /// Whether a release holds a run of episodes in one torrent. A double episode (`episode_pair`) is
 /// not one.
 pub fn is_batch(raw_title: &str) -> bool {
-    BATCH_REGEX.is_match(raw_title) || batch_range(raw_title).is_some_and(|span| !is_pair(span))
+    BATCH_REGEX.is_match(&plainly_written(raw_title))
+        || batch_range(raw_title).is_some_and(|span| !is_pair(span))
 }
 
 /// The title without its batch markers and episode range, so it can be matched to a show like a
 /// single release.
 pub fn strip_batch(raw_title: &str) -> String {
-    let mut text = BATCH_WORDS.replace_all(raw_title, " ").into_owned();
+    let mut text = BATCH_WORDS
+        .replace_all(&plainly_written(raw_title), " ")
+        .into_owned();
     for regex in RANGE_REGEXES.iter() {
         text = regex.replace_all(&text, " ").into_owned();
     }
@@ -1249,13 +1322,13 @@ fn before_episode(raw_title: &str) -> &str {
 /// names, quality tags and alternate titles can mention a "Part 5" or "Part 1080p" that is not
 /// the show's arc.
 pub fn release_arc_qualifier(raw_title: &str) -> Option<String> {
-    extract_arc_qualifiers(before_episode(raw_title))
+    extract_arc_qualifiers(before_episode(&plainly_written(raw_title)))
 }
 
 /// The series name of a release: no leading group tag, nothing from the episode number on.
 fn series_name_part(raw_title: &str) -> String {
     LEADING_GROUP
-        .replace_all(before_episode(raw_title), "")
+        .replace_all(before_episode(&plainly_written(raw_title)), "")
         .into_owned()
 }
 
@@ -1290,7 +1363,7 @@ pub fn without_season(title: &str) -> String {
 pub fn release_season(raw_title: &str) -> Option<i64> {
     name_season(&series_name_part(raw_title)).or_else(|| {
         SEASON_TAG
-            .find(raw_title)
+            .find(&plainly_written(raw_title))
             .and_then(|tag| tag.group(1))
             .map(number)
     })
@@ -1565,6 +1638,93 @@ mod tests {
         }
         let parsed = parse_release_title("[Group] Show - 03 - Dinner for 101 [1080p].mkv");
         assert_eq!(parsed.title, "Show");
+    }
+
+    #[test]
+    fn names_written_with_underscores_or_only_brackets_read_like_plain_ones() {
+        for (title, name, season, episode, version) in [
+            (
+                "[DB]Show Season 2_-_01_(Dual Audio_10bit_BD1080p_x265).mkv",
+                "Show",
+                Some(2),
+                1,
+                1,
+            ),
+            (
+                "[A_B]_Show_III_-_05v2_[1080p].mkv",
+                "Show III",
+                Some(3),
+                5,
+                2,
+            ),
+            ("[Group]_Show_S02E05_[1080p].mkv", "Show", Some(2), 5, 1),
+            ("[Group][Show][06][1080p].mkv", "Show", None, 6, 1),
+            (
+                "[Group][Show II][2026][06v2][1080p][HEVC]",
+                "Show II",
+                Some(2),
+                6,
+                2,
+            ),
+            ("[Group] [1080p] [Show] [12 END].mkv", "Show", None, 12, 1),
+        ] {
+            let parsed = parse_release_title(title);
+            assert_eq!(parsed.title, name, "{title}");
+            assert_eq!(parsed.episode, Some(episode), "{title}");
+            assert_eq!(parsed.version, version, "{title}");
+            assert_eq!(release_season(title), season, "{title}");
+            assert_eq!(batch_file_episode(title), Some(episode), "{title}");
+            assert_eq!(parsed.raw_title, title);
+        }
+        let group = parse_release_title("[A_B]_Show_-_05.mkv").release_group;
+        assert_eq!(group.as_deref(), Some("A_B"));
+    }
+
+    #[test]
+    fn an_underscore_in_a_name_stays() {
+        for (title, name) in [
+            ("[Group] Show SAC_2045 - 05 [1080p].mkv", "Show SAC_2045"),
+            ("[Group] Show 1_2 (2024) - S03E11 [1080p]", "Show 1_2"),
+        ] {
+            assert_eq!(parse_release_title(title).title, name, "{title}");
+        }
+    }
+
+    #[test]
+    fn names_in_other_styles_keep_their_season_batch_and_resolution() {
+        let show = ["Show Name"];
+        let accepts = |title: &str, aliases: &[&str]| {
+            let options = MatchOptions::default();
+            match_release_to_show(title, aliases, None, &options).0
+                && !season_conflict(title, aliases)
+        };
+        for title in [
+            "[Group]_Show_Name_-_05_[1080p].mkv",
+            "[Group][Show Name][05][1080p].mkv",
+        ] {
+            assert!(accepts(title, &show), "{title}");
+        }
+        for title in [
+            "[Group]_Show_Name_-_05_480p.mkv",
+            "[Group][Show Name][05][480p].mkv",
+            "[Group]_Show_Name_01-12_[1080p]",
+            "[Group][Show Name][01-12][1080p]",
+        ] {
+            assert!(!accepts(title, &show), "{title}");
+        }
+        for title in [
+            "[Group]_Show_Name_S2_-_05_[1080p].mkv",
+            "[Group][Show Name S2][05][1080p].mkv",
+        ] {
+            assert!(!accepts(title, &["Show Name Season 3"]), "{title}");
+        }
+        // Text outside the brackets, or no number, is no such name.
+        for title in ["[Group][1080p] Show [05]", "[Group][Show][2026][1080p]"] {
+            assert!(
+                matches!(plainly_written(title), Cow::Borrowed(_)),
+                "{title}"
+            );
+        }
     }
 
     #[test]
