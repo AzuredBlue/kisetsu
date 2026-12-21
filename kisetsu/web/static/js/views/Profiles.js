@@ -143,7 +143,7 @@ function Preview({ profile, sources, onBack, close }) {
   const selected = coverage.find(show => show.id === showId);
   const covered = coverage.filter(show => show.matched).length;
   const { counts, matched, total, shown } = previewResults(rows || [], profile.rules.length, { listOnly, feed, query, filter, showId });
-  let hint = 'Preview ignores locks and episodes you already have. Nothing is downloaded.';
+  let hint = 'Preview ignores locks, fallback waits and episodes you already have. Nothing is downloaded.';
   if (selected && !selected.total) {
     hint = 'No stored listings for this show on the selected feeds. Use Search older on the show page to look for past releases.';
   } else if (selected && !selected.matched) {
@@ -289,7 +289,7 @@ export function Editor({ initial, sources, global, close }) {
       </div>
       <div class="profile-rules">
         <h3>${many ? 'Rules' : 'Releases'}</h3>
-        <p class="field-hint">${many ? 'A release goes to the first rule it fits. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
+        <p class="field-hint">${many ? 'The first rule wins immediately. Later rules wait up to five minutes for a higher priority match on shows without a fixed feed. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
         ${sources.length ? null : html`<p class="profile-note">You have no feeds yet. You can save this profile now and add a feed later.</p>`}
         ${warnings.length ? html`<div class="profile-note" role="status">${warnings.map(message => html`<p>${message}</p>`)}</div>` : null}
         <div class="profile-rule-list" ref=${order}>

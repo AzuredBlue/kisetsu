@@ -299,7 +299,22 @@ pub fn assign(
     let top = ranked(ctx)?
         .into_iter()
         .find(|feed| !excluded.contains(&feed_id(feed)));
-    if top.is_some_and(|top| top.id == best.feed.id) {
+    assign_ranked(
+        ctx,
+        show,
+        best,
+        top.is_some_and(|top| top.id == best.feed.id),
+    )
+}
+
+/// Both RSS priority and profile rule order use the same persistent candidate and timer.
+pub(crate) fn assign_ranked(
+    ctx: &mut Context<'_>,
+    show: &mut Show,
+    best: &Carrier,
+    first_choice: bool,
+) -> Result<Option<Feed>> {
+    if first_choice || (show.feed_state == FeedState::Assigned && show.feed_id == best.feed.id) {
         set_assigned(ctx, show, &best.feed)?;
         return Ok(Some(best.feed.clone()));
     }

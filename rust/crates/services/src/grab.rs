@@ -1097,7 +1097,11 @@ fn grab_show(
                 None if show.feed_state == FeedState::Candidate
                     && state.episode(entry.number).is_some_and(wants) =>
                 {
-                    "Waiting for a higher-priority feed".to_owned()
+                    if state.profile.is_some() {
+                        "Waiting for a higher-priority profile rule".to_owned()
+                    } else {
+                        "Waiting for a higher-priority feed".to_owned()
+                    }
                 }
                 _ => continue,
             };
@@ -1187,6 +1191,14 @@ fn choose_feed(
         }
     }
     if carriers.is_empty() {
+        // A profile edit or a trust revocation can remove the pending release.
+        if profile.is_some() && show.feed_state == FeedState::Candidate {
+            show.feed_id = None;
+            show.feed_state = FeedState::None;
+            show.candidate_since = None;
+            show.update(ctx.conn)?;
+            ctx.emit(&["shows"]);
+        }
         // An assigned feed is still read: it may teach its numbering even when nothing there is
         // wanted.
         if show.feed_state == FeedState::Assigned {
@@ -1198,14 +1210,12 @@ fn choose_feed(
         return Ok(None);
     }
     if profile.is_some() {
-        // Rule order already picked the group. A missing feed must not delay
-        // a matching release. Break ties by publication time and stable ID.
+        // Break ties within the winning rule by publication time and stable ID.
         if let Some(best) = carriers
             .iter()
             .min_by_key(|c| (c.published_at.is_none(), c.published_at, c.feed.id))
         {
-            feeds::set_assigned(ctx, show, &best.feed)?;
-            return Ok(Some(best.feed.clone()));
+            return feeds::assign_ranked(ctx, show, best, best_rule == 0);
         }
     }
     feeds::assign(ctx, show, &carriers, &Default::default())
@@ -1551,6 +1561,88 @@ mod tests {
             .remove(0);
         let state = show_state(ctx, &show, &facts).unwrap();
         (show, feed, state)
+    }
+
+    #[test]
+    fn fallback_wait_expires_or_ends_when_the_first_rule_arrives() {
+        use crate::profiles::{self, Profile, Rule};
+        let minute_ago = START.checked_sub(1.minute()).unwrap();
+        for (preferred_arrives, published, remaining) in
+            [(false, Some(minute_ago), 240), (true, None, 300)]
+        {
+            let conn = store::open_in_memory().unwrap();
+            let mut caches = Caches::default();
+            let mut qbit = FakeQbit::new(FakeClock::new(START));
+            let folder = tempfile::tempdir().unwrap();
+            let mut tags = CountedTags::default();
+            let mut ctx = Context::new(&conn, START, &mut caches)
+                .unwrap()
+                .with_qbit(&mut qbit)
+                .with_download_tags(&mut tags);
+            ctx.settings.base_dir = format!("{}/{{name}}", folder.path().display());
+            let (show, feed, _) = numbering_fixture(
+                &mut ctx,
+                "Frieren",
+                r#"["Frieren"]"#,
+                START.checked_sub(2.hours()).unwrap(),
+                &[("[Other] Frieren - 01 [1080p]", published)],
+            );
+            let rule = |name: &str| Rule {
+                feed: 0,
+                release_group: name.into(),
+                trusted: false,
+                confirm: 0,
+                include: String::new(),
+                include_any: String::new(),
+                exclude: String::new(),
+            };
+            let id = profiles::save(
+                &mut ctx,
+                Profile {
+                    id: 0,
+                    name: "Weekly".into(),
+                    resolution: 720,
+                    rules: vec![rule("First"), rule("Other")],
+                },
+            )
+            .unwrap();
+            profiles::assign(&mut ctx, &show, id).unwrap();
+            let first = crate::cycle::grab_cycle(&mut ctx).unwrap();
+            assert_eq!(first.started, 0);
+            assert_eq!(first.next_candidate_in, Some(f64::from(remaining)));
+            ctx.now = START.checked_add((remaining - 60).seconds()).unwrap();
+            let again = crate::cycle::grab_cycle(&mut ctx).unwrap();
+            assert_eq!(again.started, 0);
+            assert_eq!(again.next_candidate_in, Some(60.0));
+            let pending = Show::find(&conn, "WHERE id=?", [show.id]).unwrap().unwrap();
+            assert_eq!(
+                (pending.feed_state, pending.feed_id, pending.candidate_since),
+                (
+                    FeedState::Candidate,
+                    feed.id,
+                    Some(published.unwrap_or(START))
+                )
+            );
+            if preferred_arrives {
+                let listing = article(
+                    "[First] Frieren - 01 [1080p]",
+                    Some(ctx.now),
+                    None,
+                    None,
+                    None,
+                );
+                ingest::ingest(&mut ctx, &feed, &[listing]).unwrap();
+            } else {
+                ctx.now = START.checked_add(remaining.seconds()).unwrap();
+            }
+            let result = grab_pass(&mut ctx, None, None).unwrap();
+            assert_eq!(result.started, 1, "{result:?}");
+            let show = Show::find(&conn, "WHERE id=?", [show.id]).unwrap().unwrap();
+            assert_eq!(
+                feeds::locked_rule(&ctx, &show, &feed).unwrap(),
+                Some(usize::from(!preferred_arrives))
+            );
+        }
     }
 
     #[test]
