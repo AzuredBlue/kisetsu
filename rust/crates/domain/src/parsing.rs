@@ -213,11 +213,11 @@ regexes! {
     REPACK_NUMBER = r"\bREPACK([0-9０-９]+)\b", Insensitive;
     COUNTS_SOMETHING_ELSE = r"\b(?:season|part|cour|vol(?:ume)?)\.?$", Insensitive;
     /// A standalone episode number. A "." after it is a file extension, never a fraction ("12.5"
-    /// is a recap, not episode 12). "more" is set when an episode title (" - The Hero's Party",
-    /// " - 2 Heroes") or a language tag ("VOSTFR") follows the number.
+    /// is a recap, not episode 12). "after_more" is set when an episode title (" - The Hero's
+    /// Party", " - 2 Heroes") or a language tag ("VOSTFR") follows the number.
     EPISODE_NUMBER = concat!(
         r"(?P<pre>\s*-\s*|\s+)(?:EP?|#)?(?P<num>[0-9０-９]{1,4})(?:\s+(?:END|FINAL|REPACK[0-9０-９]*|PROPER[0-9０-９]*))?",
-        r"(?:\s*\(|\s*\[|\s*\.(?![0-9０-９])|\s*$|(?P<more>(?=\s+-\s+(?:[^0-9０-９\s]|[0-9０-９]+\s+[^\W0-9０-９_])|\s+(?:VOSTFR|VOSTA|VOSTEN|VF|RAW|ENG|x26[45])\b)))",
+        r"(?:\s*\(|\s*\[|\s*\.(?P<after>[^0-9０-９]|$)|\s*$|(?P<after_more>\s+-\s+(?:[^0-9０-９\s]|[0-9０-９]+\s+[^\W0-9０-９_])|\s+(?:VOSTFR|VOSTA|VOSTEN|VF|RAW|ENG|x26[45])\b))",
     ), Insensitive;
     VIDEO_EXTENSION = r"\.(?:mkv|mp4|avi|webm|mov|m4v|ts)$", Insensitive;
     AUDIO_CHANNELS = r"\b(?:DDP?|EAC-?3|AC3|AAC|FLAC|OPUS|DTS(?:-HD)?|TrueHD|PCM|DD\+?|Dolby|Atmos)?\s*(?:[1-7]\.[0-2]|2\.0|5\.1|7\.1)\b", Insensitive;
@@ -244,14 +244,14 @@ regexes! {
     BATCH_REGEX = r"\b(?:batch|complete\s+series|complete\s+season)\b|[\[(]\s*collection\s*[\])]", Insensitive;
     BATCH_WORDS = r"[\[(]?\s*\b(?:batch|complete(?:\s+(?:series|season))?)\b\s*[\])]?|[\[(]\s*collection\s*[\])]", Insensitive;
     /// A file's name, or the CRC of one: what a single file is posted under, and a batch is not.
-    SINGLE_FILE = r"\.(?:mkv|mp4|avi|webm|mov|m4v|ts)$|[\[(](?=[0-9０-９]*[A-Fa-f])[0-9A-Fa-f]{8}[\])]", Insensitive;
+    SINGLE_FILE = r"\.(?:mkv|mp4|avi|webm|mov|m4v|ts)$|[\[(]([0-9A-Fa-f]{8})[\])]", Insensitive;
     OTHER_FORMAT = r"\b(?:movie|film|gekijouban|ova|oav|oads?|ona|specials?|recaps?)\b", Insensitive;
     SEASON_MARKERS = r"\bS[0-9０-９]{1,2}\b|\bseason\s*[0-9０-９]+\b|\b[0-9０-９]+(?:st|nd|rd|th)\s+season\b", Insensitive;
     STAGE = r"([0-9０-９]+)\s*(?:st|nd|rd|th)?\s*(?:[-&]\s*[0-9０-９]+\s*(?:st|nd|rd|th)?\s*)?stage", Sensitive;
     DIGITS = r"[0-9０-９]+", Sensitive;
     PART = r"part\s*([0-9０-９]+)", Sensitive;
     SEASON_NUMBER = r"season\s*([0-9０-９]+)", Sensitive;
-    EPISODE_TOKEN = r"\bS[0-9０-９]{1,2}\s*[-_.]?\s*E[0-9０-９]{1,4}(?:v[0-9０-９]+)?\b|\s-\s*[0-9０-９]{1,4}(?:v[0-9０-９]+)?(?=[\s\[(.]|$)", Insensitive;
+    EPISODE_TOKEN = r"\bS[0-9０-９]{1,2}\s*[-_.]?\s*E[0-9０-９]{1,4}(?:v[0-9０-９]+)?\b|\s-\s*[0-9０-９]{1,4}(?:v[0-9０-９]+)?(?P<after>[\s\[(.]|$)", Insensitive;
     SEASON_TAG = r"\bS([0-9０-９]{1,2})\s*[-_.]?\s*E[0-9０-９]{1,4}(?:v[0-9０-９]+)?\b", Insensitive;
     TRAILING_ROMAN = r"\s(ii|iii|iv|v|vi)\s*$", Insensitive;
     LEADING_GROUP = r"^\s*\[[^\]]*\]\s*", Sensitive;
@@ -275,13 +275,13 @@ static RANGE_REGEXES: LazyLock<[Regex; 7]> = LazyLock::new(|| {
         ),
         (r"\b([0-9０-９]{1,4})\s*~\s*([0-9０-９]{1,4})\b", Case::Sensitive),
         (
-            r"(?:^|\s)EP?([0-9０-９]{1,4})-(?:EP?)?([0-9０-９]{1,4})(?=$|\s)",
+            r"(?:^|\s)EP?([0-9０-９]{1,4})-(?:EP?)?([0-9０-９]{1,4})(?P<after>$|\s)",
             Case::Insensitive,
         ),
-        (r"(?:^|\s)([0-9０-９]{2,4})-([0-9０-９]{2,4})(?=$|\s)", Case::Sensitive),
-        (r"\s-\s+([0-9０-９]{1,4})-([0-9０-９]{1,4})(?=$|\s)", Case::Sensitive),
+        (r"(?:^|\s)([0-9０-９]{2,4})-([0-9０-９]{2,4})(?P<after>$|\s)", Case::Sensitive),
+        (r"\s-\s+([0-9０-９]{1,4})-([0-9０-９]{1,4})(?P<after>$|\s)", Case::Sensitive),
         (
-            r"\s-\s+([0-9０-９]{1,4})\s*[+&]\s*([0-9０-９]{1,4})(?=$|[\s\[(])",
+            r"\s-\s+([0-9０-９]{1,4})\s*[+&]\s*([0-9０-９]{1,4})(?P<after>$|[\s\[(])",
             Case::Sensitive,
         ),
     ]
@@ -807,7 +807,7 @@ fn first_number(segment: &str) -> usize {
 fn is_episode_number(before: &str, found: &Match<'_>) -> bool {
     let whole = found.as_str();
     // An episode title or a language tag may follow the number only when " - " sets it apart.
-    if found.name("more").is_some() && !found.name("pre").unwrap_or_default().contains('-') {
+    if found.name("after_more").is_some() && !found.name("pre").unwrap_or_default().contains('-') {
         return false;
     }
     let prefixed = whole.trim_matches([' ', '-', '_']).starts_with(['E', '#']);
@@ -1015,7 +1015,12 @@ fn first_of_pair(raw_title: &str, (index, found, _): &RangeMatch<'_>) -> String 
 /// Whether the title is one file's: a special or a movie when it carries no episode number, never
 /// a whole season.
 pub fn is_single_file(raw_title: &str) -> bool {
-    SINGLE_FILE.is_match(raw_title.trim())
+    SINGLE_FILE.find_iter(raw_title.trim()).any(|found| {
+        // Eight digits in brackets are a date.
+        found
+            .group(1)
+            .is_none_or(|crc| crc.contains(|c: char| c.is_ascii_alphabetic()))
+    })
 }
 
 /// The words of a normalized name that tell it apart: no digits and no filler words.

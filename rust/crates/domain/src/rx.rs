@@ -1,8 +1,11 @@
 //! Regular expressions over release titles.
 //!
-//! A pattern without look-around is compiled by `regex-automata`; one with look-around by
-//! `fancy-regex`, which runs it on its backtracking matcher. Character classes, word boundaries
-//! and case-insensitive matching use the crates' Unicode rules.
+//! Patterns are compiled by `regex-automata`. Character classes, word boundaries and
+//! case-insensitive matching use its Unicode rules.
+//!
+//! There is no look-around. What has to follow a match without being part of it goes in a last
+//! group whose name starts with "after": the match ends where that group starts, and the next
+//! search goes on from there.
 //!
 //! Patterns written in the code spell digits as `[0-9０-９]`, the ASCII and full-width digits
 //! titles are numbered with. `\d` would take every script's digits, which makes each pattern that
@@ -11,15 +14,14 @@
 //! Offsets are byte offsets into the searched text.
 
 use std::borrow::Cow;
+use std::sync::{Mutex, PoisonError};
 
-use fancy_regex::RegexBuilder;
-use regex_automata::MatchKind;
 use regex_automata::meta;
 use regex_automata::util::captures::Captures as Groups;
+use regex_automata::util::iter::Searcher;
 use regex_automata::util::prefilter::Prefilter;
 use regex_automata::util::syntax;
-
-pub use fancy_regex::Error;
+use regex_automata::{Input, MatchKind, PatternID};
 
 /// Whether letters match regardless of case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,54 +59,85 @@ macro_rules! regexes {
 pub(crate) use regexes;
 
 /// A compiled pattern.
-///
-/// A search that fails (the backtracking limit of a pattern with look-around) finds nothing.
 #[derive(Debug)]
 pub struct Regex {
     /// None for a pattern written in the code that does not compile: it matches nothing.
     program: Option<Program>,
 }
 
+/// A pattern and the scratch space its searches run in. The engine's own pool would keep one per
+/// thread; a search takes microseconds, so all threads take turns with one.
 #[derive(Debug)]
-enum Program {
-    Plain(meta::Regex),
-    LookAround(fancy_regex::Regex),
+struct Program {
+    regex: meta::Regex,
+    /// The groups that hold what follows a match.
+    after: Box<[usize]>,
+    scratch: Mutex<Option<Box<meta::Cache>>>,
+}
+
+impl Program {
+    fn new(regex: meta::Regex) -> Self {
+        let after = regex
+            .group_info()
+            .pattern_names(PatternID::ZERO)
+            .enumerate()
+            .filter(|(_, name)| name.is_some_and(|name| name.starts_with("after")))
+            .map(|(index, _)| index)
+            .collect();
+        Self {
+            regex,
+            after,
+            scratch: Mutex::new(None),
+        }
+    }
+
+    fn with_scratch<R>(&self, search: impl FnOnce(&mut meta::Cache) -> R) -> R {
+        let mut scratch = self.scratch.lock().unwrap_or_else(PoisonError::into_inner);
+        search(scratch.get_or_insert_with(|| Box::new(self.regex.create_cache())))
+    }
+
+    fn is_match(&self, text: &str) -> bool {
+        let input = Input::new(text).earliest(true);
+        self.with_scratch(|scratch| self.regex.search_half_with(scratch, &input))
+            .is_some()
+    }
+
+    /// Finds the first match in the input, with its groups, and returns where it is.
+    fn search(&self, input: &Input<'_>, groups: &mut Groups) -> Option<regex_automata::Match> {
+        self.with_scratch(|scratch| self.regex.search_captures_with(scratch, input, groups));
+        let whole = groups.get_match()?;
+        let after = self.after.iter().find_map(|&index| groups.get_group(index));
+        let end = after.map_or(whole.end(), |after| after.start);
+        Some(regex_automata::Match::new(
+            whole.pattern(),
+            whole.start()..end,
+        ))
+    }
 }
 
 impl Regex {
-    /// A pattern compiled to search with as little memory as possible. Each thread that searches
-    /// keeps its own scratch space per pattern, so a lazily built automaton would be kept once
-    /// per thread; without one a search runs slower, and the reverse automaton it would search
-    /// backwards with is not built either.
-    pub fn new(pattern: &str, case: Case) -> Result<Self, Error> {
+    /// A pattern compiled to search with as little memory as possible: without a lazily built
+    /// automaton a search runs slower, and the reverse automaton it would search backwards with
+    /// is not built either.
+    pub fn new(pattern: &str, case: Case) -> Result<Self, Box<meta::BuildError>> {
         Self::build(pattern, case, None)
     }
 
-    fn build(pattern: &str, case: Case, starts: Option<Prefilter>) -> Result<Self, Error> {
-        let insensitive = case == Case::Insensitive;
-        // One grammar decides what is a pattern, whichever engine then runs it.
-        fancy_regex::Expr::parse_tree(pattern)?;
+    fn build(
+        pattern: &str,
+        case: Case,
+        starts: Option<Prefilter>,
+    ) -> Result<Self, Box<meta::BuildError>> {
         let mut config = meta::Config::new().hybrid(false).dfa(false).onepass(false);
         if starts.is_some() {
             config = config.prefilter(starts);
         }
-        let plain = meta::Regex::builder()
+        let regex = meta::Regex::builder()
             .configure(config)
-            .syntax(syntax::Config::new().case_insensitive(insensitive))
-            .build(pattern);
-        if let Ok(plain) = plain {
-            return Ok(Self {
-                program: Some(Program::Plain(plain)),
-            });
-        }
-        let program = RegexBuilder::new(pattern)
-            .case_insensitive(insensitive)
-            // Skips to where a match can start instead of trying every position.
-            .seek(true)
-            .delegate_dfa_size_limit(0)
-            .build()?;
+            .syntax(syntax::Config::new().case_insensitive(case == Case::Insensitive))
+            .build(pattern)?;
         Ok(Self {
-            program: Some(Program::LookAround(program)),
+            program: Some(Program::new(regex)),
         })
     }
 
@@ -129,45 +162,29 @@ impl Regex {
     }
 
     pub fn is_match(&self, text: &str) -> bool {
-        match &self.program {
-            None => false,
-            Some(Program::Plain(program)) => program.is_match(text),
-            Some(Program::LookAround(program)) => program.is_match(text).unwrap_or(false),
-        }
+        self.program
+            .as_ref()
+            .is_some_and(|program| program.is_match(text))
     }
 
     /// The first match.
     pub fn find<'h>(&self, text: &'h str) -> Option<Match<'h>> {
-        match self.program.as_ref()? {
-            Program::Plain(program) => {
-                let mut groups = program.create_captures();
-                program.captures(text, &mut groups);
-                Match::plain(text, groups)
-            }
-            Program::LookAround(program) => {
-                Match::look_around(program.captures(text).ok().flatten()?)
-            }
-        }
+        let program = self.program.as_ref()?;
+        let mut groups = program.regex.create_captures();
+        let found = program.search(&Input::new(text), &mut groups)?;
+        Some(Match::new(text, groups, found))
     }
 
     /// The matches from left to right.
-    pub fn find_iter<'r, 'h: 'r>(
-        &'r self,
-        text: &'h str,
-    ) -> Box<dyn Iterator<Item = Match<'h>> + 'r> {
-        match &self.program {
-            None => Box::new(std::iter::empty()),
-            Some(Program::Plain(program)) => Box::new(
-                program
-                    .captures_iter(text)
-                    .map_while(move |groups| Match::plain(text, groups)),
-            ),
-            Some(Program::LookAround(program)) => Box::new(
-                program
-                    .captures_iter(text)
-                    .map_while(|captures| Match::look_around(captures.ok()?)),
-            ),
-        }
+    pub fn find_iter<'r, 'h: 'r>(&'r self, text: &'h str) -> impl Iterator<Item = Match<'h>> + 'r {
+        self.program.iter().flat_map(move |program| {
+            let mut searcher = Searcher::new(Input::new(text));
+            let mut groups = program.regex.create_captures();
+            std::iter::from_fn(move || {
+                let found = searcher.advance(|input| Ok(program.search(input, &mut groups)))?;
+                Some(Match::new(text, groups.clone(), found))
+            })
+        })
     }
 
     /// Every match replaced by `template`, in which `$1` and `${name}` insert a group (nothing for
@@ -213,42 +230,25 @@ impl Regex {
 /// One match and its groups.
 #[derive(Debug)]
 pub struct Match<'h> {
-    captures: Found<'h>,
+    text: &'h str,
+    groups: Groups,
     start: usize,
     end: usize,
 }
 
-#[derive(Debug)]
-enum Found<'h> {
-    Plain { text: &'h str, groups: Groups },
-    LookAround(fancy_regex::Captures<'h, str>),
-}
-
 impl<'h> Match<'h> {
-    fn plain(text: &'h str, groups: Groups) -> Option<Self> {
-        let whole = groups.get_group(0)?;
-        Some(Self {
-            start: whole.start,
-            end: whole.end,
-            captures: Found::Plain { text, groups },
-        })
-    }
-
-    fn look_around(captures: fancy_regex::Captures<'h, str>) -> Option<Self> {
-        let whole = captures.get(0)?;
-        let (start, end) = (whole.start(), whole.end());
-        Some(Self {
-            captures: Found::LookAround(captures),
-            start,
-            end,
-        })
+    fn new(text: &'h str, groups: Groups, found: regex_automata::Match) -> Self {
+        Self {
+            text,
+            groups,
+            start: found.start(),
+            end: found.end(),
+        }
     }
 
     fn expand(&self, template: &str, out: &mut String) {
-        match &self.captures {
-            Found::Plain { text, groups } => groups.interpolate_string_into(text, template, out),
-            Found::LookAround(captures) => captures.expand(template, out),
-        }
+        self.groups
+            .interpolate_string_into(self.text, template, out);
     }
 
     pub fn start(&self) -> usize {
@@ -260,53 +260,36 @@ impl<'h> Match<'h> {
     }
 
     pub fn as_str(&self) -> &'h str {
-        self.group(0).unwrap_or_default()
+        &self.text[self.start..self.end]
     }
 
     /// A group by number; None when it did not take part in the match.
     pub fn group(&self, index: usize) -> Option<&'h str> {
-        match &self.captures {
-            Found::Plain { text, groups } => groups.get_group(index).map(|span| &text[span]),
-            Found::LookAround(captures) => captures.get(index).map(|group| group.as_str()),
-        }
+        self.groups.get_group(index).map(|span| &self.text[span])
     }
 
     /// The first numbered group that took part in the match.
     pub fn first_group(&self) -> Option<&'h str> {
-        match &self.captures {
-            Found::Plain { text, groups } => groups
-                .iter()
-                .skip(1)
-                .flatten()
-                .next()
-                .map(|span| &text[span]),
-            Found::LookAround(captures) => captures
-                .iter()
-                .skip(1)
-                .flatten()
-                .next()
-                .map(|group| group.as_str()),
-        }
+        self.groups
+            .iter()
+            .skip(1)
+            .flatten()
+            .next()
+            .map(|span| &self.text[span])
     }
 
     /// A group by name.
     pub fn name(&self, name: &str) -> Option<&'h str> {
-        match &self.captures {
-            Found::Plain { text, groups } => groups.get_group_by_name(name).map(|span| &text[span]),
-            Found::LookAround(captures) => captures.name(name).map(|group| group.as_str()),
-        }
+        self.groups
+            .get_group_by_name(name)
+            .map(|span| &self.text[span])
     }
 
     /// The start and end of a group, or None when it did not take part in the match.
     pub fn span(&self, index: usize) -> Option<(usize, usize)> {
-        match &self.captures {
-            Found::Plain { groups, .. } => {
-                groups.get_group(index).map(|span| (span.start, span.end))
-            }
-            Found::LookAround(captures) => captures
-                .get(index)
-                .map(|group| (group.start(), group.end())),
-        }
+        self.groups
+            .get_group(index)
+            .map(|span| (span.start, span.end))
     }
 }
 
@@ -331,17 +314,19 @@ mod tests {
     }
 
     #[test]
-    fn look_around_and_named_groups_find_their_text() {
-        let found = regex(r"(?<![a-z\d])(?P<n>\d+)(?!\d)")
-            .find("ab12 345")
-            .unwrap();
-        assert_eq!(found.name("n"), Some("345"));
-        assert_eq!(found.span(1), Some((5, 8)));
+    fn a_match_ends_before_what_follows_it() {
+        let numbers = regex(r"(?:^|\s)(?P<n>\d+)(?P<after>\s|$)");
+        let found: Vec<_> = numbers.find_iter("12 345 6x 7").collect();
+        let texts: Vec<_> = found.iter().map(Match::as_str).collect();
+        assert_eq!(texts, ["12", " 345", " 7"]);
+        assert_eq!(found[1].name("n"), Some("345"));
+        assert_eq!(found[1].span(1), Some((3, 6)));
+        assert_eq!(numbers.replace_all("12 345 6x", "-"), "-- 6x");
     }
 
     #[test]
     fn invalid_patterns_do_not_compile() {
-        for pattern in ["a**", "(a", "a)", "[z-a]", r"(?<=a+)b"] {
+        for pattern in ["(a", "a)", "[z-a]", r"a(?=b)"] {
             assert!(Regex::new(pattern, Case::Sensitive).is_err(), "{pattern}");
         }
     }
