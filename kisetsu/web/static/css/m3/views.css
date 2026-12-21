@@ -127,8 +127,9 @@
 .show-poster { position: relative; z-index: 1; flex: none; align-self: flex-start; width: 9rem; margin-top: -6rem; overflow: hidden; border-radius: var(--large-increased); }
 .show-banner:not(:has(.sharp)) + .show-body .show-poster { margin-top: -4rem; }
 .show-head { flex: 1; min-width: 0; padding-bottom: .5rem; }
-.show-head-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; & .grow { flex: 1 1 18rem; } & p { font: var(--title-medium); font-weight: 500; } }
+.show-head-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; & .grow { flex: 1 1 18rem; } & .grow .row { align-items: flex-start; gap: .25rem; } & p { font: var(--title-medium); font-weight: 500; } }
 .show-title { font: var(--headline-medium); overflow-wrap: anywhere; }
+.show-head .ext { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 1.25rem; color: var(--on-surface-variant); transition: var(--morph), var(--tone); & .icon { width: 1.25rem; height: 1.25rem; } &:hover { background: color-mix(in srgb, var(--on-surface-variant) 8%, transparent); } &:active { border-radius: var(--small); } }
 .show-delete.btn { --box: transparent; --on: var(--error); }
 .show-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; margin-top: .75rem; color: var(--on-surface-variant); & b { font-weight: 600; color: var(--on-surface); } & .pill { font: var(--label-large); } & .pill-ok { color: var(--on-surface); }
   & .feed-fact { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; & .icon { width: 1.125rem; height: 1.125rem; } }
@@ -139,6 +140,7 @@
   .show-top { grid-column: 1 / -1; flex-direction: row; align-items: flex-end; gap: 1.5rem; }
   .show-poster { width: 13.5rem; margin-top: -8rem; }
   .show-title { font: var(--display-small); }
+  .show-head .ext { margin-top: .125rem; }
 }
 @media (max-width: 599px) { .show-body { padding-inline: 1rem; } .show-delete.btn:first-child { margin-left: -1rem; } .show-poster { width: 7.5rem; margin-top: -5rem; } }
 

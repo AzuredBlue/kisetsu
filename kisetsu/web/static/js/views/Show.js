@@ -71,14 +71,15 @@ function Header({ page, now, profile }) {
   return html`<div class="show-head">
     <div class="show-head-top">
       <div class="grow">
-        <h2 class="show-title clamp-2" title=${page.title}>${page.title}</h2>
+        <div class="row">
+          <h2 class="show-title clamp-2" title=${page.title}>${page.title}</h2>
+          <a href=${`https://anilist.co/anime/${page.anilist_id}`} target="_blank" rel="noopener noreferrer" class="ext" title="Open on AniList" aria-label="Open on AniList"><${Icon} name="link" /></a>
+        </div>
         ${subtitle ? html`<p class="muted truncate" style="margin-top:.25rem">${subtitle}</p>` : null}
       </div>
       <div class="row">
         ${page.status !== 'completed' ? html`<button type="button" class="btn sm" onClick=${() => togglePause(page)} title=${page.paused ? 'Resume downloads for this show' : 'Pause downloads for this show'}><${Icon} name=${page.paused ? 'play' : 'pause'} small />${page.paused ? 'Resume' : 'Pause'}</button>` : null}
-        <button type="button" class="btn sm show-delete" onClick=${async () => { if (await deleteShow(page)) go(leaveTarget()); }} title="Delete show"><${Icon} name="trash" small />Delete</button>
-        <a href=${`https://anilist.co/anime/${page.anilist_id}`} target="_blank" rel="noopener noreferrer" class="btn plain icon-only" title="Open on AniList" aria-label="Open on AniList"><${Icon} name="link" /></a>
-      </div>
+        <button type="button" class="btn sm show-delete" onClick=${async () => { if (await deleteShow(page)) go(leaveTarget()); }} title="Delete show"><${Icon} name="trash" small />Delete</button>      </div>
     </div>
     <div class="show-facts">
       <span class=${`pill ${{ working: 'pill-ok', testing: 'pill-info', waiting: 'pill-info', upcoming: 'pill-info', paused: 'pill-idle', completed: 'pill-done' }[page.status]}`}>${page.status_label}</span>
