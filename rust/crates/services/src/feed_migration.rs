@@ -22,7 +22,6 @@ pub struct Source {
     revision: String,
     uploader: Option<String>,
     rule: Rule,
-    fixed: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -30,9 +29,6 @@ pub struct Source {
 pub struct Plan {
     profile: profiles::Profile,
     sources: Vec<Source>,
-    shows: usize,
-    listings: i64,
-    duplicates: i64,
     target: String,
 }
 
@@ -166,16 +162,10 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let fixed = shows
-            .iter()
-            .filter(|s| s.feed_is_fixed() && s.feed_id == feed.id)
-            .map(|s| s.title(&ctx.settings.title_language))
-            .collect();
         sources.push(Source {
             name: feed.name.clone(),
             revision: format!("{:016x}", REVISIONS.hash_one(&feed.url)),
             uploader: filter.uploader,
-            fixed,
             rule: Rule {
                 feed: id,
                 trusted: filter.trusted,
@@ -205,19 +195,11 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
     if conn.prepare("SELECT 1 FROM feed_items GROUP BY guid HAVING count(DISTINCT info_hash)>1 OR (count(info_hash)<count(*) AND count(DISTINCT title)>1)")?.exists([])? {
         return Err(invalid("Two different releases share a listing ID. The feeds cannot be combined safely."));
     }
-    let (listings, duplicates) = conn.query_row(
-        "SELECT count(DISTINCT guid),count(*)-count(DISTINCT guid) FROM feed_items",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
     let (target, address) = destination.ok_or_else(|| invalid("No feeds to combine."))?;
     Ok((
         Plan {
             profile,
             sources,
-            shows: shows.len(),
-            listings,
-            duplicates,
             target,
         },
         address,
@@ -400,7 +382,6 @@ mod tests {
         assert_eq!(feeds::ranked(&ctx).unwrap().len(), 2);
         assert!(offer(&ctx).unwrap().is_some());
         let req = request(&ctx);
-        assert_eq!((req.plan.listings, req.plan.duplicates), (2, 1));
         assert_eq!(req.groups[0], "Team, TeamRaws, OldTeam");
         let archive = apply(&mut ctx, req).unwrap();
         assert!(offer(&ctx).unwrap().is_none());
@@ -429,7 +410,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let staged = backup::unpack(Path::new(&archive), scratch.path()).unwrap();
         backup::restore(&mut ctx, &staged, "").unwrap();
-        assert_eq!(review(&ctx).unwrap().duplicates, 1);
+        assert!(offer(&ctx).unwrap().is_some());
     }
 
     #[test]
