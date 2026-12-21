@@ -552,6 +552,26 @@ pub fn save(ctx: &mut Context<'_>, p: Profile) -> Result<i64> {
             .iter()
             .find(|other| other.id == p.id)
             .ok_or_else(|| Error::Invalid("Profile no longer exists.".into()))?;
+        // A pinned show may have no release lock yet. Keep its feed reachable
+        // just as we do when assigning a different profile.
+        if !p.rules.iter().any(|rule| rule.feed == 0) {
+            for show in Show::select(
+                ctx.conn,
+                "WHERE feed_id IS NOT NULL AND id IN (SELECT show_id FROM show_profiles WHERE profile_id=?)",
+                [p.id],
+            )? {
+                if show.feed_is_fixed()
+                    && show
+                        .feed_id
+                        .is_some_and(|id| old.allows(id) && !p.allows(id))
+                {
+                    return Err(Error::Invalid(format!(
+                        "Keep a rule for the feed used by '{}' or unlock the show first.",
+                        show.title(&ctx.settings.title_language)
+                    )));
+                }
+            }
+        }
         let locks: Vec<(i64, u8)> = ctx
             .conn
             .prepare(
@@ -560,17 +580,21 @@ pub fn save(ctx: &mut Context<'_>, p: Profile) -> Result<i64> {
             )?
             .query_map([p.id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?;
+        let mut moves = Vec::new();
         for (show, index) in locks {
             let i = usize::from(index);
             let Some(now_at) = rule_after_edit(&old.rules, &p.rules, i) else {
                 return Err(Error::Invalid("A show is locked to a rule you changed. Duplicate the profile or unlock that show first.".into()));
             };
             if now_at != i {
-                ctx.conn.execute(
-                    "UPDATE release_locks SET rule_index=? WHERE show_id=?",
-                    (i64::try_from(now_at).unwrap_or_default(), show),
-                )?;
+                moves.push((show, now_at));
             }
+        }
+        for (show, now_at) in moves {
+            ctx.conn.execute(
+                "UPDATE release_locks SET rule_index=? WHERE show_id=?",
+                (i64::try_from(now_at).unwrap_or_default(), show),
+            )?;
         }
         ctx.conn.execute(
             "UPDATE profiles SET name=?,resolution=?,rules=? WHERE id=?",
@@ -821,6 +845,14 @@ mod tests {
         assert_eq!(apply_all(&mut ctx, id).unwrap(), (0, 1));
         assert!(apply_all(&mut ctx, 0).is_err());
         assert!(set_default(&mut ctx, 0).is_err());
+
+        let mut profile = existing(&ctx, id).unwrap();
+        profile.rules.push(rule(feeds::feed_id(&b), 0));
+        save(&mut ctx, profile.clone()).unwrap();
+        assign(&mut ctx, &original, id).unwrap();
+        profile.rules.pop();
+        assert!(save(&mut ctx, profile).is_err());
+        assert!(existing(&ctx, id).unwrap().allows(feeds::feed_id(&b)));
     }
 
     #[test]
@@ -892,6 +924,28 @@ mod tests {
         feeds::remember_rule(&ctx, &show, feed.id, 1).unwrap();
         let locked = |ctx: &Context<'_>, show: &Show| feeds::locked_rule(ctx, show, &feed).unwrap();
 
+        let mut second =
+            shows::apply_anilist(&mut ctx, &[anilist_show(1, "One"), anilist_show(2, "Two")])
+                .unwrap()
+                .added
+                .remove(0);
+        assign(&mut ctx, &second, p.id).unwrap();
+        feeds::lock(
+            &mut ctx,
+            &mut second,
+            &feed,
+            feeds::Evidence::Grab,
+            Some("Two"),
+            Some("SubsPlease"),
+        )
+        .unwrap();
+        feeds::remember_rule(&ctx, &second, feed.id, 0).unwrap();
+        let mut invalid = p.clone();
+        invalid.rules.remove(0);
+        assert!(save(&mut ctx, invalid).is_err());
+        assert_eq!(locked(&ctx, &show), Some(1));
+        assert_eq!(locked(&ctx, &second), Some(0));
+
         p.rules.swap(0, 1);
         p.rules.insert(0, named(""));
         save(&mut ctx, p.clone()).unwrap();
@@ -911,7 +965,7 @@ mod tests {
             rules: vec![named("Erai-raws")],
         };
         let other = save(&mut ctx, other).unwrap();
-        assert_eq!(apply_all(&mut ctx, other).unwrap(), (1, 0));
+        assert_eq!(apply_all(&mut ctx, other).unwrap(), (2, 0));
         let show = Show::find(&conn, "WHERE id=?", [show.id]).unwrap().unwrap();
         assert_eq!((locked(&ctx, &show), show.learned_name), (None, None));
     }
