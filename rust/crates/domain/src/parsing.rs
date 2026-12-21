@@ -842,44 +842,77 @@ pub fn calculate_match_score(
             &prepared_here
         }
     };
-    normalized_match_score(&normalize_title(parsed_title), prepared)
+    let (score, alias) = ReleaseName::new(parsed_title).best_score(prepared);
+    (score, alias.cloned())
 }
 
-pub(crate) fn normalized_match_score(
-    norm_parsed: &str,
-    prepared: &[(String, String)],
-) -> (f64, Option<String>) {
-    let tokens: Vec<&str> = norm_parsed
-        .split_whitespace()
-        .filter(|word| !STOPWORDS.contains(word))
-        .collect();
-    if tokens.is_empty() {
-        return (0.0, None);
-    }
-    let named = meaningful_words(norm_parsed);
-    // One short word is compared whole, so it cannot match a longer name that contains it.
-    let short = matches!(tokens.as_slice(), [only] if only.chars().count() < 5);
+/// A release's normalized name, ready to be scored against the names of many shows.
+pub(crate) struct ReleaseName {
+    normalized: String,
+    /// Its `meaningful_words`.
+    named: Vec<String>,
+    /// Whether it has a word that is no stopword.
+    says_something: bool,
+    /// One short word is compared whole, so it cannot match a longer name that contains it.
+    short: bool,
+}
 
-    let mut best_score = 0.0;
-    let mut best_alias = None;
-    for (alias, norm_alias) in prepared {
-        if norm_parsed == norm_alias {
-            return (100.0, Some(alias.clone()));
-        }
-        if named.is_disjoint(&meaningful_words(norm_alias)) {
-            continue;
-        }
-        let score = if short {
-            fuzz::token_sort_ratio(norm_parsed, norm_alias)
-        } else {
-            fuzz::token_set_ratio(norm_parsed, norm_alias)
-        };
-        if score > best_score {
-            best_score = score;
-            best_alias = Some(alias);
+impl ReleaseName {
+    pub(crate) fn new(title: &str) -> Self {
+        let normalized = normalize_title(title);
+        let tokens: Vec<&str> = normalized
+            .split_whitespace()
+            .filter(|word| !STOPWORDS.contains(word))
+            .collect();
+        Self {
+            named: meaningful_words(&normalized)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            says_something: !tokens.is_empty(),
+            short: matches!(tokens.as_slice(), [only] if only.chars().count() < 5),
+            normalized,
         }
     }
-    (best_score, best_alias.cloned())
+
+    /// The best score against the prepared aliases, with the alias that gave it.
+    pub(crate) fn best_score<'p>(
+        &self,
+        prepared: &'p [(String, String)],
+    ) -> (f64, Option<&'p String>) {
+        let mut best = (0.0, None);
+        if !self.says_something {
+            return best;
+        }
+        for (alias, norm_alias) in prepared {
+            if self.normalized == *norm_alias {
+                return (100.0, Some(alias));
+            }
+            if !self.shares_a_word(norm_alias) {
+                continue;
+            }
+            let score = if self.short {
+                fuzz::token_sort_ratio(&self.normalized, norm_alias)
+            } else {
+                fuzz::token_set_ratio(&self.normalized, norm_alias)
+            };
+            if score > best.0 {
+                best = (score, Some(alias));
+            }
+        }
+        best
+    }
+
+    /// Whether one of its `meaningful_words` is one of the alias's too.
+    fn shares_a_word(&self, norm_alias: &str) -> bool {
+        let mut previous = "";
+        norm_alias.split_whitespace().any(|word| {
+            let shared = self.named.iter().any(|named| named == word)
+                && !(is_number(word) && SEASON_WORDS.contains(&previous));
+            previous = word;
+            shared
+        })
+    }
 }
 
 /// The lines a release says it has ("720p" is 720, "4K" is 2160, "1280x720" is 720), or None when
@@ -1269,15 +1302,38 @@ pub fn match_parsed<'a>(
     pattern: Option<&Regex>,
     options: &MatchOptions<'_>,
 ) -> (bool, f64, Cow<'a, str>) {
-    let raw_title = release.raw_title.as_str();
-    let unchanged = || Cow::Borrowed(release.title.as_str());
-    if !is_valid_release(raw_title, options.min_resolution) {
-        return (false, 0.0, unchanged());
-    }
-
     let requirement = (!options.ignore_arc_marker)
         .then(|| alias_arc_requirement(aliases))
         .flatten();
+    let prepared_here;
+    let prepared = match options.prepared_aliases {
+        Some(prepared) => prepared,
+        None => {
+            prepared_here = prepare_aliases(aliases);
+            &prepared_here
+        }
+    };
+    let search = || pattern.and_then(|regex| regex.find(&release.raw_title));
+    match_prepared(release, prepared, requirement.as_deref(), search, options)
+}
+
+/// `match_parsed` with what it reads off the aliases at hand: their prepared forms and the arc
+/// marker to insist on. `search` looks for the show's pattern in the raw title.
+pub(crate) fn match_prepared<'a>(
+    release: &'a ParsedRelease,
+    prepared: &[(String, String)],
+    requirement: Option<&str>,
+    search: impl FnOnce() -> Option<Match<'a>>,
+    options: &MatchOptions<'_>,
+) -> (bool, f64, Cow<'a, str>) {
+    let raw_title = release.raw_title.as_str();
+    let unchanged = || Cow::Borrowed(release.title.as_str());
+    if release.batch
+        || release_resolution(raw_title).is_some_and(|lines| lines < options.min_resolution)
+    {
+        return (false, 0.0, unchanged());
+    }
+
     if requirement.is_some_and(|requirement| {
         let arc = release_arc_qualifier(raw_title);
         // Some first cours also have an official season-only alias. Require
@@ -1287,19 +1343,16 @@ pub fn match_parsed<'a>(
             && let Some(season) = release.season
         {
             let name = normalize_title(&format!("{} season {season}", release.title));
-            if aliases
-                .iter()
-                .any(|alias| normalize_alias(alias.as_ref()) == name)
-            {
+            if prepared.iter().any(|(_, alias)| *alias == name) {
                 return false;
             }
         }
-        !arc_is_compatible(&requirement, arc.as_deref())
+        !arc_is_compatible(requirement, arc.as_deref())
     }) {
         return (false, 0.0, unchanged());
     }
 
-    if let Some(found) = pattern.and_then(|regex| regex.find(raw_title)) {
+    if let Some(found) = search() {
         let token = found.first_group().unwrap_or_else(|| found.as_str()).trim();
         let name = if token.is_empty() {
             release.title.as_str()
@@ -1313,7 +1366,7 @@ pub fn match_parsed<'a>(
     if !options.allow_fuzzy {
         return (false, 0.0, unchanged());
     }
-    let (score, _) = calculate_match_score(&release.title, aliases, options.prepared_aliases);
+    let (score, _) = ReleaseName::new(&release.title).best_score(prepared);
     let is_match = score >= options.threshold;
     let name = if is_match {
         season_kept_in_name(raw_title, &release.title).map_or_else(unchanged, Cow::Owned)

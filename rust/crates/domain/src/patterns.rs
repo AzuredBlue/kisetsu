@@ -227,6 +227,35 @@ pub fn build_regex_pattern(aliases: &[impl AsRef<str>], matched_title: Option<&s
         return build_release_name_pattern(matched_title);
     }
 
+    let spellings = alias_spellings(aliases);
+    if spellings.is_empty() {
+        return ".*".to_owned();
+    }
+
+    // A variant ending in a season number ("Foo 3", "Foo S03", "Foo II") must not match a longer
+    // one ("Foo 30", "Foo III"). A lookahead rather than \b, so "Foo S03E01" still matches; it is
+    // appended after escaping so it stays a regex. A name never starts inside another word, and a
+    // short one ("SBR") never ends inside one either.
+    let mut tokens: Vec<String> = Vec::new();
+    for alias in &spellings {
+        let token = format!(
+            "({}){}",
+            sanitize_regex_token(alias),
+            match name_end_guard(alias) {
+                "" => short_end_guard(alias),
+                guard => guard,
+            }
+        );
+        if !tokens.contains(&token) {
+            tokens.push(token);
+        }
+    }
+    format!("{WORD_START}(?:{})", tokens.join("|"))
+}
+
+/// The names `build_regex_pattern` looks for: the aliases in English letters, or all when none is,
+/// each with its season variants.
+fn alias_spellings(aliases: &[impl AsRef<str>]) -> Vec<String> {
     let valid: Vec<&str> = aliases
         .iter()
         .map(|alias| alias.as_ref().trim())
@@ -238,9 +267,6 @@ pub fn build_regex_pattern(aliases: &[impl AsRef<str>], matched_title: Option<&s
         .filter(|alias| alias.chars().any(|c| c.is_ascii_alphanumeric()))
         .collect();
     let target = if latin.is_empty() { valid } else { latin };
-    if target.is_empty() {
-        return ".*".to_owned();
-    }
 
     let mut expanded = Vec::new();
     for alias in target {
@@ -255,25 +281,64 @@ pub fn build_regex_pattern(aliases: &[impl AsRef<str>], matched_title: Option<&s
         }
     }
 
-    // A variant ending in a season number ("Foo 3", "Foo S03", "Foo II") must not match a longer
-    // one ("Foo 30", "Foo III"). A lookahead rather than \b, so "Foo S03E01" still matches; it is
-    // appended after escaping so it stays a regex. A name never starts inside another word, and a
-    // short one ("SBR") never ends inside one either.
-    let mut tokens: Vec<String> = Vec::new();
-    for alias in &expanded {
-        let token = format!(
-            "({}){}",
-            sanitize_regex_token(alias),
-            match name_end_guard(alias) {
-                "" => short_end_guard(alias),
-                guard => guard,
-            }
-        );
-        if !tokens.contains(&token) {
-            tokens.push(token);
+    expanded
+}
+
+/// The text with every character that a case-insensitive pattern takes for an ASCII letter
+/// written as that letter in lowercase.
+pub(crate) fn fold_case(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    text.chars()
+        .map(|c| match c {
+            '\u{17f}' => 's',
+            '\u{212a}' => 'k',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+/// Texts of which a title, in its `fold_case` form, has at least one when the pattern
+/// `build_regex_pattern` makes of the aliases matches it.
+pub(crate) fn alias_texts(aliases: &[impl AsRef<str>]) -> Vec<String> {
+    let mut texts: Vec<String> = alias_spellings(aliases)
+        .iter()
+        .map(|spelling| fixed_text(spelling))
+        .collect();
+    if texts.is_empty() {
+        return vec![String::new()];
+    }
+    // A text that holds another one says nothing more.
+    texts.sort_by_key(String::len);
+    let mut needed: Vec<String> = Vec::new();
+    for text in texts {
+        if !needed.iter().any(|shorter| text.contains(shorter)) {
+            needed.push(text);
         }
     }
-    format!("{WORD_START}(?:{})", tokens.join("|"))
+    needed
+}
+
+/// The text a title has, in its `fold_case` form, when the pattern `build_tolerant_name_pattern`
+/// makes of the name matches it.
+pub(crate) fn learned_text(name: &str) -> String {
+    name.split(|c| is_name_separator(c) || c == '\'')
+        .map(fixed_text)
+        .max_by_key(String::len)
+        .unwrap_or_default()
+}
+
+/// The longest part of a name that its pattern holds as it is: `sanitize_regex_token` makes "0?"
+/// an optional zero, and letters outside ASCII have other forms.
+fn fixed_text(name: &str) -> String {
+    let folded = fold_case(name).replace("(0?)", "\0").replace("0?", "\0");
+    SPACES
+        .replace_all(folded.trim(), " ")
+        .split(|c: char| c != ' ' && !c.is_ascii_graphic())
+        .max_by_key(|part| part.len())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// A show's title as a safe, valid, cross-platform folder name.

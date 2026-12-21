@@ -15,12 +15,12 @@ use std::sync::Arc;
 use sha1_smol::Sha1;
 
 use crate::parsing::{
-    FUZZY_MATCH_THRESHOLD, MatchOptions, ParsedRelease, alias_arc_requirement, is_batch,
-    match_parsed, meaningful_words, normalize_title, normalized_match_score, prepare_aliases,
-    release_arc_qualifier, release_resolution, release_season, season_conflict,
+    FUZZY_MATCH_THRESHOLD, MatchOptions, ParsedRelease, ReleaseName, alias_arc_requirement,
+    match_prepared, meaningful_words, normalize_title, prepare_aliases, release_arc_qualifier,
+    release_resolution, release_season,
 };
-use crate::patterns::show_match_patterns;
-use crate::rx::{Case, Regex};
+use crate::patterns::{alias_texts, fold_case, learned_text, show_match_patterns};
+use crate::rx::{Case, Match, Regex};
 
 /// A name pattern kept with the text it was compiled from.
 ///
@@ -29,25 +29,58 @@ use crate::rx::{Case, Regex};
 pub struct Pattern {
     text: String,
     regex: Option<Arc<Regex>>,
+    /// Texts of which a title has one, in its folded form, when the pattern matches it.
+    needed: Arc<[String]>,
+}
+
+/// A title patterns are tried on, with its `fold_case` form.
+struct Title<'a> {
+    text: &'a str,
+    folded: String,
+}
+
+impl<'a> Title<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            folded: fold_case(text),
+        }
+    }
 }
 
 impl Pattern {
     pub fn new(text: impl Into<String>) -> Self {
-        let text = text.into();
+        Self::needing(text.into(), vec![String::new()])
+    }
+
+    /// A pattern that only matches titles with one of the `needed` texts.
+    fn needing(text: String, needed: Vec<String>) -> Self {
         let regex = Regex::new(&text, Case::Insensitive).ok().map(Arc::new);
-        Self { text, regex }
+        Self {
+            text,
+            regex,
+            needed: needed.into(),
+        }
     }
 
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
-    fn regex(&self) -> Option<&Regex> {
-        self.regex.as_deref()
+    /// The pattern, when the title has a text it needs.
+    fn regex_for(&self, title: &Title<'_>) -> Option<&Regex> {
+        self.regex
+            .as_deref()
+            .filter(|_| self.needed.iter().any(|text| title.folded.contains(text)))
     }
 
-    fn is_match(&self, title: &str) -> bool {
-        self.regex().is_some_and(|regex| regex.is_match(title))
+    fn find<'h>(&self, title: &Title<'h>) -> Option<Match<'h>> {
+        self.regex_for(title)?.find(title.text)
+    }
+
+    fn is_match(&self, title: &Title<'_>) -> bool {
+        self.regex_for(title)
+            .is_some_and(|regex| regex.is_match(title.text))
     }
 }
 
@@ -57,6 +90,10 @@ impl Pattern {
 pub struct Matcher {
     pub aliases: Vec<String>,
     pub prepared: Vec<(String, String)>,
+    /// The seasons the aliases name.
+    pub seasons: Vec<i64>,
+    /// The arc marker the aliases insist on (`alias_arc_requirement`).
+    pub arc: Option<String>,
     pub pattern: Pattern,
     pub learned_pattern: Option<Pattern>,
     /// On a locked feed: only the learned name matches, and the season must agree.
@@ -73,11 +110,22 @@ pub fn build_matcher(
     min_resolution: i64,
 ) -> Matcher {
     let (pattern, learned_pattern) = show_match_patterns(aliases, learned_name);
+    let mut needed = alias_texts(aliases);
+    let learned_pattern = learned_pattern.map(|pattern| {
+        let text = learned_text(learned_name.unwrap_or_default());
+        needed.push(text.clone());
+        Pattern::needing(pattern, vec![text])
+    });
     Matcher {
         aliases: aliases.to_vec(),
         prepared: prepare_aliases(aliases),
-        pattern: Pattern::new(pattern),
-        learned_pattern: learned_pattern.map(Pattern::new),
+        seasons: aliases
+            .iter()
+            .filter_map(|alias| release_season(alias))
+            .collect(),
+        arc: alias_arc_requirement(aliases),
+        pattern: Pattern::needing(pattern, needed),
+        learned_pattern,
         strict: false,
         season_known: false,
         season: None,
@@ -123,16 +171,18 @@ pub fn narrow_to_feed(
 
 /// Whether the release names a season the show's names don't. The feed's own naming (the
 /// learned name) is trusted.
-fn other_season(matcher: &Matcher, release: &ParsedRelease) -> bool {
-    let title = &release.raw_title;
-    if matcher
+fn other_season(matcher: &Matcher, title: &Title<'_>) -> bool {
+    !matcher.seasons.is_empty()
+        && !names_learned(matcher, title)
+        && release_season(title.text).is_some_and(|season| !matcher.seasons.contains(&season))
+}
+
+/// Whether the title has the learned name.
+fn names_learned(matcher: &Matcher, title: &Title<'_>) -> bool {
+    matcher
         .learned_pattern
         .as_ref()
         .is_some_and(|learned| learned.is_match(title))
-    {
-        return false;
-    }
-    season_conflict(title, &matcher.aliases)
 }
 
 /// Whether the title could be one of the show's releases; the arc marker is not enforced.
@@ -143,17 +193,16 @@ pub fn broad_match(matcher: &Matcher, release: &ParsedRelease) -> bool {
 /// Ingest tries every show against one release. Check its quality and normalize its name
 /// once, and only look for a season conflict when the name actually matches.
 fn broad_filter(release: &ParsedRelease) -> impl Fn(&Matcher) -> bool {
-    let batch = is_batch(&release.raw_title);
+    let title = Title::new(&release.raw_title);
     let resolution = LazyCell::new(|| release_resolution(&release.raw_title));
-    let normalized = LazyCell::new(|| normalize_title(&release.title));
+    let name = LazyCell::new(|| ReleaseName::new(&release.title));
     move |matcher| {
-        !batch
+        !release.batch
             && resolution.is_none_or(|lines| lines >= matcher.min_resolution)
             // `is_match` uses more scratch memory when workers share these patterns.
-            && (matcher.pattern.regex().and_then(|regex| regex.find(&release.raw_title)).is_some()
-                || normalized_match_score(&normalized, &matcher.prepared).0
-                    >= FUZZY_MATCH_THRESHOLD)
-            && !other_season(matcher, release)
+            && (matcher.pattern.find(&title).is_some()
+                || name.best_score(&matcher.prepared).0 >= FUZZY_MATCH_THRESHOLD)
+            && !other_season(matcher, &title)
     }
 }
 
@@ -163,33 +212,31 @@ pub fn decide<'a>(
     release: &'a ParsedRelease,
     unmarked_ok: bool,
 ) -> (bool, Cow<'a, str>) {
-    let title = &release.raw_title;
+    let title = Title::new(&release.raw_title);
     // A title in the learned name that carries no arc marker shows that the group does not
     // label this show's cour, so there is nothing to compare with the aliases' marker. A
     // title with a marker of its own is still checked.
-    let unmarked = release_arc_qualifier(title).is_none();
-    let learned_without_marker = unmarked
-        && matcher
-            .learned_pattern
-            .as_ref()
-            .is_some_and(|learned| learned.is_match(title));
+    let requirement = matcher.arc.as_deref().filter(|_| {
+        release_arc_qualifier(title.text).is_some()
+            || !(unmarked_ok || names_learned(matcher, &title))
+    });
     let pattern = if matcher.strict {
-        matcher.learned_pattern.as_ref().and_then(Pattern::regex)
+        matcher.learned_pattern.as_ref()
     } else {
-        matcher.pattern.regex()
+        Some(&matcher.pattern)
     };
     let options = MatchOptions {
-        prepared_aliases: Some(&matcher.prepared),
-        ignore_arc_marker: learned_without_marker || (unmarked_ok && unmarked),
         allow_fuzzy: !matcher.strict,
         min_resolution: matcher.min_resolution,
         ..MatchOptions::default()
     };
-    let (matched, _, name) = match_parsed(release, &matcher.aliases, pattern, &options);
-    if matched && matcher.season_known && release_season(title) != matcher.season {
+    let search = || pattern.and_then(|pattern| pattern.find(&title));
+    let (matched, _, name) =
+        match_prepared(release, &matcher.prepared, requirement, search, &options);
+    if matched && matcher.season_known && release_season(title.text) != matcher.season {
         return (false, name);
     }
-    if matched && !matcher.strict && other_season(matcher, release) {
+    if matched && !matcher.strict && other_season(matcher, &title) {
         return (false, name);
     }
     (matched, name)
@@ -220,7 +267,7 @@ pub fn decide_dated(
         return DatedMatch::Title;
     }
     let on_its_schedule = release.episode.filter(|&raw| raw > 0).is_some_and(|raw| {
-        alias_arc_requirement(&matcher.aliases).is_some()
+        matcher.arc.is_some()
             && release_arc_qualifier(&release.raw_title).is_none()
             && on_schedule(raw)
     });
@@ -321,7 +368,7 @@ pub fn most_plainly_named<'a>(
         let named: Vec<_> = matched
             .iter()
             .copied()
-            .filter(|(_, matcher)| alias_arc_requirement(&matcher.aliases).as_ref() == Some(&arc))
+            .filter(|(_, matcher)| matcher.arc.as_ref() == Some(&arc))
             .collect();
         if !named.is_empty() {
             return closest_names(named, release);
@@ -386,12 +433,7 @@ fn of_the_named_season<'a>(
     };
     let naming: Vec<_> = matched
         .iter()
-        .filter(|(_, matcher)| {
-            matcher
-                .aliases
-                .iter()
-                .any(|alias| release_season(alias) == Some(season))
-        })
+        .filter(|(_, matcher)| matcher.seasons.contains(&season))
         .copied()
         .collect();
     if naming.is_empty() { matched } else { naming }
@@ -455,10 +497,7 @@ mod tests {
     fn names_end_where_their_season_or_word_does() {
         let found = |alias: &str, title: &str| {
             let matcher = build_matcher(&[alias.to_owned()], None, 0);
-            matcher
-                .pattern
-                .regex()
-                .is_some_and(|regex| regex.is_match(title))
+            matcher.pattern.is_match(&Title::new(title))
         };
         assert!(found("Foo 3", "[G] Foo 3 - 01"));
         assert!(found("Foo Season 3", "[G] Foo S03E01"));
