@@ -104,7 +104,6 @@ pub fn edit_feed(
     url: Option<&str>,
 ) -> Result<()> {
     if let Some(url) = url.filter(|url| *url != feed.url) {
-        crate::profiles::protect_feed(ctx, feed_id(feed))?;
         if let Some(clash) = Feed::find(ctx.conn, "WHERE url = ? AND id != ?", (url, feed.id))? {
             return Err(Error::FeedUrlTaken { name: clash.name });
         }
