@@ -4,7 +4,7 @@ import { useResource } from '../store.js';
 import { go, leaveTarget, onLeave, useNow } from '../router.js';
 import { mediumCover, SHOW_POSTER_SIZES } from '../covers.js';
 import { applyShowPalette } from '../theme.js';
-import { feedMatches, feeds as feedsData, settings as settingsData, shows as showsData, showPage } from '../data.js';
+import { feedMatches, feeds as feedsData, profiles as profilesData, settings as settingsData, shows as showsData, showPage } from '../data.js';
 import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
 import { confirmDialog } from '../components/Modal.js';
@@ -19,6 +19,7 @@ import { airSummary, deleteShow, dimmed, doneText, Poster, ProgressBar, StatusTa
 // The values the side form starts from.
 function initialForm(page) {
   return {
+    profile_id: page.profile_id || 0,
     feed_id: page.feed && ['pinned', 'locked'].includes(page.feed.state) ? page.feed.id : 0,
     filename_template: page.filenames?.template || '',
     filename_name: page.filenames?.name || '',
@@ -74,6 +75,7 @@ export function Show({ route }) {
   const id = route.id;
   const page = useResource(showPage(id));
   const matches = useResource(feedMatches(id));
+  const profiles = useResource(profilesData);
   const feedsRes = useResource(feedsData);
   const settings = useResource(settingsData);
   // The grid may already have the poster while the detail request is pending.
@@ -125,6 +127,7 @@ export function Show({ route }) {
     const changed = override || form.changed();
     const body = {};
     let movesFeed = false;
+    if ('profile_id' in changed) body.profile_id = changed.profile_id;
     if ('feed_id' in changed) { body.feed_id = changed.feed_id; movesFeed = true; }
     if (Object.keys(changed).some(k => k.startsWith('filename_'))) {
       const season = form.value('filename_season');
@@ -258,8 +261,14 @@ export function Show({ route }) {
             <button type="button" class="btn sm" onClick=${() => ['filename_name', 'filename_season', 'filename_offset', 'filename_template'].forEach(k => form.set(k, ''))}>Reset to automatic</button>
           ` : sideTab === 'feed' ? html`
             <div>
+              <label for="show-profile" class="field-label">Profile</label>
+              <${Select} id="show-profile" value=${value('profile_id')} onChange=${id => form.set('profile_id',id)} options=${[[0,'Any'], ...(profiles.data || []).map(p=>[p.id,p.name])]} />
+              <p class="field-hint">Changing profiles resets the rule. A picked or locked feed stays selected.</p>
+            </div>
+            <div>
               <label for="show-feed-id" class="field-label">Feed</label>
               <${Select} id="show-feed-id" value=${value('feed_id')} onChange=${(feedId) => form.set('feed_id', feedId)} options=${[[0, 'Auto-discover'], ...feedList.map(f => [f.id, `#${f.priority} ${f.name}`])]} />
+              ${data.release_rule ? html`<p class="field-hint">Locked to rule ${data.release_rule.number}</p>` : null}
               <p class="field-hint">${feedHint(data)}${numbering && numbering.offset > 0 ? ` It numbers the season from episode ${numbering.offset + 1}.` : ''}</p>
               ${data.feed && ['locked', 'pinned'].includes(data.feed.state) ? html`<button type="button" class="btn sm feed-reset" onClick=${rediscover} title="Let Kisetsu find the feed again by itself">${data.feed.state === 'locked' ? 'Unlock and auto-discover…' : 'Reset to auto-discover'}</button>` : null}
             </div>

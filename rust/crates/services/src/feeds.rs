@@ -90,6 +90,8 @@ pub fn add_feed(
     url: &str,
     qbit_path: Option<&str>,
 ) -> Result<Feed> {
+    kisetsu_clients::profile::rules(url)
+        .map_err(|_| Error::Invalid("Check the legacy feed filters.".into()))?;
     if let Some(existing) = Feed::find(ctx.conn, "WHERE url = ?", [url])? {
         return Ok(existing);
     }
@@ -117,9 +119,20 @@ pub fn edit_feed(
     url: Option<&str>,
 ) -> Result<()> {
     if let Some(url) = url.filter(|url| *url != feed.url) {
+        crate::profiles::protect_feed(ctx, feed_id(feed))?;
+        if url.contains(kisetsu_clients::profile::MARK)
+            || feed.url.contains(kisetsu_clients::profile::MARK)
+        {
+            return Err(Error::Invalid("Create a new profile to change release rules. Existing locks and stored items belong to the original profile.".into()));
+        }
         if let Some(clash) = Feed::find(ctx.conn, "WHERE url = ? AND id != ?", (url, feed.id))? {
             return Err(Error::FeedUrlTaken { name: clash.name });
         }
+        // Old listings remain in history, but the new source did not vouch for them.
+        ctx.conn.execute(
+            "UPDATE feed_items SET trusted=0 WHERE feed_id=? AND trusted=1",
+            [feed.id],
+        )?;
         feed.url = url.to_owned();
         feed.failing_since = None;
         feed.last_error = None;
@@ -179,9 +192,10 @@ pub fn import_from_qbit(ctx: &mut Context<'_>) -> Result<Vec<Feed>> {
 
 /// Removes a feed. Shows that were using it go back to discovery; returns how many.
 pub fn forget_feed(ctx: &mut Context<'_>, feed: &Feed) -> Result<usize> {
+    crate::profiles::protect_feed(ctx, feed_id(feed))?;
     let shows = Show::select(ctx.conn, "WHERE feed_id = ? ORDER BY id", [feed.id])?;
     for mut show in shows.iter().cloned() {
-        clear(&mut show);
+        clear(ctx, &mut show)?;
         show.update(ctx.conn)?;
     }
     ctx.conn
@@ -197,12 +211,14 @@ pub fn forget_feed(ctx: &mut Context<'_>, feed: &Feed) -> Result<usize> {
     Ok(shows.len())
 }
 
-fn clear(show: &mut Show) {
+fn clear(ctx: &Context<'_>, show: &mut Show) -> Result<()> {
+    forget_rule(ctx, show)?;
     show.feed_id = None;
     show.feed_state = FeedState::None;
     show.candidate_since = None;
     show.learned_name = None;
     show.learned_group = None;
+    Ok(())
 }
 
 /// Deletes the offsets of the show from the given sources, of one feed or of every feed.
@@ -390,6 +406,7 @@ pub fn pin(ctx: &mut Context<'_>, show: &mut Show, feed: &Feed, release_lock: bo
             show.feed_id,
             &[OffsetSource::Inferred, OffsetSource::Confirmed],
         )?;
+        forget_rule(ctx, show)?;
         show.learned_name = None;
         show.learned_group = None;
     }
@@ -411,7 +428,7 @@ pub fn release(ctx: &mut Context<'_>, show: &mut Show) -> Result<()> {
         None,
         &[OffsetSource::Inferred, OffsetSource::Confirmed],
     )?;
-    clear(show);
+    clear(ctx, show)?;
     show.update(ctx.conn)?;
     ctx.emit(&["shows"]);
     Ok(())
@@ -459,7 +476,7 @@ pub fn unwind_unproven(
         &[OffsetSource::Inferred, OffsetSource::Confirmed],
     )?;
     if locked_here {
-        clear(show);
+        clear(ctx, show)?;
         show.update(ctx.conn)?;
         ctx.emit(&["shows"]);
         return Ok(true);
@@ -504,7 +521,7 @@ pub fn unwind_unreleased(ctx: &mut Context<'_>) -> Result<Vec<Show>> {
         if downloaded.contains(&facts.id) || !premiere_out_of_reach(facts, ctx.now) {
             continue;
         }
-        clear(&mut show);
+        clear(ctx, &mut show)?;
         show.update(ctx.conn)?;
         events::record(
             ctx,
@@ -532,4 +549,84 @@ fn learn(learned: &mut Option<String>, name: Option<&str>) -> bool {
         }
         _ => false,
     }
+}
+
+fn forget_rule(ctx: &Context<'_>, show: &Show) -> Result<()> {
+    ctx.conn
+        .execute("DELETE FROM release_locks WHERE show_id = ?", [show.id])?;
+    Ok(())
+}
+
+pub fn locked_rule(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Option<usize>> {
+    use kisetsu_db::rusqlite::OptionalExtension;
+    if show.feed_id != feed.id {
+        return Ok(None);
+    }
+    Ok(ctx
+        .conn
+        .query_row(
+            "SELECT rule_index FROM release_locks WHERE show_id = ? AND feed_id = ?",
+            (show.id, feed.id),
+            |row| row.get::<_, u8>(0).map(usize::from),
+        )
+        .optional()?)
+}
+
+pub fn check_rule(
+    ctx: &Context<'_>,
+    show: &Show,
+    feed: &Feed,
+    guid: &str,
+    title: &str,
+    hash: Option<&str>,
+) -> Result<Option<usize>> {
+    if let Some(profile) = crate::profiles::for_show(ctx, show.id)? {
+        let trusted = profile.rules.iter().any(|r| r.trusted) && ctx.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM feed_items WHERE feed_id=? AND guid=? AND title=? AND info_hash IS ? AND trusted=1)",
+            (feed.id,guid,title,hash),|row|row.get::<_,bool>(0))?;
+        let rank = profile
+            .rank(ctx, feed_id(feed), title, hash, trusted)?
+            .ok_or_else(|| Error::Invalid("Release does not meet the selected profile.".into()))?;
+        if locked_rule(ctx, show, feed)?.is_some_and(|i| i != rank)
+            || kisetsu_domain::parsing::release_resolution(title).is_some_and(|n| {
+                n < if profile.resolution == 0 {
+                    ctx.settings.min_resolution
+                } else {
+                    profile.resolution
+                }
+            })
+        {
+            return Err(Error::Invalid(
+                "Release does not meet the locked rule or resolution.".into(),
+            ));
+        }
+        return Ok(Some(rank));
+    }
+    let Some(rules) =
+        kisetsu_clients::profile::rules(&feed.url).map_err(|e| Error::Invalid(e.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let rank = kisetsu_clients::profile::rank(guid)
+        .filter(|&i| rules.get(i).is_some_and(|rule| rule.matches(title)))
+        .ok_or_else(|| Error::Invalid("Unverified source for this release".into()))?;
+    if locked_rule(ctx, show, feed)?.is_some_and(|i| i != rank) {
+        return Err(Error::Invalid(
+            "This show is locked to another release rule".into(),
+        ));
+    }
+    Ok(Some(rank))
+}
+
+pub fn remember_rule(
+    ctx: &Context<'_>,
+    show: &Show,
+    feed_id: Option<i64>,
+    rank: usize,
+) -> Result<()> {
+    ctx.conn.execute(
+        "INSERT OR REPLACE INTO release_locks(show_id, feed_id, rule_index) VALUES (?, ?, ?)",
+        (show.id, feed_id, i64::try_from(rank).unwrap_or(-1)),
+    )?;
+    Ok(())
 }

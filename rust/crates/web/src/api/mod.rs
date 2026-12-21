@@ -4,6 +4,7 @@ mod add;
 mod autostart;
 mod backup;
 mod feeds;
+mod profiles;
 mod settings;
 mod setup;
 mod shows;
@@ -72,6 +73,9 @@ pub(crate) const ROUTES: &[Route] = &[
         shows::delete_preview,
     ),
     route("DELETE", "/api/shows/{show_id}", shows::delete),
+    route("GET", "/api/profiles", profiles::list),
+    route("POST", "/api/profiles", profiles::save),
+    route("DELETE", "/api/profiles/{profile_id}", profiles::delete),
     route("GET", "/api/feeds", feeds::list),
     route("GET", "/api/feeds/items", feeds::items),
     route("POST", "/api/feeds", feeds::add),

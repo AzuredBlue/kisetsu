@@ -920,6 +920,7 @@ mod tests {
             if let Some(published) = published {
                 let parsed = parse_release_title(name);
                 let mut item = FeedItem {
+                    trusted: false,
                     id: None,
                     feed_id: self.feed.id.unwrap(),
                     guid: hash.clone(),

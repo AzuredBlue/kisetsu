@@ -310,6 +310,14 @@ pub fn start_download(
     item: &FeedItem,
     options: StartOptions,
 ) -> Result<Option<Download>> {
+    feeds::check_rule(
+        ctx,
+        show,
+        feed,
+        &item.guid,
+        &item.title,
+        item.info_hash.as_deref(),
+    )?;
     if active_download(ctx, episode)?.is_some()
         || item.torrent_url.as_deref().is_none_or(str::is_empty)
     {
@@ -581,6 +589,34 @@ fn attempt_add(
             None,
         );
     }
+    let selected_rule = if let Some(feed) = feeds::feed_by_id(ctx, dl.feed_id)? {
+        match feeds::check_rule(
+            ctx,
+            show,
+            &feed,
+            dl.feed_item_guid.as_deref().unwrap_or_default(),
+            &dl.title,
+            dl.info_hash.as_deref(),
+        ) {
+            Ok(rank) => rank,
+            Err(Error::Invalid(reason)) => return cancel(ctx, dl, episode, &reason, None),
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    if let Some(rank) = selected_rule {
+        if let Some(p) = crate::profiles::for_show(ctx, show.id)? {
+            if p.rules[rank].confirm != 0 {
+                // Bind the request to the confirmed content, never a listing's arbitrary URL.
+                let hash = dl
+                    .info_hash
+                    .as_deref()
+                    .ok_or_else(|| Error::Invalid("Missing confirmed hash".into()))?;
+                dl.torrent_url = Some(format!("magnet:?xt=urn:btih:{hash}"));
+            }
+        }
+    }
     let category = show
         .category
         .clone()
@@ -645,6 +681,9 @@ fn attempt_add(
             }
             dl.info_hash = Some(existing.hash);
         }
+    }
+    if let Some(rank) = selected_rule {
+        feeds::remember_rule(ctx, show, dl.feed_id, rank)?;
     }
     // qBittorrent accepted the release, so its feed is proven for this show.
     if let Some(feed) = feeds::feed_by_id(ctx, dl.feed_id)? {

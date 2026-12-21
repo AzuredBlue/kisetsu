@@ -25,6 +25,7 @@ pub mod library;
 pub mod manual;
 pub mod older_files;
 pub mod paths;
+pub mod profiles;
 pub mod shows;
 pub mod tags;
 pub mod watched;

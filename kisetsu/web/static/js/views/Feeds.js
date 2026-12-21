@@ -64,7 +64,7 @@ export function Feeds() {
             <span>Feed items</span><${Icon} name="down" small class="chev" />
           </button>
         </div>
-        <p class="page-sub feeds-hint">When several feeds carry a release, the higher one wins. Drag to reorder.</p>
+        <p class="page-sub feeds-hint">Drag to set the feed order. Use Profiles to filter releases for individual shows.</p>
         <div class="card feeds-card">${data ? html`<${FeedsTable} feeds=${data} selected=${visible ? selected : null} onSelect=${pickRow} />` : error ? html`<${LoadError} what="the feeds" error=${error} reload=${reload} />` : null}</div>
       </div>
       ${data && mounted ? html`<div class="feeds-side"><${FeedItems} feeds=${data} selected=${selected} onSelect=${pick} /></div>` : null}

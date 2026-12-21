@@ -8,7 +8,7 @@ use kisetsu_clients::rss::FeedArticle;
 use kisetsu_db::schema::{Feed, FeedItem, FeedItemMatch, Show};
 use kisetsu_db::storage::{Column, format_timestamp};
 use kisetsu_domain::matcher::{Matcher, broad_match, build_matcher, matching_show_ids, signature};
-use kisetsu_domain::parsing::{is_batch, parse_release_title};
+use kisetsu_domain::parsing::{is_batch, parse_release_title, release_resolution};
 use kisetsu_domain::schedule::{PREMIERE_SLACK, premiere_out_of_reach};
 
 use crate::context::{Context, MatcherSet, get_state, set_state};
@@ -51,14 +51,23 @@ pub fn followed_shows(ctx: &Context<'_>) -> Result<Vec<Show>> {
 /// show or what it is matched by changed.
 pub(crate) fn matchers(ctx: &mut Context<'_>) -> Result<Arc<MatcherSet>> {
     let shows = followed_shows(ctx)?;
-    let minimum = ctx.settings.min_resolution;
+    let mut statement=ctx.conn.prepare_cached("SELECT s.show_id,p.resolution FROM show_profiles s JOIN profiles p ON p.id=s.profile_id WHERE p.resolution>0")?;
+    let overrides = statement
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
+        .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+    let minimum = |id| {
+        overrides
+            .get(&id)
+            .copied()
+            .unwrap_or(ctx.settings.min_resolution)
+    };
     let aliases: Vec<Vec<String>> = shows.iter().map(Show::effective_aliases).collect();
     let signatures: BTreeMap<i64, String> = shows
         .iter()
         .zip(&aliases)
         .filter_map(|(show, aliases)| {
             let id = show.id?;
-            Some((id, matcher_signature(show, id, aliases, minimum)))
+            Some((id, matcher_signature(show, id, aliases, minimum(id))))
         })
         .collect();
     if let Some(cached) = ctx
@@ -73,7 +82,11 @@ pub(crate) fn matchers(ctx: &mut Context<'_>) -> Result<Arc<MatcherSet>> {
         .iter()
         .zip(&aliases)
         .filter_map(|(show, aliases)| {
-            let matcher = build_matcher(aliases, show.learned_name.as_deref(), minimum);
+            let matcher = build_matcher(
+                aliases,
+                show.learned_name.as_deref(),
+                minimum(show.id.unwrap_or_default()),
+            );
             show.id.map(|id| (id, matcher))
         })
         .collect();
@@ -103,7 +116,7 @@ pub(crate) fn cached_matcher(ctx: &Context<'_>, show: &Show) -> Option<Matcher> 
         show,
         id,
         &show.effective_aliases(),
-        ctx.settings.min_resolution,
+        crate::profiles::minimum(ctx, show.id).ok()?,
     );
     if *built_from != now {
         return None;
@@ -131,6 +144,7 @@ pub fn new_item(feed: &Feed, article: &FeedArticle, first_seen_at: jiff::Timesta
     // Every single release is parsed, whatever its resolution: the minimum is a setting that can change later.
     let parsed = (!is_batch(&article.title)).then(|| parse_release_title(&article.title));
     FeedItem {
+        trusted: article.trusted,
         id: None,
         feed_id: feed.id.unwrap_or_default(),
         guid: article.guid.clone(),
@@ -159,14 +173,45 @@ pub fn ingest(
     let set = matchers(ctx)?;
     let now = ctx.now;
     let mut fresh = Vec::new();
+    let mut repeated = Vec::new();
     {
         let known = known_items(ctx)?;
         for article in articles {
-            if article.title.is_empty() || !known.insert((feed_id, article.guid.clone())) {
+            if article.title.is_empty() {
+                continue;
+            }
+            if !known.insert((feed_id, article.guid.clone())) {
+                repeated.push(article);
                 continue;
             }
             fresh.push(new_item(feed, article, now));
         }
+    }
+    // Refresh cached trust after upgrades or revocations. A reused GUID cannot grant a badge to a
+    // different file; some indexers make a new link for every read, so the hash decides first.
+    let mut changed = false;
+    {
+        let mut update = ctx.conn.prepare_cached(
+            "UPDATE feed_items SET trusted = (?1 AND title=?4 AND info_hash IS ?5 AND (?5 IS NOT NULL OR torrent_url IS ?6))
+            WHERE feed_id=?2 AND guid=?3 AND
+            trusted != (?1 AND title=?4 AND info_hash IS ?5 AND (?5 IS NOT NULL OR torrent_url IS ?6))",
+        )?;
+        for a in repeated {
+            changed |= update.execute((
+                a.trusted,
+                feed_id,
+                &a.guid,
+                &a.title,
+                &a.info_hash,
+                &a.torrent_url,
+            ))? > 0;
+        }
+    }
+    if changed {
+        ctx.emit(&["feed_items", "shows"]);
+        result
+            .show_ids
+            .extend(set.matchers.iter().map(|(id, _)| *id));
     }
     if fresh.is_empty() {
         return Ok(result);
@@ -176,9 +221,57 @@ pub fn ingest(
     }
     result.new = fresh.len();
     ctx.emit(&["feed_items"]);
+    // A low-resolution release never reaches the grab pass. Check its name only
+    // for diagnostics, without inserting a match or changing discovery.
+    let relaxed = std::cell::LazyCell::new(|| {
+        let mut matchers = set.matchers.clone();
+        for (_, matcher) in &mut matchers {
+            matcher.min_resolution = 0;
+        }
+        matchers
+    });
+    let mut shows = HashMap::new();
     for item in &fresh {
         let parsed = parse_release_title(&item.title);
-        for show_id in matching_show_ids(&set.matchers, &parsed, None) {
+        let resolution = release_resolution(&item.title);
+        let low = resolution.filter(|&n| set.matchers.iter().any(|(_, m)| n < m.min_resolution));
+        let mut matched = matching_show_ids(&set.matchers, &parsed, None);
+        if low.is_some() && matched.is_empty() {
+            matched = matching_show_ids(&relaxed, &parsed, None);
+        }
+        for show_id in matched {
+            let minimum = set
+                .matchers
+                .iter()
+                .find(|(id, _)| *id == show_id)
+                .map_or(ctx.settings.min_resolution, |(_, m)| m.min_resolution);
+            let low = resolution.filter(|n| *n < minimum);
+            let show = match shows.entry(show_id) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(Show::find(ctx.conn, "WHERE id = ?", [show_id])?)
+                }
+            };
+            if let Some(show) = show.as_ref().filter(|show| !show.paused) {
+                if let Some(lines) = low {
+                    tracing::info!(
+                        "{} [{}] {} — {lines}p is below the preferred {minimum}p",
+                        show.title(&ctx.settings.title_language),
+                        feed.name,
+                        item.title
+                    );
+                } else if show.feed_is_fixed() && show.feed_id != feed.id {
+                    tracing::info!(
+                        "{} [{}] {} — Show locked or pinned to another feed",
+                        show.title(&ctx.settings.title_language),
+                        feed.name,
+                        item.title
+                    );
+                }
+            }
+            if low.is_some() {
+                continue;
+            }
             insert_match(ctx, item.id.unwrap_or_default(), show_id)?;
             result.show_ids.insert(show_id);
             result.matched += 1;

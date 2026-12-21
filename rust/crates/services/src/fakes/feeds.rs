@@ -24,6 +24,7 @@ pub fn article(
         str::to_owned,
     );
     FeedArticle {
+        trusted: false,
         guid,
         title: title.to_owned(),
         torrent_url,

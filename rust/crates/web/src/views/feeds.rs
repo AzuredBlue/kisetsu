@@ -44,6 +44,10 @@ pub fn feeds(ctx: &Context<'_>) -> Result<Value> {
         ctx,
         "SELECT feed_id, COUNT(id) FROM feed_items GROUP BY feed_id",
     )?;
+    let trusted = counts_by_feed(
+        ctx,
+        "SELECT feed_id, COUNT(*) FROM feed_items WHERE trusted=1 GROUP BY feed_id",
+    )?;
     let rows: Vec<Value> = Feed::select(ctx.conn, "ORDER BY priority, id", [])?
         .into_iter()
         .map(|feed| {
@@ -56,6 +60,7 @@ pub fn feeds(ctx: &Context<'_>) -> Result<Value> {
                 "qbit_path": feed.qbit_path,
                 "shows": usage.get(&id).copied().unwrap_or(0),
                 "locked": locked.get(&id).copied().unwrap_or(0),
+                "trusted_items":trusted.get(&id).copied().unwrap_or(0),
                 "items": stored.get(&id).copied().unwrap_or(0),
                 "last_ok_at": iso(feed.last_ok_at),
                 "failing_since": iso(feed.failing_since),

@@ -226,6 +226,15 @@ impl Fetcher {
                     }
                 }
             };
+            // Account verification must never accept a redirect to a general feed.
+            if url.starts_with("https://nyaa.si/") && url.contains("&u=") {
+                use ureq::ResponseExt;
+                if response.get_uri() != url {
+                    return Err(FeedFetchError::InvalidXml(
+                        "The source redirected the verification request".into(),
+                    ));
+                }
+            }
             let status = response.status().as_u16();
             if status == 429 {
                 traffic::record(kind.as_str(), &host, Outcome::RateLimited);
@@ -284,6 +293,11 @@ impl Fetcher {
 
     /// Fetches and parses one feed.
     pub fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        if let Some(rules) = crate::profile::rules(url)? {
+            return crate::profile::verified(&rules, crate::profile::BASE, |address| {
+                parse_feed(&self.fetch_bytes(address, RequestKind::FeedRead)?, None)
+            });
+        }
         let body = self.fetch_bytes(url, RequestKind::FeedRead)?;
         parse_feed(&body, feed_wall_zone(url).as_ref())
     }

@@ -123,7 +123,10 @@ pub fn forget_search(ctx: &Context<'_>, show_id: i64) -> Result<()> {
 /// The feeds a show's search may ask.
 fn searchable_feeds(ctx: &Context<'_>, show: &Show) -> Result<Vec<Feed>> {
     let mut all_feeds = feeds::ranked(ctx)?;
-    if show.feed_is_fixed() {
+    if let Some(profile) = crate::profiles::for_show(ctx, show.id)? {
+        let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
+        all_feeds.retain(|f| profile.reads(feeds::feed_id(f), fixed));
+    } else if show.feed_is_fixed() {
         // A locked show reads one feed; searching others would only fill the store with releases
         // it may not use.
         all_feeds.retain(|feed| feed.id == show.feed_id);
@@ -1026,7 +1029,7 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
         return Ok(0);
     };
     let mut added = 0;
-    let matcher = matcher_for(&show, ctx.settings.min_resolution);
+    let matcher = matcher_for(&show, crate::profiles::minimum(ctx, show.id)?);
     for (feed_id, articles) in &found.articles {
         if articles.is_empty() {
             continue;

@@ -9,6 +9,7 @@ export const NAV = [
   ['shows', 'Shows', 'shows'],
   ['calendar', 'Calendar', 'calendar'],
   ['feeds', 'RSS Feeds', 'feeds'],
+  ['profiles', 'Profiles', 'profiles'],
   ['settings', 'Settings', 'settings'],
   ['logs', 'Logs', 'logs'],
 ];

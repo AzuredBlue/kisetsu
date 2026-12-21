@@ -12,6 +12,7 @@ pub mod anilist;
 pub mod fetch;
 pub mod notify;
 pub mod palette;
+pub mod profile;
 pub mod qbittorrent;
 pub mod rss;
 pub mod sandbox;

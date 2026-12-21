@@ -470,8 +470,14 @@ pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
         }
     }
 
+    // Some releases append an alternate title after the scene group.
+    let scene_title = raw_title
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .map_or(raw_title, |(prefix, _)| prefix);
     if let Some(candidate) = SCENE_GROUP
-        .find(raw_title)
+        .find(scene_title)
         .filter(|m| {
             let prefix = &raw_title[..m.start()];
             QUALITY_TAGS.is_match(prefix)
@@ -1203,6 +1209,13 @@ mod tests {
         assert_eq!(media_tags("English Class - 12 [1080p].mkv").language, "");
         let scene = "Show.S06E03.The.Desert-Born.Outlaws.1080p.WEB-DL.DUAL.DDP5.1.H.264-VARYG.mkv";
         assert_eq!(extract_release_group_tag(scene).as_deref(), Some("VARYG"));
+        assert_eq!(
+            extract_release_group_tag(
+                "Show S01E12 1080p AMZN WEB-DL DDP2.0 H.264-VARYG (Alternate title, Uncensored)"
+            )
+            .as_deref(),
+            Some("VARYG")
+        );
         assert_eq!(
             extract_release_group_tag("Show.S06E03.The.Desert-Born.Outlaws.1080p.WEB-DL.mkv"),
             None

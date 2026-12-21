@@ -21,7 +21,21 @@ impl Jobs {
                 .filter(|feed| state.backoff.ready(&feed.url, now))
                 .collect()
         };
-        let results = map_limited(&due, due.len(), |feed| self.remote.fetch_feed(&feed.url));
+        // A hunt can include several shows on different profiles of the same
+        // Nyaa feed. Read each distinct page once, only for this poll.
+        let pages = std::sync::Mutex::new(std::collections::HashMap::new());
+        let results = map_limited(&due, due.len(), |feed| {
+            let Some(rules) = kisetsu_clients::profile::rules(&feed.url)? else {
+                return self.remote.fetch_feed(&feed.url);
+            };
+            kisetsu_clients::profile::verified(&rules, kisetsu_clients::profile::BASE, |address| {
+                let page = locked(&pages)
+                    .entry(address.to_owned())
+                    .or_insert_with(|| std::sync::Arc::new(std::sync::OnceLock::new()))
+                    .clone();
+                page.get_or_init(|| self.remote.fetch_feed(address)).clone()
+            })
+        });
         let unanswered = !results.is_empty()
             && results.iter().all(|result| {
                 matches!(

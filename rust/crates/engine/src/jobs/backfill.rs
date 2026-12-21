@@ -20,7 +20,8 @@ use crate::scheduler::panic_message;
 /// its turn.
 fn matcher_of(ctx: &mut Context<'_>, show_id: i64) -> kisetsu_services::Result<Option<Matcher>> {
     let show = Show::find(ctx.conn, "WHERE id = ?", [show_id])?;
-    Ok(show.map(|show| backfill::matcher_for(&show, ctx.settings.min_resolution)))
+    let minimum = kisetsu_services::profiles::minimum(ctx, Some(show_id))?;
+    Ok(show.map(|show| backfill::matcher_for(&show, minimum)))
 }
 
 /// How many shows are followed: not finished.

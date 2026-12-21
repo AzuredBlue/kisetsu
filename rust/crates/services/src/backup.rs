@@ -42,11 +42,14 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 
 /// Every table, parents before the tables that refer to them.
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 14] = [
     "settings",
     "app_state",
     "feeds",
     "shows",
+    "profiles",
+    "show_profiles",
+    "release_locks",
     "dismissed_shows",
     "episodes",
     "feed_items",

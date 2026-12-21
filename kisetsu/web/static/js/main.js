@@ -17,6 +17,7 @@ import { Show } from './views/Show.js';
 import { Add } from './views/Add.js';
 import { Calendar } from './views/Calendar.js';
 import { History } from './views/History.js';
+import { Profiles } from './views/Profiles.js';
 import { Feeds } from './views/Feeds.js';
 import { Logs } from './views/Logs.js';
 import { Settings } from './views/Settings.js';
@@ -76,7 +77,7 @@ function Shell() {
   useEffect(() => {
     if (online.data) applyUserAccent(online.data.accent_color, online.data.accent_tint);
   }, [online.data && online.data.accent_color, online.data && online.data.accent_tint]);
-  const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, logs: Logs, settings: Settings }[route.name];
+  const View = { shows: Shows, show: Show, add: Add, calendar: Calendar, history: History, feeds: Feeds, profiles: Profiles, logs: Logs, settings: Settings }[route.name];
   // Status changes update the header without reconciling the entire current view.
   const page = useMemo(() => html`<${View} key=${route.name === 'show' ? `show-${route.id}` : route.name} route=${route} />`, [route]);
   const title = TITLES[route.name];

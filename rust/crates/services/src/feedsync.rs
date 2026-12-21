@@ -106,7 +106,7 @@ fn has_own_feed(state: FeedState, feed_id: Option<i64>) -> Option<i64> {
 /// every `LATE_READ_EVERY`.
 fn needed(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<BTreeMap<i64, SignedDuration>> {
     let mut statement = ctx.conn.prepare_cached(
-        "SELECT shows.feed_id, shows.feed_state, episodes.air_at FROM shows \
+        "SELECT shows.feed_id, shows.feed_state, episodes.air_at, shows.id FROM shows \
          JOIN episodes ON episodes.show_id = shows.id \
          WHERE shows.completed = 0 AND shows.paused = 0 \
          AND episodes.status IN ('WANTED', 'MISSED') AND episodes.air_at IS NOT NULL \
@@ -126,9 +126,15 @@ fn needed(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<BTreeMap<i64, SignedD
         } else {
             late
         };
-        let ids: Vec<i64> = match has_own_feed(state, feed_of_show) {
-            Some(id) => vec![id],
-            None => all_feeds.iter().map(feed_id).collect(),
+        let fixed = has_own_feed(state, feed_of_show);
+        let ids: Vec<i64> = if let Some(p) = crate::profiles::for_show(ctx, Some(row.get(3)?))? {
+            all_feeds
+                .iter()
+                .map(feed_id)
+                .filter(|&id| p.reads(id, fixed))
+                .collect()
+        } else {
+            fixed.map_or_else(|| all_feeds.iter().map(feed_id).collect(), |id| vec![id])
         };
         for id in ids {
             let slot = needed.entry(id).or_insert(every);
@@ -146,13 +152,23 @@ fn idle_read(ctx: &Context<'_>, all_feeds: &[Feed]) -> Result<HashSet<i64>> {
         .into_iter()
         .filter(|show| !show.paused)
         .collect();
-    if shows
-        .iter()
-        .any(|show| !show.feed_is_fixed() || show.feed_id.is_none())
-    {
-        return Ok(all_feeds.iter().map(feed_id).collect());
+    let mut allowed = HashSet::new();
+    for show in &shows {
+        let fixed = show.feed_id.filter(|_| show.feed_is_fixed());
+        if let Some(p) = crate::profiles::for_show(ctx, show.id)? {
+            allowed.extend(
+                all_feeds
+                    .iter()
+                    .map(feed_id)
+                    .filter(|&id| p.reads(id, fixed)),
+            );
+        } else if let Some(id) = fixed {
+            allowed.insert(id);
+        } else {
+            return Ok(all_feeds.iter().map(feed_id).collect());
+        }
     }
-    Ok(shows.iter().filter_map(|show| show.feed_id).collect())
+    Ok(allowed)
 }
 
 /// When the routine read next has a feed to read: after `interval` while a show needs one, else
@@ -374,12 +390,20 @@ pub fn plan_hunt(ctx: &Context<'_>) -> Result<HuntInfo> {
         let Some(show) = shows.iter().find(|show| show.id == Some(*show_id)) else {
             continue;
         };
-        let chosen: Vec<&Feed> = match has_own_feed(show.feed_state, show.feed_id) {
-            Some(own) => all_feeds
+        let fixed = has_own_feed(show.feed_state, show.feed_id);
+        let chosen: Vec<&Feed> = if let Some(p) = crate::profiles::for_show(ctx, show.id)? {
+            all_feeds
                 .iter()
-                .filter(|feed| feed.id == Some(own))
-                .collect(),
-            None => all_feeds.iter().collect(),
+                .filter(|f| p.reads(feed_id(f), fixed))
+                .collect()
+        } else {
+            match fixed {
+                Some(own) => all_feeds
+                    .iter()
+                    .filter(|feed| feed.id == Some(own))
+                    .collect(),
+                None => all_feeds.iter().collect(),
+            }
         };
         for feed in chosen {
             if !wanted.contains(&feed) {

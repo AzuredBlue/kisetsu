@@ -443,6 +443,7 @@ pub fn parse_subsplease_search(body: &str, resolution: &str, now: Timestamp) -> 
                 continue;
             };
             articles.push(FeedArticle {
+                trusted: false,
                 guid: hash.clone(),
                 title: name,
                 torrent_url: magnet.to_owned(),
@@ -469,6 +470,13 @@ pub fn search_feed(
     term: &str,
     now: Timestamp,
 ) -> Result<Option<Vec<FeedArticle>>, FeedFetchError> {
+    if let Some(rules) = crate::profile::rules(feed_url)? {
+        let address = nyaa_search_url(crate::profile::BASE, term);
+        return crate::profile::verified(&rules, &address, |address| {
+            parse_feed(&fetcher.fetch_bytes(address, RequestKind::Search)?, None)
+        })
+        .map(Some);
+    }
     match site_of(feed_url) {
         Some(Site::Nyaa) => {
             let body =

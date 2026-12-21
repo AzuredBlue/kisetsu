@@ -1,3 +1,4 @@
+const isProfile = feed => feed?.url.includes('#kisetsu-profile=');
 // The feed list with drag-to-reorder, shared by the Feeds page and the setup wizard.
 import { html, useEffect, useRef, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
@@ -52,7 +53,7 @@ function FeedForm({ feed, close }) {
       <div><label class="field-label" for="feed-name">Name</label><input id="feed-name" class="field" placeholder=" " required autocomplete="off" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
       <div>
         <label class="field-label" for="feed-url">RSS URL</label>
-        <input id="feed-url" class="field mono" type="url" required autocomplete="off" placeholder="https://…" value=${url} onInput=${(e) => setUrl(e.target.value)} />
+        <input id="feed-url" class="field mono" type="url" disabled=${isProfile(feed)} required autocomplete="off" placeholder="https://…" value=${isProfile(feed) ? 'Legacy filtered feed' : url} onInput=${(e) => setUrl(e.target.value)} />
         <p class="field-hint">${feed ? "Changing the URL keeps this feed's priority, locked shows and stored releases." : 'Added at the bottom of the list.'}</p>
       </div>
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
@@ -109,7 +110,7 @@ export function FeedsTable({ feeds, editable = true, selected = null, onSelect =
       if (seq === sent.current.seq) setOrder(null);
     }
   };
-  if (!feeds.length) return html`<${EmptyState} title="No feeds yet" hint="Add the RSS feed of a release group or site (for example a SubsPlease or nyaa.si RSS link), or import the feeds qBittorrent already has." />`;
+  if (!feeds.length) return html`<${EmptyState} title="No feeds yet" hint="Add an RSS or Torznab URL you trust, or import feeds from qBittorrent." />`;
   // Before any show follows a feed (the setup wizard) "No shows" on every row says nothing.
   const inUse = feeds.some(feed => feed.shows > 0);
   return html`<ul class="feed-list">
@@ -127,7 +128,7 @@ export function FeedsTable({ feeds, editable = true, selected = null, onSelect =
             ? `${feed.shows} show${feed.shows === 1 ? '' : 's'}${feed.locked > 0 ? `, ${feed.locked} locked` : ''}`
             : 'No shows'}</span>` : null}
         </div>
-        <div class="feed-url mono truncate" title=${feed.url}>${readableUrl(feed.url)}</div>
+        <div class="feed-url mono truncate" title=${isProfile(feed) ? 'Legacy filtered feed' : feed.url}>${isProfile(feed) ? 'Legacy filtered feed' : readableUrl(feed.url)}</div>
       </div>
       ${editable ? html`<div class="feed-actions">
         <span class="feed-move">

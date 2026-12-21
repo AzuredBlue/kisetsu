@@ -55,11 +55,20 @@ The UI only listens on `127.0.0.1` by default. Run `kisetsu --host 0.0.0.0` to e
 
 After syncing with your AniList and making sure it can connect to qBit's WebUI, it will automatically download each new episode of your seasonal shows, picking the best release based on your RSS feed ranking.
 
+### Profiles
+
+Add RSS or Torznab sources you trust under **RSS Feeds**. The built-in **Any** profile uses their existing order and global quality setting. To narrow the selection, create a profile in **Profiles**, then choose it in a show's **Feed** settings.
+
+- **Global** follows Settings. Choose 480p, 720p or 1080p to set a different minimum and preferred resolution. Releases without a resolution can still match.
+- Rules run in order. Each rule can use one feed or any feed. **Include all** and **Exclude any** use comma-separated, case-insensitive title fragments. Feed priority breaks ties between sources matching the same rule.
+- Only the profile name is required. **Trusted only** checks the listing’s own RSS or Torznab trust marker. No second feed is needed. A missing or negative marker blocks that listing, even if a later rule would accept it. If a feed never provides this marker, leave the option off or choose a source that supports it. A trust marker reflects the source’s judgment and cannot guarantee file safety or publisher identity.
+- The first accepted download locks the show to its feed and rule. Changing the profile resets the rule while keeping a picked or locked feed. Unlock the feed to rediscover across sources. Duplicate a profile to change rules that are already locked.
+
 ### Episode filenames
 
 Files downloaded can be renamed automatically using **Rename files** in **Settings**.
 
-The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue Box S02 - 03.mkv` for episode 3. To include the release group and quality, try `[{group}] {name} {season} - {episode} [{resolution}]`.
+The default `{name} {season} - {episode}` turns `Blue Box Season 2` into `Blue Box S02 - 03.mkv` for episode 3. To include the source tag and quality, try `[{group}] {name} {season} - {episode} [{resolution}]`.
 
 Other options include:
 
@@ -71,7 +80,7 @@ Other options include:
 | `{episode:1}`, `{episode:02}`, `{episode:03}` | Minimum width of 1, 2 or 3 digits |
 | `{title}` | Episode title from AniList when an explicitly numbered entry is available |
 | `{source}` | Release episode number before mapping, falling back to the matched number |
-| `{group}`, `{resolution}`, `{version}` | Release group, resolution such as 1080p, and version starting at v2 (v1 is omitted) |
+| `{group}`, `{resolution}`, `{version}` | Source tag, resolution such as 1080p, and version starting at v2 (v1 is omitted) |
 | `{codec}`, `{audio}` | Video and audio codecs, such as HEVC and AAC |
 | `{language}` | Language tags such as JPN+ENG, or Dual or Multi when languages are unspecified |
 | `{media_source}` | Source such as WEB-DL, WEBRip or BluRay |

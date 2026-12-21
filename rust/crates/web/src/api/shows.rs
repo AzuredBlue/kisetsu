@@ -137,12 +137,14 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
     let id = show_id(call, &mut problems);
     let body = call.object(&mut problems);
     let mut change = Edit::default();
+    let mut profile = None;
     if let Some(body) = &body {
         let mut reader = Reader::new(&mut problems, "body");
         change.save_folder = reader.optional_string(body, "save_folder");
         change.aliases = reader.optional_strings(body, "aliases");
         change.category = reader.optional_string(body, "category");
         change.seed_ratio = reader.optional_float(body, "seed_ratio");
+        profile = reader.optional_integer(body, "profile_id");
         change.feed_id = reader.optional_integer(body, "feed_id");
         change.release_lock = reader.flag(body, "release_lock");
         if let Some(value) = body.get("filenames") {
@@ -158,6 +160,7 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
                 "aliases",
                 "category",
                 "seed_ratio",
+                "profile_id",
                 "feed_id",
                 "release_lock",
                 "episode_offset",
@@ -173,8 +176,35 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
     let (result, feed_changed) = call.runtime().engine.call(move |ctx| {
         let mut show = show_or_404(ctx, id)?;
         let before = show.feed_id;
+        if change.feed_id.is_some() || profile.is_some() {
+            let target = change
+                .feed_id
+                .or_else(|| show.feed_id.filter(|_| show.feed_is_fixed()))
+                .filter(|id| *id > 0);
+            let selected = match profile {
+                Some(0) => None,
+                Some(id) => Some(
+                    kisetsu_services::profiles::list(ctx)?
+                        .into_iter()
+                        .find(|p| p.id == id)
+                        .ok_or_else(|| Error::Invalid("Profile no longer exists.".into()))?,
+                ),
+                None => kisetsu_services::profiles::for_show(ctx, show.id)?,
+            };
+            if selected.is_some_and(|p| target.is_some_and(|id| !p.allows(id))) {
+                return Err(Error::Invalid(
+                    "Choose an allowed feed or reset to auto-discovery.".into(),
+                ));
+            }
+        }
         let result = shows::edit_show(ctx, &mut show, &change)?;
-        Ok((result, show.feed_id.is_some() && show.feed_id != before))
+        if let Some(profile) = profile {
+            kisetsu_services::profiles::assign(ctx, &show, profile)?;
+        }
+        Ok((
+            result,
+            profile.is_some() || show.feed_id.is_some() && show.feed_id != before,
+        ))
     })?;
     poke(call, "grab");
     if fetch_titles {

@@ -179,3 +179,39 @@ fn an_answer_that_is_no_feed_is_refused() {
         Err(FeedFetchError::NotRss("caps".to_owned()))
     );
 }
+
+#[test]
+fn only_explicit_listing_metadata_grants_trust() {
+    for (metadata, expected) in [
+        ("<site:trusted>Yes</site:trusted>", true),
+        (r#"<torznab:attr name="tag" value="trusted"/>"#, true),
+        (r#"<torznab:attr name="trusted" value="1"/>"#, true),
+        (r#"<torznab:attr name="tag" value="freeleech"/>"#, false),
+        ("<trusted>No</trusted><trusted>Yes</trusted>", false),
+        ("<trusted>untrusted</trusted>", false),
+        ("", false),
+    ] {
+        let xml = format!(
+            r#"<rss xmlns:site="urn:site" xmlns:torznab="urn:torznab"><channel><item>
+            <title>[Trusted] Show 01</title><link>https://example.test/a</link>
+            <description>trusted</description>{metadata}</item></channel></rss>"#
+        );
+        assert_eq!(parse(&xml)[0].trusted, expected, "{metadata}");
+    }
+}
+
+#[test]
+#[ignore = "requires a captured feed"]
+fn count_explicit_trust_markers() {
+    let xml = std::fs::read(std::env::var("RSS_CAPTURE").unwrap()).unwrap();
+    let items = parse_feed(&xml, None).unwrap();
+    let trusted = items.iter().filter(|item| item.trusted).count();
+    println!("{trusted} trusted out of {} listings", items.len());
+    assert_eq!(
+        trusted,
+        std::env::var("EXPECTED_TRUSTED")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    );
+}

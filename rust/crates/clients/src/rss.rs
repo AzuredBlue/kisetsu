@@ -53,6 +53,7 @@ impl FeedFetchError {
 /// One item of a feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedArticle {
+    pub trusted: bool,
     pub guid: String,
     pub title: String,
     pub torrent_url: String,
@@ -282,7 +283,30 @@ fn rss_items(root: &Element, wall_zone: Option<&TimeZone>) -> Vec<FeedArticle> {
         let mut fields: HashMap<&str, &str> = HashMap::new();
         let mut enclosure: Option<&str> = None;
         let mut indexer_hash: Option<&str> = None;
+        // Only explicit item metadata counts. Never infer reputation from the title.
+        let mut trusted = false;
+        let mut denied = false;
         for child in &item.children {
+            let flag = match child.name.as_str() {
+                "trusted" => Some(child.text.trim()),
+                "attr" if child.attribute("name") == Some("trusted") => {
+                    Some(child.attribute("value").unwrap_or_default())
+                }
+                "attr"
+                    if child.attribute("name") == Some("tag")
+                        && child.attribute("value") == Some("trusted") =>
+                {
+                    Some("yes")
+                }
+                _ => None,
+            };
+            if let Some(flag) = flag {
+                if matches!(flag.to_ascii_lowercase().as_str(), "yes" | "1" | "true") {
+                    trusted = true;
+                } else {
+                    denied = true;
+                }
+            }
             if child.name == "enclosure" {
                 enclosure = child.attribute("url");
             } else if child.name == "attr" {
@@ -326,6 +350,7 @@ fn rss_items(root: &Element, wall_zone: Option<&TimeZone>) -> Vec<FeedArticle> {
                     .and_then(|text| single_magnet_hash(text))
             });
         articles.push(FeedArticle {
+            trusted: trusted && !denied,
             guid: guid.to_owned(),
             title: without_site_tags(title).to_owned(),
             torrent_url: torrent_url.to_owned(),
@@ -376,6 +401,7 @@ fn atom_entries(root: &Element) -> Vec<FeedArticle> {
             .or_else(|| entry.child_text("updated"))
             .and_then(|date| date.parse::<Timestamp>().ok());
         articles.push(FeedArticle {
+            trusted: false,
             guid: guid.to_owned(),
             title: without_site_tags(title).to_owned(),
             torrent_url: torrent_url.to_owned(),
