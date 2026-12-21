@@ -8,21 +8,22 @@ import { FeedItems } from '../components/FeedItems.js';
 import { FeedsTable, importFromQbit, openFeedDialog } from '../components/FeedsTable.js';
 import { confirmDialog } from '../components/Modal.js';
 import { toast } from '../components/Toast.js';
+import { MenuButton } from '../m3/Menu.js';
 
 const KEY = 'kisetsu.feeds.releases';
 const saved = () => { try { return localStorage.getItem(KEY) === '1'; } catch (err) { return false; } };
 const save = (on) => { try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (err) { /* only a convenience */ } };
 
-const autoDiscover = async () => {
+const clearPicked = async () => {
   const ok = await confirmDialog({
-    title: 'Reset every show to auto-discover?',
-    body: html`<p>Feeds you picked for a show are cleared, and those shows go back to auto-discover. Locked shows and completed shows keep their feed.</p>`,
-    confirm: 'Reset',
+    title: 'Clear the feeds you picked?',
+    body: html`<p>Shows where you picked a feed find one through their profile again. Locked and completed shows keep their feed.</p>`,
+    confirm: 'Clear',
   });
   if (!ok) return;
   try {
     const { released } = await apiFetch('/api/shows/auto-discover-all', { method: 'POST' });
-    toast(released ? `${released} show${released === 1 ? '' : 's'} set to auto-discover.` : 'No show had a feed picked by you.', 'success');
+    toast(released ? `Cleared the feed you picked for ${released} show${released === 1 ? '' : 's'}.` : 'No show had a feed picked by you.', 'success');
   } catch (err) { /* shown by apiFetch */ }
 };
 
@@ -57,14 +58,15 @@ export function Feeds() {
     <div class="feeds-layout">
       <div class="feeds-col">
         <div class="feeds-tools">
-          <button type="button" class="btn sm primary" onClick=${() => openFeedDialog()}>Add feed</button>
-          <button type="button" class="btn sm" onClick=${importFromQbit} title="Add the feeds qBittorrent has that Kisetsu does not">Import from qBittorrent</button>
-          <button type="button" class="btn sm danger-outline" onClick=${autoDiscover} title="Clear the feed you picked for any show and let Kisetsu find it again. Locked shows keep their feed.">Reset picked feeds…</button>
+          <button type="button" class="btn sm primary" onClick=${() => openFeedDialog()}><${Icon} name="plus" />Add feed</button>
+          ${data && !data.length ? html`<button type="button" class="btn sm" onClick=${importFromQbit}>Import from qBittorrent</button>` : html`<${MenuButton} label="More feed actions" groups=${[
+            [['download', 'Import from qBittorrent', importFromQbit]],
+            [['refresh', 'Clear picked feeds', clearPicked]],
+          ]} />`}
           <button type="button" class="btn sm feeds-toggle" aria-expanded=${String(visible)} onClick=${() => show(!open)} title=${visible ? 'Hide what the feeds carry' : 'Show what the feeds carry'}>
             <span>Feed items</span><${Icon} name="down" small class="chev" />
           </button>
         </div>
-        <p class="page-sub feeds-hint">Drag to set the feed order. Use Profiles to filter releases for individual shows.</p>
         <div class="card feeds-card">${data ? html`<${FeedsTable} feeds=${data} selected=${visible ? selected : null} onSelect=${pickRow} />` : error ? html`<${LoadError} what="the feeds" error=${error} reload=${reload} />` : null}</div>
       </div>
       ${data && mounted ? html`<div class="feeds-side"><${FeedItems} feeds=${data} selected=${selected} onSelect=${pick} /></div>` : null}

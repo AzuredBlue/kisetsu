@@ -69,7 +69,7 @@
 
 /* Use the standard FAB when the extended label would cover a whole poster. */
 @media (max-width: 399px) {
-  .shows-filter + .btn.primary { width: 3.5rem; padding: 0; & span { display: none; } }
+  .shows-filter + .btn.primary:has(> .icon) { width: 3.5rem; padding: 0; & span { display: none; } }
 }
 
 /* The list view: one row per show, with more columns as the list gets wide. */
@@ -127,26 +127,25 @@
 .show-poster { position: relative; z-index: 1; flex: none; align-self: flex-start; width: 9rem; margin-top: -6rem; overflow: hidden; border-radius: var(--large-increased); }
 .show-banner:not(:has(.sharp)) + .show-body .show-poster { margin-top: -4rem; }
 .show-head { flex: 1; min-width: 0; padding-bottom: .5rem; }
-.show-head-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; & .grow { flex: 1 1 18rem; } & .grow .row { align-items: flex-start; gap: .25rem; } & p { font: var(--title-medium); font-weight: 500; } }
+.show-head-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; & .grow { flex: 1 1 18rem; } & p { font: var(--title-medium); font-weight: 500; } }
 .show-title { font: var(--headline-medium); overflow-wrap: anywhere; }
-.show-head .ext { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 1.25rem; color: var(--on-surface-variant); transition: var(--morph), var(--tone); & .icon { width: 1.25rem; height: 1.25rem; } &:hover { background: color-mix(in srgb, var(--on-surface-variant) 8%, transparent); } &:active { border-radius: var(--small); } }
 .show-delete.btn { --box: transparent; --on: var(--error); }
 .show-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; margin-top: .75rem; color: var(--on-surface-variant); & b { font-weight: 600; color: var(--on-surface); } & .pill { font: var(--label-large); } & .pill-ok { color: var(--on-surface); }
   & .feed-fact { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; & .icon { width: 1.125rem; height: 1.125rem; } }
 }
-.feed-state { display: inline-flex; align-items: center; gap: .25rem; margin-left: .25rem; white-space: nowrap; }
 .show-progress { display: flex; align-items: center; gap: 1rem; max-width: 26rem; margin-top: 1rem; font: var(--body-small); & .bar { flex: 1; &.open { display: none; } } }
 @media (min-width: 1024px) {
   .show-body { grid-template-columns: minmax(0, 1fr) 22rem; align-items: start; }
   .show-top { grid-column: 1 / -1; flex-direction: row; align-items: flex-end; gap: 1.5rem; }
   .show-poster { width: 13.5rem; margin-top: -8rem; }
   .show-title { font: var(--display-small); }
-  .show-head .ext { margin-top: .125rem; }
 }
 @media (max-width: 599px) { .show-body { padding-inline: 1rem; } .show-delete.btn:first-child { margin-left: -1rem; } .show-poster { width: 7.5rem; margin-top: -5rem; } }
 
 .pane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; min-height: 2.5rem; margin-bottom: .75rem; & > .row { gap: .75rem; } & .tabular { white-space: nowrap; } & .btn.outline { margin-right: -.75rem; border: 0; --on: var(--primary); } }
 .list-head:first-child { padding-top: 0; }
+/* Why the releases below it were not used. */
+.reason-head { min-height: 2.5rem; & > :first-child { font: var(--label-medium); color: var(--on-surface); } .list-head + & { padding-top: 0; } }
 .list-row { display: flex; align-items: center; gap: .25rem 1rem; min-height: 3.25rem; padding: .25rem 1rem; font: var(--body-small); &:has(.row-btn) { padding-right: .375rem; } &.has-note { flex-wrap: wrap; padding-block: .5rem; } }
 .ep-no { flex: none; width: 4.25rem; font: var(--label-large); color: var(--on-surface); &.muted { color: var(--on-surface-variant); } }
 .row-end { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: .5rem; &.wide { min-width: 5rem; } }
@@ -154,15 +153,30 @@
 .row-note { flex-basis: 100%; padding-left: 5.25rem; color: var(--on-surface-variant); overflow-wrap: anywhere; }
 .list-empty { padding: 1.25rem 1rem; text-align: center; font: var(--body-medium); color: var(--on-surface-variant); }
 /* On a phone a release name takes its own line under the episode number. */
-@media (max-width: 639px) { .list-row { flex-wrap: wrap; padding-block: .625rem; & .release-name { order: 3; flex-basis: 100%; } & .release-name:empty { display: none; } & .row-end { margin-left: auto; } & .row-note { order: 4; padding-left: 0; } } }
+@media (max-width: 639px) { .list-row { flex-wrap: wrap; padding-block: .625rem; & .release-name { order: 3; flex-basis: 100%; } & .release-name:empty { display: none; } & .row-end { margin-left: auto; } & .row-note { order: 4; padding-left: 0; } } .unused-row { flex-wrap: nowrap; & .release-name { order: 0; flex-basis: 0; white-space: normal; overflow-wrap: anywhere; } } }
 
 .show-side { align-self: start; }
 @media (min-width: 1024px) and (min-height: 780px) { .show-side { position: sticky; top: 1.5rem; } }
-.side-card { display: grid; gap: 1.25rem; padding: 1.25rem; }
+.side-card { display: grid; gap: 1.25rem; padding: 1.25rem; & > .btn { justify-self: start; } }
+/* A profile's rules in order, or the one the show is locked to with its Unlock button. */
+.rules-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .75rem; margin: .75rem 1rem .5rem; font: var(--title-small); color: var(--primary); & .muted { font: var(--body-small); } &:has(+ .field-hint) { margin-bottom: 0; } & + .field-hint { padding: 0 1rem; } }
+.show-rules { display: grid; gap: 2px; .add-cols & > li { background: var(--surface-container); } .field + &, .field-hint + & { margin-top: .75rem; } }
+.show-rule {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .375rem .75rem; padding: .625rem 1rem;
+  border-radius: var(--extra-small); background: var(--surface-container-high); font: var(--body-small); color: var(--on-surface-variant);
+  &:first-child { border-top-left-radius: var(--large); border-top-right-radius: var(--large); }
+  &:last-child { border-bottom-left-radius: var(--large); border-bottom-right-radius: var(--large); }
+  & .rule-mark { min-width: 1.25rem; font: var(--title-small); color: var(--primary); & .icon { display: block; } }
+  & .rule-text { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .75rem; overflow-wrap: anywhere; & b { font: var(--title-small); color: var(--on-surface); } }
+  &:has(.btn) .rule-text { display: grid; }
+  /* A lone rule has no number, so its text starts at the padding. */
+  &:not(:has(> .rule-mark)) { padding-left: .25rem; }
+  & dl { grid-column: 2 / -1; display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: .125rem .5rem; overflow-wrap: anywhere; }
+  & dd { color: var(--on-surface); }
+}
 /* The name a release was matched by; it is selected whole for copying. */
 .matched-as { display: grid; gap: .125rem; min-width: 0; padding: 0 1rem; & .field-hint { padding: 0; } & .matched-name { min-width: 0; overflow-wrap: break-word; } & .mono { user-select: all; } }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-.feed-reset { margin-top: .75rem; }
 /* The save path grows with its text, so a long one is never cut off. */
 textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhere; }
 
@@ -198,7 +212,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   &:hover .cal-poster { opacity: 1; }
 }
 /* Between the airings that are past and those to come. */
-.cal-now { display: flex; flex-direction: column; align-items: center; gap: .375rem; padding: .5rem 0; font: var(--label-medium); color: var(--primary); &::after { content: ""; flex: 1; width: 2px; border-radius: 1px; background: currentColor; } }
+.cal-now { display: flex; flex-direction: column; align-items: center; gap: .375rem; padding: .5rem 0; font: var(--label-medium); line-height: 1.5rem; color: var(--primary); &::after { content: ""; flex: 1; width: 2px; border-radius: 1px; background: currentColor; } }
 /* On a phone the day's name sits over its date, so the label column stays narrow. */
 @container (max-width: 30rem) { .cal-day { grid-template-columns: 3.25rem minmax(0, 1fr); column-gap: .75rem; } .cal-head { flex-direction: column; } .cal-slot { min-width: 0; flex-basis: 100%; } .cal-now { flex: 1 1 100%; flex-direction: row; padding: 0; &::after { width: auto; height: 2px; } } }
 @container (min-width: 60rem) {
@@ -214,32 +228,22 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 /* ---- Feeds ---------------------------------------------------------------------------------- */
 
 .feed-row { display: flex; align-items: center; gap: .75rem; min-height: 4.5rem; padding: .5rem .5rem .5rem 1rem; user-select: none;
-  &[draggable="true"] { padding-left: .75rem; cursor: grab; }
-  &.selected, &.selected:hover { --box: var(--secondary-container); --lift: var(--large); & .feed-name, & .muted, & .feed-url, & .feed-use, & .prio, & .grip, & .feed-actions .btn { --on: var(--on-secondary-container); color: var(--on-secondary-container); } }
-  &.dragging { --lift: var(--large); opacity: .5; }
-  &.over { box-shadow: 0 -3px 0 -1px var(--primary); }
-  & .grip { color: var(--on-surface-variant); & .icon { display: block; } }
-  & .prio { flex: none; min-width: 1.25rem; text-align: center; font: var(--title-small); color: var(--on-surface-variant); }
-  & .feed-main { flex: 1; min-width: 0; &.pickable { align-self: stretch; display: grid; align-content: center; cursor: pointer; } }
+  &.selected, &.selected:hover { --box: var(--secondary-container); --lift: var(--large); & .feed-name, & .muted, & .feed-url, & .feed-use, & .feed-actions .btn { --on: var(--on-secondary-container); color: var(--on-secondary-container); } }
+  & .feed-main { flex: 1; min-width: 0; &.pickable { align-self: stretch; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; text-align: left; user-select: none; &:focus-visible { outline-offset: .25rem; border-radius: var(--small); } } }
   & .feed-name { flex: 0 1 auto; min-width: 0; font: var(--title-medium); font-weight: 500; color: var(--on-surface); }
   & .feed-main .row { align-items: baseline; gap: .75rem; font: var(--body-small); & > :not(.feed-name) { flex: none; white-space: nowrap; } }
   & .feed-url { font: 400 .8125rem/1.25rem var(--mono); color: var(--on-surface-variant); }
   /* Usage ends the name line, so the counts line up from row to row. */
   & .feed-use { margin-left: auto; padding-left: 1rem; color: var(--on-surface-variant); }
   & .feed-actions { flex: none; display: flex; }
-  /* Moving by one is for the keyboard; a pointer drags. It shows once one of its buttons has focus. */
-  & .feed-move { display: flex; width: 0; overflow: hidden; &:focus-within { width: auto; overflow: visible; } }
   & .feed-delete:hover, & .feed-delete:focus-visible { --on: var(--error); }
 }
-/* Touch screens can't drag, so there the arrows are the way to reorder. */
-@media (hover: none) { .feed-row .feed-move { width: auto; overflow: visible; } .feed-row .grip { display: none; } }
 /* On a phone a feed's name has its own line; when it was read and what uses it go below. */
 @media (max-width: 639px) {
   .feed-row .feed-main .row { flex-wrap: wrap; row-gap: 0; }
   .feed-row .feed-name { flex-basis: 100%; }
   .feed-row .feed-use { margin-left: 0; padding-left: 0; }
 }
-@media (max-width: 639px) and (hover: none) { .feed-row:has(.feed-actions) { flex-wrap: wrap; row-gap: 0; padding-bottom: .25rem; & .feed-main { flex-basis: 60%; } & .feed-actions { flex-basis: 100%; justify-content: flex-end; } } }
 .feeds-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .feeds-toggle { margin-left: auto; & .chev { transition: transform var(--spring-fast-t) var(--spring-fast); } &[aria-expanded="true"] { --box: var(--secondary); --on: var(--on-secondary); border-radius: var(--medium); & .chev { transform: rotate(180deg); } } }
 /* The feed list is the same width with the releases open or closed, so it and the toggle never move. */
@@ -265,7 +269,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 }
 /* Beside the feed list, picking a row there is the filter, so the chips only show when the panel sits below the list. */
 .feed-items .section-title { color: var(--primary); }
-.feed-items-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-height: 2.5rem; & .seg { margin-left: auto; } }
+.feed-items-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-height: 2.5rem; & .seg { margin-left: auto; } @media (max-width: 639px) { & .seg { margin-left: 0; } } }
 .feed-filter-hint { display: none; min-width: 0; }
 @media (min-width: 92rem) { .feed-items .chips { display: none; } .feed-filter-hint { display: block; flex: 0 1 auto; } }
 .item-row { display: flex; align-items: center; gap: 1.5rem; min-height: 3.75rem; padding: 0 1rem; & .release-name { font: var(--body-medium); color: var(--on-surface); user-select: all; } }
@@ -319,9 +323,12 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 .log-pane { flex: 1; display: flex; flex-direction: column; min-height: 20rem; overflow: hidden; border-radius: var(--large-increased); background: var(--surface-container-low); }
 .log-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: .5rem .5rem .25rem 1.25rem; }
 .log-lines { flex: 1; padding: .25rem 1.25rem 1.25rem; overflow-y: auto; user-select: text; &:focus-visible { outline-offset: -3px; border-radius: var(--large-increased); } & .empty { font-family: var(--sans); } }
-.log-line { display: flex; align-items: flex-start; gap: 1rem; padding: .125rem 0; }
+.log-line { display: flex; align-items: flex-start; gap: 1rem; padding: .25rem 0; }
 .log-time { flex: none; color: var(--on-surface-variant); user-select: none; }
 .log-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; & b { font-weight: 500; } }
+.log-subject { color: var(--primary); }
+.log-newest { display: block; color: var(--on-surface-variant); }
+@media (max-width: 599px) { .log-line { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: .375rem 0; } }
 .requests-wrap { position: relative; }
 /* Laid over the end of the summary, whose padding keeps the text clear of it. */
 .requests-reset { position: absolute; top: .5rem; right: .5rem; z-index: 1; }
@@ -389,6 +396,18 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 @keyframes setup-run { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
 @media (prefers-reduced-motion: reduce) { .setup-bar.busy > div { width: 100%; animation: none; opacity: .6; } .setup-card { animation: none; } }
 .setup-bar-meta { display: flex; justify-content: space-between; gap: 1rem; font: var(--body-small); color: var(--on-surface-variant); }
+/* The preferred release groups in order, ending with any other group. */
+.setup-add-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem; }
+.setup-groups { &, & ol { display: grid; gap: 2px; } & ol:empty { display: none; } }
+.setup-group {
+  display: flex; align-items: center; min-height: 3.5rem; padding: .5rem .5rem .5rem 1rem; border-radius: var(--extra-small); background: var(--surface-container);
+  &:first-child, ol:empty + & { border-top-left-radius: var(--large); border-top-right-radius: var(--large); }
+  ol + & { border-bottom-left-radius: var(--large); border-bottom-right-radius: var(--large); }
+  & .rule-mark { flex: none; width: 2rem; font: var(--title-small); color: var(--primary); }
+  & b { flex: 1; min-width: 0; font: var(--title-small); color: var(--on-surface); overflow-wrap: anywhere; }
+  & .field-hint { display: block; }
+  &.switch-row { gap: 0; padding: .5rem 1rem; & > .rule-mark + span { flex: 1; margin-right: 1rem; } }
+}
 /* What the first downloads will be. */
 .setup-search { display: grid; gap: .5rem; }
 .setup-total { font: var(--body-large); color: var(--on-surface-variant); & strong { color: var(--on-surface); } }
@@ -420,10 +439,12 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 .add-picked { display: flex; align-items: center; gap: 1.25rem; font: var(--body-medium); & .sr-poster { width: 4.5rem; & .poster { border-radius: var(--medium); } } & .section-title { font: var(--headline-small); white-space: normal; text-wrap: balance; } & .add-entry-meta { margin-top: .25rem; } }
 .add-note, .add-note.warn, .add-note.info { display: flex; align-items: flex-start; gap: .75rem; padding: .75rem 1rem; border-radius: var(--large); background: var(--surface-container); color: var(--on-surface); font: var(--body-medium); & span { flex: 1; min-width: 0; } & .mono { overflow-wrap: anywhere; } & .icon { flex: none; color: var(--info); } &.warn .icon { color: var(--warn); } & .btn { margin-block: -.375rem; } }
 .modal .add-note { padding: 0; background: none; }
-/* A picked show gets the page's full width for Feed beside Releases; narrower, they stack. */
+/* A picked show gets the page's full width for its profile and feed beside Releases; narrower, they stack and the rules
+   make room for the releases. */
 .page.add-two { max-width: 48rem; }
 .add-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-@media (min-width: 1024px) { .page.add-two { max-width: 78rem; } .add-cols { grid-template-columns: clamp(20rem, 32%, 26rem) minmax(0, 1fr); &.solo { grid-template-columns: minmax(0, 36rem); } } }
+@media (min-width: 1024px) { .page.add-two { max-width: 78rem; } .add-cols { grid-template-columns: clamp(20rem, 32%, 26rem) minmax(0, 1fr); } }
+@media (max-width: 1023px) { .add-cols section:has(> .show-rules) { display: none; } }
 .add-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; min-height: 2.5rem; font: var(--body-small); & .section-title { font: var(--title-large); color: var(--primary); } & .add-all { margin-left: auto; display: flex; gap: .25rem; } }
 .add-feed { align-items: flex-start; gap: 1rem; padding: .875rem 1rem; cursor: pointer; & input { margin-top: .125rem; }
   & .feed-name { overflow-wrap: anywhere; }
@@ -442,11 +463,10 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   .add-release { gap: .75rem; & .ep-no { width: 3.5rem; } & .release-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; } }
 }
 
-.filename-editor { display: grid; gap: .65rem; min-width: 0; }
+.filename-editor { display: grid; gap: .65rem; min-width: 0; label + & { margin-top: .5rem; } }
 .filename-choices { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .85rem; }
-.filename-choices button[aria-pressed="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
 .filename-editor output, .rename-record { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; }
-.filename-editor summary, .rename-record summary { cursor: pointer; font-size: .875rem; }
+.rename-record summary { cursor: pointer; font-size: .875rem; }
 .rename-record { padding: .8rem 0; border-bottom: 1px solid var(--outline-variant); }
 .rename-record .filename-choices { justify-content: space-between; }
 
@@ -482,6 +502,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 /* ---- Profiles ------------------------------------------------------------------------------- */
 
 .profiles-page { max-width: 64rem; margin-inline: 0; }
+.profile-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 3.5rem; & > div { flex: 0 1 18rem; min-width: 0; } }
 .profile-list { display: flex; flex-direction: column; gap: 2px; container-type: inline-size; }
 .profile-entry {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "detail detail"; gap: .75rem 1rem; padding: 1rem;
@@ -489,18 +510,18 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   &:first-child { border-top-left-radius: var(--large-increased); border-top-right-radius: var(--large-increased); }
   &:last-child { border-bottom-left-radius: var(--large-increased); border-bottom-right-radius: var(--large-increased); }
 }
-.profile-title { grid-area: title; min-width: 0; & h2 { font: var(--title-large); } & p { font: var(--body-medium); color: var(--on-surface-variant); } }
-.profile-actions { grid-area: actions; display: flex; margin: -.25rem -.25rem 0 0; }
+.profile-title { grid-area: title; min-width: 0; & h2 { font: var(--title-large); } & p { font: var(--body-medium); color: var(--on-surface-variant); } & .btn { margin: .25rem 0 -.5rem -.75rem; } }
+.profile-actions { grid-area: actions; display: flex; align-self: start; margin: -.375rem -.5rem 0 0; }
 .profile-detail {
   grid-area: detail; display: grid; align-content: start; gap: .75rem; min-width: 0; color: var(--on-surface-variant);
   & ol { display: grid; gap: .75rem; }
-  & li { display: flex; gap: .75rem; }
 }
+.profile-line { display: flex; gap: .75rem; color: var(--on-surface-variant); }
 @container (min-width: 44rem) {
-  .profile-entry { grid-template-columns: 14rem minmax(0, 1fr) 5rem; grid-template-areas: "title detail actions"; column-gap: 1.5rem; padding: 1.25rem; }
+  .profile-entry { grid-template-columns: 14rem minmax(0, 1fr) auto; grid-template-areas: "title detail actions"; column-gap: 1.5rem; padding: 1.25rem; }
   .profile-detail { padding-top: .125rem; }
 }
-.profile-number { flex: none; min-width: 1rem; font: var(--title-small); line-height: 1.625rem; color: var(--primary); }
+.profile-number { flex: none; min-width: 1.25rem; font: var(--title-small); line-height: 1.625rem; color: var(--primary); }
 .profile-reading, .profile-phrase { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; min-width: 0; line-height: 1.625rem; }
 .profile-reading { column-gap: .75rem; }
 .profile-from { color: var(--on-surface); font-weight: 600; }
@@ -510,8 +531,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   & > span { min-width: 0; }
   & .icon { width: 1rem; height: 1rem; }
 }
-/* What a title must not have is struck out. */
-.exclude .profile-term { --box: transparent; --on: var(--on-surface-variant); box-shadow: inset 0 0 0 1px var(--outline); text-decoration: line-through; }
+.exclude .profile-term { --box: transparent; --on: var(--on-surface-variant); box-shadow: inset 0 0 0 1px var(--outline); }
 .profile-old, .profile-legacy legend { display: flex; align-items: center; gap: .5rem; }
 .profile-old { font: var(--body-medium); }
 .profile-note { padding: .75rem 1rem; border-radius: var(--large); background: var(--secondary-container); color: var(--on-secondary-container); font: var(--body-medium); & .link { color: inherit; text-decoration: underline; } }
@@ -521,32 +541,74 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 .profile-editor {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
   & .body { flex: 1; min-height: 0; gap: 1.5rem; padding-bottom: .5rem; overflow: hidden auto; overscroll-behavior: contain; }
-  & .actions { position: static; flex: none; align-items: center; padding-block: 1rem 1.25rem; & .error-text { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; } }
+  & .actions { position: static; flex: none; align-items: center; padding-block: 1rem 1.25rem; & .error-text { flex: 1 0 100%; overflow-wrap: anywhere; } }
   & h3 { font: var(--title-medium); color: var(--on-surface); }
   & .profile-resolution { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem 1rem; & .field-hint { grid-column: 1 / -1; } }
-  & .profile-rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-  & .profile-rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem; border-radius: var(--large-increased); background: var(--surface-container-low); }
-  & .profile-rule-head { display: flex; align-items: center; margin: -.375rem -.375rem -.125rem 0; & h4 { flex: 1; min-width: 0; font: var(--title-small); color: var(--primary); } }
-  & .profile-feed-field { & select { appearance: none; padding-right: 3rem; text-overflow: ellipsis; cursor: pointer; } & option { background: var(--surface-container-high); color: var(--on-surface); } & .icon { position: absolute; right: .75rem; top: 1rem; color: var(--on-surface-variant); pointer-events: none; } }
-  & .profile-term-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; & > div { display: grid; } }
+  & .profile-rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; & h3 + .field-hint { margin-top: -.5rem; } }
+  & .profile-feed-field { align-self: start; & select { appearance: none; padding-right: 3rem; text-overflow: ellipsis; cursor: pointer; } & option { background: var(--surface-container-high); color: var(--on-surface); } & .icon { position: absolute; right: .75rem; top: 1rem; color: var(--on-surface-variant); pointer-events: none; } }
+  & .profile-term-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; & > div { display: grid; } & .field { height: 100%; min-height: 3.5rem; } }
   & .field.profile-terms {
-    display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: .375rem; height: auto; min-height: 3.5rem; padding: 1.625rem .75rem .5rem 1rem; cursor: text;
+    display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: .375rem; padding: 1.625rem .75rem .5rem 1rem; cursor: text;
     &:focus-within { box-shadow: inset 0 -2px 0 var(--primary); }
-    & input { flex: 1 1 4rem; width: 4rem; min-width: 0; height: 1.625rem; padding: 0; border: 0; background: none; outline: none; &::placeholder { color: var(--on-surface-variant); opacity: 1; } }
+    & input { flex: 1 1 4rem; width: 1ch; min-width: 0; max-width: 100%; height: 1.625rem; padding: 0; border: 0; background: none; outline: none; &::placeholder { color: var(--on-surface-variant); opacity: .8; } }
   }
   & label:has(+ .profile-terms:focus-within) { color: var(--primary); }
-  & button.profile-term { min-height: 1.625rem; padding-right: .375rem; text-align: left; transition: var(--tone); &:hover { background: color-mix(in srgb, var(--on) 8%, var(--box)); } }
-  & .switch-row { border-radius: var(--medium); }
-  & .body .switch-row + .field-hint { padding: .25rem 1rem 0; }
+  & .profile-terms:not(.exclude) .profile-term { box-shadow: inset 0 0 0 1px var(--outline-variant); }
+  & button.profile-term { min-height: 1.625rem; padding-right: .375rem; text-align: left; transition: var(--tone); &:hover { background: color-mix(in srgb, var(--on) 8%, var(--box)); } &:active { background: color-mix(in srgb, var(--on) 10%, var(--box)); } &:focus-visible { outline-offset: 0; } }
+  & .switch-row { border-radius: var(--medium); & .field-hint { display: block; } }
   & .profile-legacy {
     display: grid; gap: .75rem; min-width: 0; margin: 0; padding: 1rem; border: 1px solid var(--warn); border-radius: var(--medium); color: var(--on-surface);
     & legend { float: left; padding: 0; font: var(--title-small); }
     & label { display: flex; align-items: flex-start; gap: .75rem; cursor: pointer; & > span { display: grid; min-width: 0; } }
   }
   & .profile-add { justify-self: start; }
+  & .preview-action { margin-inline: -.75rem auto; }
+  &.previewing > :not(.profile-preview) { display: none; }
+}
+/* Rules are connected rows. The open one stands apart from its neighbours. */
+.profile-rule-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.profile-rule {
+  position: relative; border-radius: var(--extra-small); background: var(--surface-container-low); transition: var(--morph), opacity var(--fade-fast-t) var(--fade-fast);
+  &:first-child { border-top-left-radius: var(--large); border-top-right-radius: var(--large); }
+  &:last-child { border-bottom-left-radius: var(--large); border-bottom-right-radius: var(--large); }
+  &.open { margin-block: .5rem; border-radius: var(--large-increased); &:first-child { margin-top: 0; } &:last-child { margin-bottom: 0; } }
+  &.dragging { opacity: .5; }
+  &.over-start::before, &.over-end::before { content: ""; position: absolute; inset-inline: .5rem; top: -2px; height: 3px; border-radius: 2px; background: var(--primary); pointer-events: none; }
+  &.over-end::before { top: auto; bottom: -2px; }
+}
+.profile-rule-head {
+  display: flex; align-items: stretch; border-radius: inherit; color: var(--on-surface-variant); transition: var(--tone);
+  &:has(.rule-toggle:hover) { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+  &:has(.rule-toggle:active) { background: color-mix(in srgb, var(--on-surface) 10%, transparent); }
+}
+.rule-grip { flex: none; display: grid; place-items: center; width: 2.5rem; cursor: grab; &:active { cursor: grabbing; } }
+.rule-toggle {
+  flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: .5rem; padding: .9375rem 1rem .9375rem .5rem; border-radius: inherit; text-align: left; font: var(--body-medium);
+  & .profile-reading, & > .profile-from { flex: 1; line-height: 1.625rem; }
+  & .chev { transition: transform var(--spring-fast-t) var(--spring-fast); }
+  &[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  &:focus-visible { outline-offset: -3px; border-radius: var(--medium); }
+}
+.profile-rule-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem; animation: fade-in var(--fade-t) var(--fade) both; .profile-rule-head + & { padding-top: .25rem; } & .profile-term-fields .field { min-height: 3.75rem; } & .profile-feed-field .icon { top: 1.125rem; } }
+.profile-rule-foot { display: flex; margin: 0 -.5rem -.5rem; & .btn:last-child { margin-inline-start: auto; } }
+@media (hover: none) { .rule-grip { display: none; } .rule-toggle { padding-left: 1rem; } }
+
+.profile-preview {
+  height: 90dvh;
+  & .body { align-content: start; gap: 1rem; }
+  & .switch-row { min-width: 0; font: var(--body-medium); }
+  & .chip { max-width: 18rem; }
+  & .chip-count { font-weight: 400; }
+  & .profile-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
+    & li { display: flex; gap: .75rem; padding: .625rem 1rem; border-radius: var(--extra-small); background: var(--surface-container-low); overflow-wrap: anywhere; & > .icon { color: var(--primary); } & > div { min-width: 0; color: var(--on-surface); } }
+    & li:first-child { border-top-left-radius: var(--large); border-top-right-radius: var(--large); }
+    & li:last-child { border-bottom-left-radius: var(--large); border-bottom-right-radius: var(--large); }
+    & .refused { & > .icon, & > div > p:first-child { color: var(--on-surface-variant); } }
+  }
+  & .profile-verdict { display: flex; flex-wrap: wrap; column-gap: .75rem; font: var(--body-small); color: var(--on-surface-variant); }
 }
 @media (pointer: coarse) { .profile-editor button.profile-term { min-height: 2.25rem; } }
-@media (forced-colors: active) { .profile-term { border: 1px solid ButtonBorder; } }
+@media (forced-colors: active) { .profile-term, .profile-rule, .profile-results > li { border: 1px solid ButtonBorder; } }
 @media (max-width: 36rem) {
   .profile-editor {
     & h2 { padding: 1.25rem 1rem .75rem; }
@@ -554,7 +616,9 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
     & .actions { padding-inline: 1rem; }
     & .profile-resolution { grid-template-columns: minmax(0, 1fr); }
     & .seg > button { flex: 1; min-width: 0; padding-inline: .25rem; }
-    & .profile-rule { padding: .75rem; }
+    & .profile-rule-body { padding-inline: .75rem; }
     & .profile-term-fields { grid-template-columns: minmax(0, 1fr); }
   }
+  /* One line that scrolls sideways, so the releases stay in view. */
+  .profile-tally { flex-wrap: nowrap; min-height: 2.5rem; margin: -.25rem -1rem; padding: .25rem 1rem; overflow-x: auto; scrollbar-width: none; & .chip { flex: none; } }
 }

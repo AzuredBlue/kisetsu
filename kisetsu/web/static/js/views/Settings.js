@@ -72,7 +72,7 @@ async function applyRenames(selected, setStatus) {
       const result = await apiFetch('/api/settings/rename', { method: 'POST', json: plan, quiet: true });
       if (result.confirmed) confirmed++;
       else pending.set(plan.id, plan);
-    } catch (err) { errors.push(`${plan.old} — ${err.message}`); }
+    } catch (err) { errors.push(`${plan.old}: ${err.message}`); }
     progress('Renaming');
   }
   // qBittorrent updates its file list asynchronously. Only read the journal here.
@@ -88,7 +88,7 @@ async function applyRenames(selected, setStatus) {
       if (!plan || row.status === 'Requested' || row.queued) continue;
       pending.delete(row.id);
       if (row.status === 'Renamed' && row.changes.at(-1)?.files[0][1] === plan.new) confirmed++;
-      else errors.push(`${plan.old} — ${row.status}`);
+      else errors.push(`${plan.old}: ${row.status}`);
     }
   }
   if (pending.size) toast(`${confirmed} of ${total} confirmed. ${pending.size} still awaiting confirmation. Check Rename history.`, 'info');
@@ -133,7 +133,7 @@ function renameSeriesDialog({ plans, skipped, warnings }) {
 function RenameProgress({ label, done, total }) {
   const percent = 100 * done / total;
   return html`<span class="rename-progress" role="progressbar" aria-label=${label} aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${done}>
-    <span class="tabular">${label} · ${done} of ${total}</span>
+    <span class="tabular">${label}, ${done} of ${total}</span>
     <span class="rename-track" style=${`--complete:${percent}%`}><span /></span>
   </span>`;
 }
@@ -302,7 +302,7 @@ export function Settings() {
             <${SetRow} name="Seed ratio" htmlFor="set-ratio" hint="Stop seeding at this ratio. Shows can set their own." size="num"><input id="set-ratio" type="number" step="0.1" min="0" class="field num" ...${bind('default_seed_ratio')} /><//>
             <${SetRow} name="Delete watched" hint="Delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
             <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
-            <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution"><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
+            <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution."><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
             <${SetRow} name="Notifications"><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
           </div>
         </section>
@@ -317,8 +317,8 @@ export function Settings() {
         <section class="sec-backup">
           <h2 class="section-title section-gap">Backup</h2>
           <div class="card card-divided form-grid">
-            <${SetRow} name="Export" hint="Settings, shows, feeds and history"><button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export backup'}</button><//>
-            <${SetRow} name="Restore" hint="Replaces your settings, shows, feeds and history after a preview"><button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Choose file…'}</button><//>
+            <${SetRow} name="Export" hint="Settings, shows, feeds and history."><button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export backup'}</button><//>
+            <${SetRow} name="Restore" hint="Replaces your settings, shows, feeds and history after a preview."><button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Choose file…'}</button><//>
           </div>
         </section>
         ${updateState ? html`<section class="sec-version">

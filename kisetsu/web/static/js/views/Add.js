@@ -3,9 +3,10 @@ import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../
 import { apiFetch } from '../api.js';
 import { go } from '../router.js';
 import { useResource } from '../store.js';
-import { addList } from '../data.js';
+import { Select } from '../m3/Menu.js';
+import { addList, feeds as feedsData, profiles } from '../data.js';
 import { Icon, Spinner } from '../components/Icon.js';
-import { Poster } from '../components/ShowSummary.js';
+import { Poster, RuleList } from '../components/ShowSummary.js';
 import { toast } from '../components/Toast.js';
 import { LoadError } from '../components/LoadError.js';
 import { plural, relativeTime } from '../format.js';
@@ -32,14 +33,15 @@ function grouped(entries) {
   return [...groups.values()].sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
 }
 
-function EntryRow({ entry, onOpen }) {
+// The entry's list is named only where the heading above it, `group`, says something else.
+function EntryRow({ entry, group, onOpen }) {
   const facts = [AIR_LABELS[entry.status] || null, entry.season, entry.total_episodes ? `${entry.total_episodes} ep` : null].filter(Boolean).join(', ');
   const art = { id: `al-${entry.anilist_id}`, title: entry.title, cover: entry.cover };
   return html`<li><button type="button" class="add-entry" onClick=${() => onOpen(entry)}>
     <div class="sr-poster"><${Poster} show=${art} dim=${false} small /></div>
     <div class="grow">
       <div class="add-entry-title truncate" title=${entry.title}>${entry.title}</div>
-      <div class="add-entry-meta">${listPill(entry)}<span class="muted truncate">${facts}</span></div>
+      <div class="add-entry-meta">${entry.list_label === group ? null : listPill(entry)}<span class="muted truncate">${facts}</span></div>
     </div>
     ${entry.followed ? html`<span class="muted">Following</span>` : null}
     <${Icon} name="forward" small />
@@ -83,7 +85,7 @@ function PickEntry({ list, text, setText, onOpen }) {
         ${text ? 'Nothing on your list matches.' : 'Your list has no entries to add.'}
         <p class="field-hint">Entries you are watching, rewatching, paused or dropped show here, but not Completed ones. Planning entries are added by themselves once their season is the current or next one. To add something else, put it on your Watching list on AniList, then press Sync now.</p>
       </li>` : null}
-      ${groups.map(group => html`<li class="list-head" key=${`head-${group.label}`}><span>${group.label}</span><span class="muted tabular">${group.entries.length}</span></li>${group.entries.map(entry => html`<${EntryRow} key=${entry.anilist_id} entry=${entry} onOpen=${onOpen} />`)}`)}
+      ${groups.map(group => html`<li class="list-head" key=${`head-${group.label}`}><span>${group.label}</span><span class="muted tabular">${group.entries.length}</span></li>${group.entries.map(entry => html`<${EntryRow} key=${entry.anilist_id} entry=${entry} group=${group.label} onOpen=${onOpen} />`)}`)}
     </ul></div>`}
   </div>`;
 }
@@ -243,7 +245,9 @@ function Releases({ group, picked, watched, onToggle }) {
 
 const NO_PICKS = new Set();
 
-function PickReleases({ entry, onBack }) {
+function PickReleases({ entry, choices }) {
+  const feeds = useResource(feedsData);
+  const [profile, setProfile] = useState(() => choices.find(p => p.is_default)?.id || 0);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -259,7 +263,7 @@ function PickReleases({ entry, onBack }) {
   const retry = () => { setError(null); setResult(null); setAttempt(n => n + 1); };
   useEffect(() => {
     let live = true;
-    apiFetch('/api/add/search', { method: 'POST', json: { anilist_id: entry.anilist_id }, quiet: true })
+    apiFetch('/api/add/search', { method: 'POST', json: { profile_id: profile, anilist_id: entry.anilist_id }, quiet: true })
       .then(body => {
         if (!live) return;
         setResult(body);
@@ -272,7 +276,7 @@ function PickReleases({ entry, onBack }) {
       })
       .catch(err => { if (live) setError(err); });
     return () => { live = false; };
-  }, [entry.anilist_id, attempt]);
+  }, [entry.anilist_id, profile, attempt]);
   const toggle = (release) => {
     setPicks(all => {
       const next = new Set(all[feedId]);
@@ -289,7 +293,7 @@ function PickReleases({ entry, onBack }) {
   const add = async () => {
     setAdding(true);
     try {
-      const body = await apiFetch('/api/add/confirm', { method: 'POST', json: { anilist_id: entry.anilist_id, feed_id: feedId, item_keys: [...picked] } });
+      const body = await apiFetch('/api/add/confirm', { method: 'POST', json: { profile_id: profile, anilist_id: entry.anilist_id, feed_id: feedId, item_keys: [...picked] } });
       const parts = [`Added ${entry.title}.`];
       // Episodes already on disk are added too, so qBittorrent can check their files.
       const checked = Math.min(plan.disk, body.started);
@@ -308,7 +312,8 @@ function PickReleases({ entry, onBack }) {
     : plan.unsure ? `${plan.disk} on disk`
     : `${plan.disk} on disk, nothing to download`;
   const upcoming = entry.status === 'NOT_YET_RELEASED';
-  const feedName = result && result.nothing_offered ? (feedId === 0 ? 'Auto-discover' : (result.feeds.find(g => g.feed_id === feedId) || {}).feed_name) : group && group.feed_name;
+  const chosen = choices.find(p => p.id === profile);
+  const feedName = result && result.feeds.find(g => g.feed_id === feedId)?.feed_name;
   const blocked = adding || (result && result.nothing_offered ? feedId === null : !group);
   const bar = result && (result.nothing_offered || result.feeds.length) ? html`<div class="add-bar">
     <div class="add-outcome">
@@ -325,50 +330,53 @@ function PickReleases({ entry, onBack }) {
         <div class="add-entry-meta">${listPill(entry)}<span class="muted">${[AIR_LABELS[entry.status] || null, entry.total_episodes ? `${entry.total_episodes} episodes` : null].filter(Boolean).join(', ')}</span></div>
       </div>
     </div>
-    ${error ? html`<${LoadError} what="the releases for this show" error=${error} reload=${retry} />` : null}
-    ${!result && !error ? html`<div class="card card-pad row"><${Spinner} small /><span class="muted">Searching your feeds for this show. This takes a few seconds.</span></div>` : null}
-    ${result ? html`
-      <${Notes} result=${result} />
-      ${result.nothing_offered ? html`
-        <div class="add-cols solo">
-          <section class="add-section">
-            <div class="add-section-head"><h3 class="section-title">Feed</h3><span class="muted">${upcoming ? 'Nothing has been released yet.' : 'None of your feeds offers a release of this show right now.'}</span></div>
-            <div class="card feeds-card"><ul class="feed-list">
-              ${[{ feed_id: 0, feed_name: 'Auto-discover', hint: 'The first feed that posts an episode is used, then kept.' }, ...result.feeds.map(g => ({ ...g, hint: 'Only this feed is used.' }))].map(g => html`<li key=${g.feed_id}><label class=${`feed-row add-feed${g.feed_id === feedId ? ' selected' : ''}`}>
+    <div class="add-cols">
+      <div class="stack">
+        ${chosen ? html`<section>
+          <label for="add-profile">Profile</label>
+          <${Select} id="add-profile" disabled=${adding || (!result && !error)} value=${profile}
+            options=${choices.map(p => [p.id, p.name])}
+            onChange=${id => { if (id !== profile) { setResult(null); setError(null); setProfile(id); } }} />
+        </section>` : null}
+        ${result && result.feeds.length > 1 ? html`<section class="add-section">
+          <div class="add-section-head"><h3 class="section-title">Feed</h3>${result.nothing_offered ? null : html`<span class="muted">Later episodes come from the feed you pick.</span>`}</div>
+          <div class="card feeds-card"><ul class="feed-list">
+            ${result.nothing_offered
+              ? [{ feed_id: 0, feed_name: 'Any feed', hint: 'The first release that fits the profile decides.' }, ...result.feeds.map(g => ({ ...g, hint: 'Take releases only from this feed.' }))].map(g => html`<li key=${g.feed_id}><label class=${`feed-row add-feed${g.feed_id === feedId ? ' selected' : ''}`}>
                 <input type="radio" name="add-feed" checked=${g.feed_id === feedId} onChange=${() => setFeedId(g.feed_id)} />
                 <div class="feed-main"><div class="feed-name">${g.feed_name}</div><div class="add-feed-diff">${g.hint}</div></div>
-              </label></li>`)}
-            </ul></div>
-          </section>
-        </div>`
-      : result.feeds.length ? html`
-        <div class="add-cols">
-          <section class="add-section">
-            <div class="add-section-head"><h3 class="section-title">Feed</h3><span class="muted">Downloads for this show come from this feed.</span></div>
-            <div class="card feeds-card"><ul class="feed-list">
-              ${result.feeds.map(g => html`<${FeedOption} key=${g.feed_id} group=${g} groups=${result.feeds} active=${g.feed_id === feedId} onFeed=${(chosen) => choose(chosen, result.watched)} />`)}
-            </ul></div>
-          </section>
-          <section class="add-section">
-            <div class="add-section-head">
-              <h3 class="section-title">Releases</h3>
-              ${group ? html`<span class="add-all">
-                <button type="button" class="btn plain sm" disabled=${counts.covered.size === counts.offered.size} onClick=${() => setPicks(all => ({ ...all, [feedId]: pickAll(group) }))}>All</button>
-                <button type="button" class="btn plain sm" disabled=${!picked.size} onClick=${() => setPicks(all => ({ ...all, [feedId]: new Set() }))}>None</button>
-              </span>` : null}
-            </div>
-            <div class="card feeds-card">
-              ${group ? html`<${Releases} key=${group.feed_id} group=${group} picked=${picked} watched=${result.watched} onToggle=${toggle} />` : html`<div class="add-empty">Pick a feed to see its releases.</div>`}
-            </div>
-          </section>
-        </div>`
-      : html`<div class="card empty">You have no RSS feeds yet. Add one on the <a class="link" href="#feeds">RSS Feeds</a> page, then try again.</div>`}
-      ${bar}` : null}
+              </label></li>`)
+              : result.feeds.map(g => html`<${FeedOption} key=${g.feed_id} group=${g} groups=${result.feeds} active=${g.feed_id === feedId} onFeed=${(picked) => choose(picked, result.watched)} />`)}
+          </ul></div>
+        </section>` : null}
+        ${chosen ? html`<section><${RuleList} profile=${chosen} feeds=${feeds.data} /></section>` : null}
+      </div>
+      <section class="add-section">
+        <div class="add-section-head">
+          <h3 class="section-title">Releases</h3>
+          ${group ? html`<span class="add-all">
+            <button type="button" class="btn plain sm" disabled=${counts.covered.size === counts.offered.size} onClick=${() => setPicks(all => ({ ...all, [feedId]: pickAll(group) }))}>All</button>
+            <button type="button" class="btn plain sm" disabled=${!picked.size} onClick=${() => setPicks(all => ({ ...all, [feedId]: new Set() }))}>None</button>
+          </span>` : null}
+        </div>
+        ${error ? html`<${LoadError} what="the releases for this show" error=${error} reload=${retry} />` : null}
+        ${!result && !error ? html`<div class="card card-pad row"><${Spinner} small /><span class="muted">Searching your feeds for this show. This takes a few seconds.</span></div>` : null}
+        ${result ? html`
+          <${Notes} result=${result} />
+          <div class="card feeds-card">
+            ${group ? html`<${Releases} key=${group.feed_id} group=${group} picked=${picked} watched=${result.watched} onToggle=${toggle} />`
+              : html`<div class="add-empty">${!result.nothing_offered ? 'Pick a feed to see its releases.'
+                : !result.feeds.length ? html`This profile has no feed to search. Add one on the <a class="link" href="#feeds">RSS Feeds</a> page, then try again.`
+                : `${upcoming ? 'Nothing has been released yet.' : 'No release fits this profile right now.'} Kisetsu downloads the first one that does.`}</div>`}
+          </div>` : null}
+      </section>
+    </div>
+    ${bar}
   </div>`;
 }
 
 export function Add({ route }) {
-  const list = useResource(addList);
+  const list = useResource(addList), choices = useResource(profiles);
   const [text, setText] = useState('');
   const scroll = useRef(0);
   const id = route.id;
@@ -389,7 +397,10 @@ export function Add({ route }) {
   useEffect(() => { if (entry && entry.followed) go(entry.show_id); }, [entry && entry.followed]);
   let body;
   if (!id) body = html`<${PickEntry} list=${list} text=${text} setText=${setText} onOpen=${open} />`;
-  else if (entry && !entry.followed) body = html`<${PickReleases} key=${entry.anilist_id} entry=${entry} />`;
+  else if (entry && !entry.followed && !choices.data) body = choices.error
+    ? html`<${LoadError} what="profiles" error=${choices.error} reload=${choices.reload} />`
+    : html`<${Spinner} small />`;
+  else if (entry && !entry.followed) body = html`<${PickReleases} key=${entry.anilist_id} entry=${entry} choices=${choices.data} />`;
   else if (list.data) body = entry ? null : html`<div class="card empty">That show is not on your AniList list. <button type="button" class="link" onClick=${() => go('add')}>Back to the list</button></div>`;
   else if (list.error) body = html`<${LoadError} what="your AniList list" error=${list.error} reload=${list.reload} />`;
   else body = html`<div class="card card-pad row"><${Spinner} small /><span class="muted">Reading your list…</span></div>`;

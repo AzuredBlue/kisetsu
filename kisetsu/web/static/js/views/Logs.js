@@ -10,6 +10,14 @@ import { toast } from '../components/Toast.js';
 
 const MARKS = { ERROR: ['ERROR', 'bad'], WARNING: ['WARN', 'warn'], DEBUG: ['DEBUG', 'info'] };
 
+// "Show eps 1-11: skipped 11 releases. Newest: [Group] ...": the episodes a line is about and its example stand apart from
+// what was done. Any other message is shown as it is.
+const SUBJECT = /^(.+? eps? \d[\d, –-]*:)(.*?)(?: (Newest: .+))?$/s;
+function message(text) {
+  const [, subject, body, newest] = SUBJECT.exec(text) || [];
+  return subject ? html`<span class="log-subject">${subject}</span>${body}${newest ? html` <span class="log-newest">${newest}</span>` : null}` : text;
+}
+
 // How many requests went to each site, by kind, since start or the last reset: to see what costs requests.
 function Requests() {
   const { data, reload } = useResource(requestsData);
@@ -56,7 +64,7 @@ export function Logs() {
           const mark = MARKS[l.level];
           return html`<div class="log-line" key=${l.seq}>
             <span class="log-time">${localTime(l.at, true)}</span>
-            <span class="log-msg">${mark ? html`<b class=${mark[1]}>${mark[0]} </b>` : null}${l.message}</span>
+            <span class="log-msg">${mark ? html`<b class=${mark[1]}>${mark[0]} </b>` : null}${message(l.message)}</span>
           </div>`;
         })}
       </div>

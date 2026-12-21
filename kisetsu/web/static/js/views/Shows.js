@@ -120,7 +120,7 @@ export function Shows() {
       <${Icon} name="search" small />
       <input ref=${filter} class="field" type="search" placeholder="Filter shows" aria-label="Filter shows" title="Press / to filter" value=${query} onInput=${(e) => search(e.target.value)} onKeyDown=${onFilterKey} />
     </div>
-    <button type="button" class="btn sm primary" onClick=${() => go('add')} aria-label="Add show" title="Add a show from your AniList list and pick the feed to download it from"><${Icon} name="plus" small /><span>Add show</span></button>
+    <button type="button" class="btn sm primary" onClick=${() => go('add')} aria-label="Add show" title="Add a show from your AniList list"><${Icon} name="plus" small /><span>Add show</span></button>
     <${Seg} small icons label="View" value=${view} onChange=${changeView} options=${[['grid', 'Grid view', 'grid', 'Poster grid'], ['list', 'List view', 'list', 'Compact list']]} />
   </div>`;
   return html`<div class="page full">

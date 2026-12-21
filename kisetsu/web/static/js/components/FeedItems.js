@@ -25,16 +25,15 @@ const query = (feedId, mine, size, page) => `${feedId === null ? '' : `feed_id=$
 function FeedPills({ feeds, selected, onSelect }) {
   return html`<div class="chips" role="group" aria-label="Feed">
     <button type="button" class="chip" aria-pressed=${String(selected === null)} onClick=${() => onSelect(null)}>All feeds</button>
-    ${feeds.map(feed => html`<button type="button" class="chip" key=${feed.id} aria-pressed=${String(selected === feed.id)} onClick=${() => onSelect(feed.id)}>${feed.name}</button>`)}
+    ${feeds.map(feed => html`<button type="button" class="chip" key=${feed.id} aria-pressed=${String(selected === feed.id)} onClick=${() => onSelect(feed.id)}><span class="truncate">${feed.name}</span></button>`)}
   </div>`;
 }
 
 function Status({ feeds, selected, recent }) {
   const feed = selected === null ? null : feeds.find(f => f.id === selected);
-  const failing = feed ? (feed.failing_since ? feed : null) : feeds.find(f => f.failing_since);
   const lastRead = feed ? feed.last_ok_at : feeds.reduce((best, f) => (f.last_ok_at && (!best || f.last_ok_at > best) ? f.last_ok_at : best), null);
   return html`<div class="row wrap feed-status">
-    ${failing ? feedHealth(failing) : lastRead ? feedHealth({ last_ok_at: lastRead }) : html`<span class="muted">Not read yet</span>`}
+    ${feed?.failing_since ? feedHealth(feed) : lastRead ? feedHealth({ last_ok_at: lastRead }) : html`<span class="muted">Not read yet</span>`}
     ${recent ? html`<span class="muted">${recent} new in the last day</span>` : null}
   </div>`;
 }

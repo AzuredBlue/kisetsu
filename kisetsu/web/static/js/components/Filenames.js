@@ -29,12 +29,12 @@ export function FilenameEditor({ id, value, onChange, fallback = '', name = '', 
   const padded = size => onChange(pattern.replace(/\{(episode|source)(?::0?[123])?\}/g, (match, key) => key === number ? size : match));
   return html`<div class="filename-editor">
     <div class="filename-choices">${Object.entries(formats).map(([label, format]) => html`
-      <button key=${label} type="button" class="btn sm" aria-pressed=${pattern === format} onClick=${() => onChange(format)}>${label}</button>`)}</div>
+      <button key=${label} type="button" class="chip" aria-pressed=${pattern === format} onClick=${() => onChange(format)}>${label}</button>`)}</div>
     <input id=${id} class="field mono" value=${value} placeholder=${fallback} onInput=${e => onChange(e.target.value)} spellcheck="false" />
     <div class="filename-choices"><span class="muted">Episode</span>${[['1',`{${number}:1}`],['01',`{${number}}`],['001',`{${number}:03}`]].map(([label, token]) => html`
-      <button type="button" key=${label} class="btn sm" aria-pressed=${pattern.includes(token)} onClick=${() => padded(token)}>${label}</button>`)}</div>
+      <button type="button" key=${label} class="chip" aria-pressed=${pattern.includes(token)} onClick=${() => padded(token)}>${label}</button>`)}</div>
     <output class="mono" aria-live="polite">${sample}</output>
-    <details><summary>Filename tokens</summary>
+    <details class="adv"><summary>Filename tokens</summary>
       <p class="field-hint">Include {episode} for the matched episode or {source} for the original release number. Optional tokens include {name}, {season}, {title} (AniList episode title when available), {group}, {resolution}, {year}, {version} (v2 and later), {anilist}, {codec}, {audio}, {language} or {media_source}. The extension stays.</p>
     </details>
   </div>`;

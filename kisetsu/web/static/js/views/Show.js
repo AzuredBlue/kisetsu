@@ -1,3 +1,4 @@
+import { searchFeedback } from '../searchFeedback.js';
 import { html, useEffect, useLayoutEffect, useMemo, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
@@ -14,13 +15,12 @@ import { FilenameEditor } from '../components/Filenames.js';
 import { useDraft } from '../components/useDraft.js';
 import { toast } from '../components/Toast.js';
 import { EpisodeList, ReleaseList, useRowAction } from '../components/Episodes.js';
-import { airSummary, deleteShow, dimmed, doneText, Poster, ProgressBar, StatusTag, togglePause, whenClass } from '../components/ShowSummary.js';
+import { airSummary, deleteShow, doneText, Poster, ProgressBar, Rule, ruleGroups, RuleList, togglePause, whenClass } from '../components/ShowSummary.js';
 
 // The values the side form starts from.
 function initialForm(page) {
   return {
     profile_id: page.profile_id || 0,
-    feed_id: page.feed && ['pinned', 'locked'].includes(page.feed.state) ? page.feed.id : 0,
     filename_template: page.filenames?.template || '',
     filename_name: page.filenames?.name || '',
     filename_season: String(page.filenames?.season ?? ''),
@@ -32,17 +32,37 @@ function initialForm(page) {
   };
 }
 
-// How the feed was chosen, in the words used everywhere: Auto-discover, Trying, Picked by you, Locked.
-function feedHint(page) {
-  const feed = page.feed;
-  if (!feed) return page.released ? 'Auto-discover: feeds are tried in priority order.' : 'Auto-discover: the first feed to post is used.';
-  if (feed.state === 'locked') return 'Locked: every episode comes from this feed.';
-  if (feed.state === 'pinned') return 'Picked by you. Locks after its first download.';
-  if (feed.state === 'candidate') return 'Trying: posted first; a higher feed can still win.';
-  return 'Trying. Locks after its first download.';
+// What the show is held to: the rule its releases came from, or only a feed. Without either, or with another profile picked, the profile's rules.
+function ShowRules({ page, profile, feeds, changed, onUnlock }) {
+  const { release_rule: lock, feed } = page;
+  const held = !changed && feed && ['locked', 'pinned'].includes(feed.state);
+  const rule = held && lock ? profile?.rules[lock.number - 1] : null;
+  const count = profile?.rules.length;
+  return html`
+    ${held ? html`<ul class="show-rules"><${Rule} mark=${html`<${Icon} name="lock" small />`}
+      name=${lock ? lock.group || (rule ? ruleGroups(rule) : `Rule ${lock.number}`) : feed.name}
+      note=${lock ? `Locked to rule ${lock.number}${count > 1 ? ` of ${count}` : ''}, from ${feed.name}` : 'The only feed this show uses'} rule=${rule}>
+        <button type="button" class="btn sm" onClick=${onUnlock} title="Let the profile pick again">Unlock</button>
+      <//></ul>` : null}
+    ${profile && !(held && lock) ? html`<${RuleList} profile=${profile} feeds=${held ? null : feeds} />` : null}`;
 }
 
-function Header({ page, now }) {
+// What the show's releases come from: the group or feed it is locked to, else its profile.
+function SourceFact({ page, profile }) {
+  const { release_rule: lock, feed } = page;
+  const from = feed ? ` from ${feed.name}` : '';
+  if (lock) {
+    const rule = profile?.rules[lock.number - 1];
+    return html`<span class="feed-fact" title=${`Locked to rule ${lock.number}${profile ? ` of ${profile.name}` : ''}${from}`}>
+      <${Icon} name="lock" small /><b class="truncate">${lock.group || (rule ? ruleGroups(rule) : 'Release')}</b><span>rule ${lock.number}</span></span>`;
+  }
+  if (feed && ['locked', 'pinned'].includes(feed.state)) {
+    return html`<span class="feed-fact" title=${`Takes releases only${from}`}><${Icon} name="lock" small /><span class="truncate">${feed.name}</span></span>`;
+  }
+  return profile ? html`<span class="feed-fact" title="Release profile"><${Icon} name="profiles" small /><span class="truncate">${profile.name}</span></span>` : null;
+}
+
+function Header({ page, now, profile }) {
   const air = airSummary(page, now);
   const alt = [page.title_romaji, page.title_english].find(t => t && t !== page.title);
   const subtitle = [alt, page.season].filter(Boolean).join(', ');
@@ -51,21 +71,19 @@ function Header({ page, now }) {
   return html`<div class="show-head">
     <div class="show-head-top">
       <div class="grow">
-        <div class="row">
-          <h2 class="show-title clamp-2" title=${page.title}>${page.title}</h2>
-          <a href=${`https://anilist.co/anime/${page.anilist_id}`} target="_blank" rel="noopener noreferrer" class="ext" title="Open on AniList" aria-label="Open on AniList"><${Icon} name="link" /></a>
-        </div>
+        <h2 class="show-title clamp-2" title=${page.title}>${page.title}</h2>
         ${subtitle ? html`<p class="muted truncate" style="margin-top:.25rem">${subtitle}</p>` : null}
       </div>
       <div class="row">
         ${page.status !== 'completed' ? html`<button type="button" class="btn sm" onClick=${() => togglePause(page)} title=${page.paused ? 'Resume downloads for this show' : 'Pause downloads for this show'}><${Icon} name=${page.paused ? 'play' : 'pause'} small />${page.paused ? 'Resume' : 'Pause'}</button>` : null}
         <button type="button" class="btn sm show-delete" onClick=${async () => { if (await deleteShow(page)) go(leaveTarget()); }} title="Delete show"><${Icon} name="trash" small />Delete</button>
+        <a href=${`https://anilist.co/anime/${page.anilist_id}`} target="_blank" rel="noopener noreferrer" class="btn plain icon-only" title="Open on AniList" aria-label="Open on AniList"><${Icon} name="link" /></a>
       </div>
     </div>
     <div class="show-facts">
       <span class=${`pill ${{ working: 'pill-ok', testing: 'pill-info', waiting: 'pill-info', upcoming: 'pill-info', paused: 'pill-idle', completed: 'pill-done' }[page.status]}`}>${page.status_label}</span>
       ${air.ep || air.info ? html`<span><b>${air.ep}</b> <span class=${whenClass(air.tone)} title=${air.title}>${air.info}</span></span>` : null}
-      <span class="feed-fact" title=${page.feed ? `${page.feed.name}: ${feedHint(page)}` : feedHint(page)}><${Icon} name="feeds" small /><span class="truncate">${page.feed ? page.feed.name : 'Auto-discover'}</span>${page.feed ? html`<span class=${`feed-state ${page.feed.state}`}>${page.feed.state === 'locked' ? html`<${Icon} name="lock" small />` : null}${page.feed.state_label}</span>` : null}</span>
+      <${SourceFact} page=${page} profile=${profile} />
     </div>
     ${showProgress ? html`<div class="show-progress"><${ProgressBar} show=${page} /><span class="muted tabular">${doneText(page)}</span></div>` : null}
   </div>`;
@@ -76,13 +94,13 @@ export function Show({ route }) {
   const page = useResource(showPage(id));
   const matches = useResource(feedMatches(id));
   const profiles = useResource(profilesData);
-  const feedsRes = useResource(feedsData);
+  const feeds = useResource(feedsData);
   const settings = useResource(settingsData);
   // The grid may already have the poster while the detail request is pending.
   const known = !page.data && showsData.data?.find(sh => sh.id === id);
   const now = useNow(60000);
   const [listTab, setListTab] = useState('episodes');
-  const [sideTab, setSideTab] = useState('feed');
+  const [sideTab, setSideTab] = useState('profile');
   const [saving, setSaving] = useState(false);
   const [searching, setSearching] = useState(false);
   const data = page.data;
@@ -122,13 +140,10 @@ export function Show({ route }) {
     </div>`;
   }
 
-  const feedList = feedsRes.data || [];
-  const save = async (override) => {
-    const changed = override || form.changed();
+  const save = async () => {
+    const changed = form.changed();
     const body = {};
-    let movesFeed = false;
     if ('profile_id' in changed) body.profile_id = changed.profile_id;
-    if ('feed_id' in changed) { body.feed_id = changed.feed_id; movesFeed = true; }
     if (Object.keys(changed).some(k => k.startsWith('filename_'))) {
       const season = form.value('filename_season');
       const offset = Number(form.value('filename_offset'));
@@ -142,21 +157,14 @@ export function Show({ route }) {
     if ('category' in changed) body.category = String(changed.category).trim();
     if ('seed_ratio' in changed) body.seed_ratio = changed.seed_ratio === '' ? -1 : parseFloat(changed.seed_ratio);
     if ('aliases' in changed) body.aliases = String(changed.aliases).split(',').map(a => a.trim()).filter(Boolean);
-    const unfinished = data.counts.downloading + data.counts.replacing;
-    const note = unfinished && movesFeed && body.feed_id > 0 ? 'Unfinished downloads from the old feed will be canceled and fetched again from the new one. Batch files will stay on disk, including partial files.' : '';
-    if (movesFeed && data.feed && data.feed.state === 'locked' && body.feed_id !== data.feed.id) {
-      const target = feedList.find(f => f.id === body.feed_id);
+    if ('profile_id' in changed && data.feed?.state === 'locked') {
       const ok = await confirmDialog({
-        title: `Move ${data.title}?`,
-        body: html`<p>It is locked to <b>${data.feed.name}</b> because a release was recorded from it.</p>
-          <p>Move it to ${target ? html`<b>${target.name}</b>` : 'auto-detect'} anyway? The next release downloaded will lock the show to that feed.</p>${note ? html`<p>${note}</p>` : null}`,
-        confirm: 'Move',
+        title: `Change the profile for ${data.title}?`,
+        body: html`<p>It is locked to <b>${data.release_rule?.group || data.feed.name}</b>, where its releases came from so far. The new profile picks again, so the next episodes may come from another group.</p>`,
+        confirm: 'Change profile',
       });
       if (!ok) return;
       body.release_lock = true;
-    } else if (note) {
-      const ok = await confirmDialog({ title: `Change the feed for ${data.title}?`, body: html`<p>${note}</p>`, confirm: 'Change feed' });
-      if (!ok) return;
     }
     setSaving(true);
     try {
@@ -169,21 +177,21 @@ export function Show({ route }) {
     setSaving(false);
   };
 
-  const rediscover = async () => {
-    if (data.feed && data.feed.state === 'locked') {
+  const unlock = async () => {
+    const locked = data.feed.state === 'locked';
+    if (locked) {
       const ok = await confirmDialog({
-        title: 'Reset to auto-discover?',
-        body: html`<p><b>${data.title}</b> already downloaded a release from <b>${data.feed.name}</b>. That feed is locked and is what Kisetsu keeps using.</p><p>Resetting abandons it and discovers a feed again, which may move the show to a different one.</p>`,
-        confirm: 'Reset',
+        title: `Unlock ${data.title}?`,
+        body: html`<p>It is locked to <b>${data.release_rule?.group || data.feed.name}</b>, where its releases came from so far. After unlocking, the profile picks again, so the next episodes may come from another group.</p>`,
+        confirm: 'Unlock',
       });
       if (!ok) return;
     }
     try {
-      const locked = data.feed && data.feed.state === 'locked';
       await apiFetch(`/api/shows/${id}/rediscover${locked ? '?release_lock=true' : ''}`, { method: 'POST' });
-      toast('Set to auto-discover.', 'success');
-      form.reset();
+      toast('Unlocked. The profile picks the next release.', 'success');
       page.reload();
+      matches.reload();
     } catch (err) { /* shown by apiFetch */ }
   };
 
@@ -191,10 +199,9 @@ export function Show({ route }) {
     if (searching) return;
     setSearching(true);
     try {
-      const { found, missing } = await apiFetch(`/api/shows/${id}/search-releases`, { method: 'POST' });
-      toast(found ? `Found ${found} past release${found === 1 ? '' : 's'}.${data.paused ? ' Resume the show to download them.' : ' Checking for episodes to download.'}`
-        : missing === 0 ? 'No episode is missing, so there was nothing to search for.' : 'Nothing older was found in the feeds.', found ? 'success' : 'info');
-      if (found) { setListTab('releases'); page.reload(); matches.reload(); }
+      const result = await apiFetch(`/api/shows/${id}/search-releases`, { method: 'POST' });
+      searchFeedback(result, data.paused);
+      if (result.found) { setListTab('releases'); page.reload(); matches.reload(); }
     } catch (err) { /* shown by apiFetch */ }
     setSearching(false);
   };
@@ -204,6 +211,8 @@ export function Show({ route }) {
   // The cover is asked for with CORS by its poster; asking for it without would load it again, as AniList varies on Origin.
   const artCors = data.banner ? undefined : 'anonymous';
   const matchData = matches.data;
+  const selectedProfile = profiles.data?.find(p => p.id === value('profile_id'));
+  const profileChanged = value('profile_id') !== (data.profile_id || 0);
   const numbering = (data.episode_offsets || []).find(o => data.feed && o.feed_id === data.feed.id);
   return html`<div class="show-page">
     <div class="show-backdrop" aria-hidden="true">${art ? html`<img src=${art} alt="" class=${data.banner ? 'sharp' : 'blur'} crossorigin=${artCors} />` : null}</div>
@@ -213,7 +222,7 @@ export function Show({ route }) {
     <div class="show-body">
       <div class="show-top">
         <div class="show-poster"><${Poster} show=${data} sizes=${SHOW_POSTER_SIZES} /></div>
-        <${Header} page=${data} now=${now} />
+        <${Header} page=${data} now=${now} profile=${profiles.data?.find(p => p.id === data.profile_id)} />
       </div>
       <section class="show-lists">
         <div class="pane-head">
@@ -227,12 +236,12 @@ export function Show({ route }) {
           ${listTab === 'episodes'
             ? html`<${EpisodeList} episodes=${data.episodes} groups=${matchData} paused=${data.paused} delay=${data.release_delay_minutes} watched=${data.watched} now=${new Date(now)} actions=${actions} onSearch=${searchOlder} searching=${searching} />`
             : !matchData && matches.error ? html`<${LoadError} what="the releases" error=${matches.error} reload=${matches.reload} />`
-            : html`<${ReleaseList} groups=${matchData} loading=${!matchData} actions=${actions} onUseFeed=${(feedId) => save({ feed_id: feedId })} />`}
+            : html`<${ReleaseList} groups=${matchData} loading=${!matchData} actions=${actions} />`}
         </div>
       </section>
       <aside class="show-side" aria-label="Show settings">
         <div class="pane-head">
-          <${Seg} label="Settings" value=${sideTab} onChange=${setSideTab} options=${[['feed', 'Feed'], ['download', 'Download'], ['naming', 'Naming']]} />
+          <${Seg} label="Settings" value=${sideTab} onChange=${setSideTab} options=${[['profile', 'Profile'], ['download', 'Download'], ['naming', 'Naming']]} />
         </div>
         <div class="card side-card">
           ${sideTab === 'naming' ? html`
@@ -259,18 +268,11 @@ export function Show({ route }) {
             </div>
             <p class="field-hint">Save before turning on Rename files in Settings to review existing episodes.</p>
             <button type="button" class="btn sm" onClick=${() => ['filename_name', 'filename_season', 'filename_offset', 'filename_template'].forEach(k => form.set(k, ''))}>Reset to automatic</button>
-          ` : sideTab === 'feed' ? html`
+          ` : sideTab === 'profile' ? html`
             <div>
               <label for="show-profile" class="field-label">Profile</label>
-              <${Select} id="show-profile" value=${value('profile_id')} onChange=${id => form.set('profile_id',id)} options=${[[0,'Any'], ...(profiles.data || []).map(p=>[p.id,p.name])]} />
-              <p class="field-hint">Changing profiles resets the rule. A picked or locked feed stays selected.</p>
-            </div>
-            <div>
-              <label for="show-feed-id" class="field-label">Feed</label>
-              <${Select} id="show-feed-id" value=${value('feed_id')} onChange=${(feedId) => form.set('feed_id', feedId)} options=${[[0, 'Auto-discover'], ...feedList.map(f => [f.id, `#${f.priority} ${f.name}`])]} />
-              ${data.release_rule ? html`<p class="field-hint">Locked to rule ${data.release_rule.number}</p>` : null}
-              <p class="field-hint">${feedHint(data)}${numbering && numbering.offset > 0 ? ` It numbers the season from episode ${numbering.offset + 1}.` : ''}</p>
-              ${data.feed && ['locked', 'pinned'].includes(data.feed.state) ? html`<button type="button" class="btn sm feed-reset" onClick=${rediscover} title="Let Kisetsu find the feed again by itself">${data.feed.state === 'locked' ? 'Unlock and auto-discover…' : 'Reset to auto-discover'}</button>` : null}
+              <${Select} id="show-profile" value=${value('profile_id')} onChange=${id => form.set('profile_id',id)} options=${(profiles.data || []).map(p => [p.id, p.name])} />
+              <${ShowRules} page=${data} profile=${selectedProfile} feeds=${feeds.data} changed=${profileChanged} onUnlock=${unlock} />
             </div>
             <div>
               <label for="show-aliases" class="field-label">Custom aliases</label>
@@ -280,7 +282,7 @@ export function Show({ route }) {
             <div class="matched-as">
               <span class="field-label">Matched as</span>
               ${data.learned_name
-                ? html`<span class="matched-name"><span class="mono">${data.learned_name}</span>${data.matched_season ? ` (season ${data.matched_season})` : ''}</span>`
+                ? html`<span class="matched-name"><span class="mono">${data.learned_name}</span>${data.matched_season ? ` (season ${data.matched_season})` : ''}${numbering && numbering.offset > 0 ? html`<span class="field-hint"> Its releases number the season from episode ${numbering.offset + 1}.</span>` : null}</span>`
                 : html`<span class="field-hint">By name and aliases until a release arrives.</span>`}
             </div>` : html`
             <div>

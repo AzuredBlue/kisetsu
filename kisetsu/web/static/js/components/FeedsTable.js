@@ -1,6 +1,6 @@
 const isProfile = feed => feed?.url.includes('#kisetsu-profile=');
-// The feed list with drag-to-reorder, shared by the Feeds page and the setup wizard.
-import { html, useEffect, useRef, useState } from '../ui.js';
+// The feed list, shared by the Feeds page and the setup wizard.
+import { html, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { localDate, localTime, relativeTime } from '../format.js';
 import { Icon } from './Icon.js';
@@ -54,7 +54,7 @@ function FeedForm({ feed, close }) {
       <div>
         <label class="field-label" for="feed-url">RSS URL</label>
         <input id="feed-url" class="field mono" type="url" disabled=${isProfile(feed)} required autocomplete="off" placeholder="https://…" value=${isProfile(feed) ? 'Legacy filtered feed' : url} onInput=${(e) => setUrl(e.target.value)} />
-        <p class="field-hint">${feed ? "Changing the URL keeps this feed's priority, locked shows and stored releases." : 'Added at the bottom of the list.'}</p>
+        <p class="field-hint">${feed ? "Changing the URL keeps locked shows and stored releases." : 'Choose release groups and quality in Profiles.'}</p>
       </div>
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
     </div>
@@ -65,7 +65,7 @@ function FeedForm({ feed, close }) {
 export const openFeedDialog = (feed = null) => showModal((close) => html`<${FeedForm} feed=${feed} close=${close} />`);
 
 export async function deleteFeed(feed) {
-  const usage = feed.shows > 0 ? ` ${feed.shows} show${feed.shows === 1 ? ' uses' : 's use'} it and will go back to Auto-Discover.` : '';
+  const usage = feed.shows > 0 ? ` ${feed.shows} show${feed.shows === 1 ? ' uses' : 's use'} it and will look for another feed in ${feed.shows === 1 ? 'its' : 'their'} profile.` : '';
   const ok = await confirmDialog({
     title: `Delete '${feed.name}'?`,
     danger: true,
@@ -88,40 +88,13 @@ export async function importFromQbit() {
 }
 
 export function FeedsTable({ feeds, editable = true, selected = null, onSelect = null }) {
-  const [drag, setDrag] = useState({ from: null, over: null });
-  // A move shows at once. The list follows the server again when its order arrives, or when the move failed.
-  const [order, setOrder] = useState(null);
-  const sent = useRef({ seq: 0, saved: 0 });
-  useEffect(() => {
-    if (order && (feeds.map(f => f.id).join() === order.join() || sent.current.saved === sent.current.seq)) setOrder(null);
-  }, [feeds]);
-  const byId = new Map(feeds.map(f => [f.id, f]));
-  const list = order ? [...order.filter(id => byId.has(id)).map(id => byId.get(id)), ...feeds.filter(f => !order.includes(f.id))] : feeds;
-  const move = async (from, to) => {
-    if (to < 0 || to >= list.length || from === to) return;
-    const ids = list.map(f => f.id);
-    ids.splice(to, 0, ids.splice(from, 1)[0]);
-    const seq = ++sent.current.seq;
-    setOrder(ids);
-    try {
-      await apiFetch('/api/feeds/reorder', { method: 'POST', json: { ids } });
-      if (seq === sent.current.seq) sent.current.saved = seq;
-    } catch (err) {
-      if (seq === sent.current.seq) setOrder(null);
-    }
-  };
   if (!feeds.length) return html`<${EmptyState} title="No feeds yet" hint="Add an RSS or Torznab URL you trust, or import feeds from qBittorrent." />`;
   // Before any show follows a feed (the setup wizard) "No shows" on every row says nothing.
   const inUse = feeds.some(feed => feed.shows > 0);
+  const Main = onSelect ? 'button' : 'div';
   return html`<ul class="feed-list">
-    ${list.map((feed, index) => html`<li key=${feed.id} draggable=${editable} class=${`feed-row${drag.over === index ? ' over' : ''}${drag.from === index ? ' dragging' : ''}${selected === feed.id ? ' selected' : ''}`}
-      onDragStart=${(e) => { setDrag({ from: index, over: null }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(index)); }}
-      onDragOver=${(e) => { e.preventDefault(); if (drag.over !== index) setDrag(d => ({ ...d, over: index })); }}
-      onDragEnd=${() => setDrag({ from: null, over: null })}
-      onDrop=${(e) => { e.preventDefault(); const from = drag.from; setDrag({ from: null, over: null }); if (from !== null) move(from, index); }}>
-      ${editable ? html`<span class="grip" aria-hidden="true"><${Icon} name="grip" /></span>` : null}
-      <span class="prio tabular" title="Priority">${order ? index + 1 : feed.priority}</span>
-      <div class=${`feed-main${onSelect ? ' pickable' : ''}`} onClick=${onSelect ? () => onSelect(selected === feed.id ? null : feed.id) : undefined}>
+    ${feeds.map(feed => html`<li key=${feed.id} class=${`feed-row${selected === feed.id ? ' selected' : ''}`}>
+      <${Main} type=${onSelect ? 'button' : undefined} class=${`feed-main${onSelect ? ' pickable' : ''}`} aria-pressed=${onSelect ? String(selected === feed.id) : undefined} onClick=${onSelect ? () => onSelect(selected === feed.id ? null : feed.id) : undefined}>
         <div class="row">
           <span class="feed-name truncate">${feed.name}</span>${feedHealth(feed)}
           ${inUse ? html`<span class=${`feed-use tabular${feed.shows > 0 ? '' : ' none'}`}>${feed.shows > 0
@@ -129,14 +102,10 @@ export function FeedsTable({ feeds, editable = true, selected = null, onSelect =
             : 'No shows'}</span>` : null}
         </div>
         <div class="feed-url mono truncate" title=${isProfile(feed) ? 'Legacy filtered feed' : feed.url}>${isProfile(feed) ? 'Legacy filtered feed' : readableUrl(feed.url)}</div>
-      </div>
+      <//>
       ${editable ? html`<div class="feed-actions">
-        <span class="feed-move">
-          <button type="button" class="btn plain icon-only sm" draggable="false" disabled=${index === 0} onClick=${() => move(index, index - 1)} aria-label="Move up" title="Move up"><${Icon} name="up" small /></button>
-          <button type="button" class="btn plain icon-only sm" draggable="false" disabled=${index === list.length - 1} onClick=${() => move(index, index + 1)} aria-label="Move down" title="Move down"><${Icon} name="down" small /></button>
-        </span>
-        <button type="button" class="btn plain icon-only sm" draggable="false" onClick=${async () => { await openFeedDialog(feed); }} title="Edit feed" aria-label="Edit feed"><${Icon} name="edit" small /></button>
-        <button type="button" class="btn plain icon-only sm feed-delete" draggable="false" onClick=${() => deleteFeed(feed)} title="Delete feed" aria-label="Delete feed"><${Icon} name="trash" small /></button>
+        <button type="button" class="btn plain icon-only sm" onClick=${async () => { await openFeedDialog(feed); }} title="Edit feed" aria-label=${`Edit ${feed.name}`}><${Icon} name="edit" small /></button>
+        <button type="button" class="btn plain icon-only sm feed-delete" onClick=${() => deleteFeed(feed)} title="Delete feed" aria-label=${`Delete ${feed.name}`}><${Icon} name="trash" small /></button>
       </div>` : null}
     </li>`)}
   </ul>`;

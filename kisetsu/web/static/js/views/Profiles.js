@@ -1,21 +1,23 @@
-import { html, useRef, useState } from '../ui.js';
+import { html, useEffect, useRef, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { feeds, profiles, settings } from '../data.js';
 import { Seg } from '../components/Controls.js';
-import { EmptyState } from '../components/EmptyState.js';
 import { LoadError } from '../components/LoadError.js';
 import { Icon } from '../components/Icon.js';
 import { confirmDialog, showModal } from '../components/Modal.js';
 import { toast } from '../components/Toast.js';
-import { MenuButton } from '../m3/Menu.js';
+import { useReorder } from '../reorder.js';
+import { MenuButton, Select } from '../m3/Menu.js';
 
 const RESOLUTIONS = [[0, 'Global'], [480, '480p'], [720, '720p'], [1080, '1080p']];
 const MAX_RULES = 24;
 const MAX_TERMS = 512;
 
 const splitTerms = (value) => value.split(',').map(term => term.trim()).filter(Boolean);
-const feedName = (sources, id) => (id ? sources.find(([source]) => source === id)?.[1] || 'Missing feed' : 'Any feed');
+const feedName = (sources, id) => (id ? sources.find(([source]) => source === id)?.[1] || 'Missing feed' : 'any feed');
+
+const groupsOf = (rule) => splitTerms(rule.release_group || '').join(' or ') || 'Any group';
 
 // In the editor everything before a term field's last comma is a finished term and the rest is still being typed.
 // `trusted` stays null on a rule with an old second feed check until its replacement is picked.
@@ -23,6 +25,7 @@ let lastKey = 0;
 const editable = (rule) => ({
   key: ++lastKey,
   feed: rule.feed,
+  release_group: rule.release_group ? `${rule.release_group},` : '',
   confirm: rule.confirm || 0,
   trusted: rule.confirm ? null : Boolean(rule.trusted),
   include: rule.include && `${rule.include},`,
@@ -30,7 +33,29 @@ const editable = (rule) => ({
 });
 const blankRule = () => editable({ feed: 0, include: '', exclude: '' });
 const savedTerms = (value) => value.split(',').filter(term => term.trim()).join(',').trim();
-const saved = ({ feed, trusted, include, exclude }) => ({ feed, trusted, include: savedTerms(include), exclude: savedTerms(exclude) });
+const saved = ({ feed, release_group, trusted, include, exclude }) => ({ feed, release_group: savedTerms(release_group), trusted, include: savedTerms(include), exclude: savedTerms(exclude) });
+
+// A rule as one line that reads in order: whose release and where from, then what the title has and has not.
+function RuleText({ rule, sources }) {
+  const terms = (word, value, kind) => {
+    const list = splitTerms(value);
+    return list.length ? html`<span class=${`profile-phrase ${kind}`}>${word} ${list.map((term, i) => html`<span class="profile-term" key=${i}>${term}</span>`)}</span>` : null;
+  };
+  const feed = feedName(sources, rule.feed);
+  return html`<span class="profile-reading">
+    <span class="profile-from">${groupsOf(rule)}</span>
+    ${sources.length > 1 || feed === 'Missing feed' ? html`<span>from ${feed}</span>` : null}
+    ${terms('with', rule.include, 'include')}
+    ${terms('without', rule.exclude, 'exclude')}
+    ${rule.trusted ? html`<span>trusted only</span>` : null}
+    ${rule.trusted === null ? html`<span class="warn">needs its second feed check replaced</span>` : null}
+  </span>`;
+}
+
+// The same as a list item, with its place in the order unless `number` is 0.
+export function RuleLine({ rule, number, sources }) {
+  return html`<li class="profile-line">${number ? html`<span class="profile-number">${number}</span>` : null}<${RuleText} rule=${rule} sources=${sources} /></li>`;
+}
 
 // A comma or Enter finishes a term. Backspace in an empty input takes the last one back for editing.
 function TermField({ id, label, example, value, onChange, exclude = false }) {
@@ -49,10 +74,10 @@ function TermField({ id, label, example, value, onChange, exclude = false }) {
   const onBlur = (e) => { if (!e.relatedTarget?.closest('button')) finish(); };
   const drop = (index) => { onChange([...done.filter((_, i) => i !== index), parts[parts.length - 1]].join(',')); input.current.focus(); };
   return html`<div>
-    <label for=${id}>${label} (optional)</label>
+    <label for=${id}>${label}</label>
     <div class=${`field profile-terms${exclude ? ' exclude' : ''}`} onClick=${(e) => { if (e.target === e.currentTarget) input.current.focus(); }}>
       ${done.map((term, i) => term.trim() && html`<button type="button" key=${`${i}-${term}`} class="profile-term" aria-label=${`Remove ${term.trim()}`} onClick=${() => drop(i)}><span>${term.trim()}</span><${Icon} name="x" /></button>`)}
-      <input id=${id} ref=${input} type="text" autocomplete="off" autocapitalize="off" spellcheck=${false} maxlength=${Math.max(0, MAX_TERMS - head.length)}
+      <input id=${id} ref=${input} type="text" style=${done.length ? `flex-basis:${typing.length + 1}ch` : undefined} autocomplete="off" autocapitalize="off" spellcheck=${false} maxlength=${Math.max(0, MAX_TERMS - head.length)}
         placeholder=${done.length ? '' : example} value=${typing} onInput=${(e) => onChange(head + e.target.value)} onKeyDown=${onKey} onBlur=${onBlur} />
     </div>
   </div>`;
@@ -78,12 +103,9 @@ function TrustedChoice({ rule, sources, last, onChange }) {
   const coverage = items ? ` ${trusted} of ${items} stored listings marked trusted.` : '';
   const hint = `Skip listings without a trusted marker${last ? '' : ', even if a later rule matches'}.${coverage}`;
   if (!rule.confirm) {
-    return html`<div>
-      <label class="switch-row"><span>Trusted only</span>
-        <input type="checkbox" role="switch" class="sr-only" aria-describedby=${`trusted-hint-${rule.key}`} checked=${rule.trusted} onChange=${(e) => onChange(e.target.checked)} />
-        <span class="switch" aria-hidden="true"></span></label>
-      <p class="field-hint" id=${`trusted-hint-${rule.key}`}>${hint}</p>
-    </div>`;
+    return html`<label class="switch-row"><span><span>Trusted only</span><span class="field-hint" id=${`trusted-hint-${rule.key}`}>${hint}</span></span>
+        <input type="checkbox" role="switch" class="sr-only" aria-label="Trusted only" aria-describedby=${`trusted-hint-${rule.key}`} checked=${rule.trusted} onChange=${(e) => onChange(e.target.checked)} />
+        <span class="switch" aria-hidden="true"></span></label>`;
   }
   const choice = (value, name, hint) => html`<label>
     <input type="radio" name=${`legacy-${rule.key}`} required checked=${rule.trusted === value} onChange=${() => onChange(value)} />
@@ -97,21 +119,115 @@ function TrustedChoice({ rule, sources, last, onChange }) {
   </fieldset>`;
 }
 
-function Editor({ initial, sources, global, close }) {
+// The server uses the same matcher as a grab. Filter the snapshot locally so
+// looking through titles or switching rules never re-reads the database.
+function Preview({ profile, sources, onBack, close }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const [listOnly, setListOnly] = useState(true);
+  const [limit, setLimit] = useState(40);
+  useEffect(() => {
+    let live = true;
+    apiFetch('/api/profiles/preview', { method: 'POST', json: profile, quiet: true })
+      .then(data => { if (live) setRows(data); })
+      .catch(err => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, []);
+  const scoped = listOnly ? (rows || []).filter(row => row.on_list) : (rows || []);
+  const counts = profile.rules.map(() => 0);
+  let matched = 0;
+  for (const row of scoped) {
+    if (row.rank !== null) { counts[row.rank]++; matched++; }
+  }
+  const needle = query.trim().toLowerCase();
+  const shown = scoped.filter(row =>
+    (filter === 'all' || (filter === 'matched' ? row.rank !== null : filter === String(row.rank)))
+    && (!needle || row.title.toLowerCase().includes(needle) || row.group?.toLowerCase().includes(needle)));
+  const pick = (value) => { setFilter(value); setLimit(40); };
+  const chip = (value, text, count) => html`<button type="button" class="chip" key=${value} aria-pressed=${String(filter === value)} title=${text} onClick=${() => pick(value)}><span class="truncate">${text}</span><span class="chip-count">${count}</span></button>`;
+  return html`<section class="profile-editor profile-preview">
+    <h2>${profile.name ? `Preview of '${profile.name}'` : 'Preview'}</h2>
+    <div class="body">
+      ${error ? html`<p role="alert" class="error-text">${error}</p>` : !rows ? html`<p role="status">Checking stored releases…</p>` : html`
+        <div>
+          <h3>Takes ${matched} of ${scoped.length} stored releases</h3>
+          <p class="field-hint">${listOnly && !scoped.length ? 'No stored releases match your Watching or Planning shows. Turn off the switch to see all releases.' : 'Show locks and episodes you already have are ignored here. Nothing is downloaded.'}</p>
+        </div>
+        <div class="profile-term-fields">
+          <div><label for="preview-search">Title or group</label>
+            <input id="preview-search" type="search" class="field" autocomplete="off" placeholder=" " value=${query} onInput=${e => { setQuery(e.target.value); setLimit(40); }} />
+          </div>
+          <label class="switch-row"><span>Watching and Planning only</span>
+            <input type="checkbox" role="switch" class="sr-only" checked=${listOnly} onChange=${e => { setListOnly(e.target.checked); setLimit(40); }} />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="chips profile-tally" role="group" aria-label="Show releases">
+          ${chip('all', 'All', scoped.length)}
+          ${chip('null', 'Not taken', scoped.length - matched)}
+          ${profile.rules.length > 1 ? profile.rules.map((rule, i) => chip(String(i), `${i + 1}. ${groupsOf(rule)}`, counts[i])) : chip('matched', 'Taken', matched)}
+        </div>
+        <ul class="profile-results">
+          ${shown.slice(0, limit).map(row => html`<li key=${row.id} class=${row.rank === null ? 'refused' : ''}>
+            <${Icon} name=${row.rank === null ? 'x' : 'tick'} small />
+            <div>
+              <p>${row.title}</p>
+              <p class="profile-verdict">${row.rank === null ? html`<span>${row.reason}</span>` : html`<span>${profile.rules.length > 1 ? `Taken by rule ${row.rank + 1} (${groupsOf(profile.rules[row.rank])})` : 'Taken'}</span>`}${sources.length > 1 ? html`<span>from ${feedName(sources, row.feed)}</span>` : null}</p>
+            </div>
+          </li>`)}
+        </ul>
+        <p class="field-hint" role="status">${shown.length ? `Showing ${Math.min(limit, shown.length)} of ${shown.length}` : 'No releases match this filter.'}</p>
+        ${shown.length > limit ? html`<button class="btn" type="button" onClick=${() => setLimit(limit + 40)}>Show more</button>` : null}
+      `}
+    </div>
+    <div class="actions">
+      ${onBack ? html`<button type="button" class="btn primary" onClick=${onBack}>Back to editing</button>` : html`<button type="button" class="btn primary" onClick=${() => close(false)}>Close</button>`}
+    </div>
+  </section>`;
+}
+
+export function Editor({ initial, sources, global, close }) {
   const [draft, setDraft] = useState(() => ({ ...initial, rules: initial.rules.map(editable) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const form = useRef(null);
+  const [preview, setPreview] = useState(false);
+  useEffect(() => {
+    if (!preview) return;
+    const editor = form.current;
+    editor.querySelector('.profile-preview .actions button')?.focus();
+    const back = e => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      e.preventDefault();
+      setPreview(false);
+    };
+    window.addEventListener('keydown', back, true);
+    return () => {
+      window.removeEventListener('keydown', back, true);
+      editor.querySelector('.preview-action')?.focus();
+    };
+  }, [preview]);
+  const profile = { id: draft.id, name: draft.name.trim(), resolution: draft.resolution, rules: draft.rules.map(saved) };
   const { rules } = draft;
   const many = rules.length > 1;
+  const order = useRef(null);
+  const [drag, setDrag] = useState({ from: null, over: null });
+  // The one rule whose fields are shown. A rule on its own always shows them.
+  const [opened, setOpened] = useState(() => rules.find(rule => rule.trusted === null)?.key || 0);
+  useEffect(() => { form.current?.querySelector(`[data-rule="${opened}"]`)?.scrollIntoView({ block: 'nearest' }); }, [opened]);
+  useReorder(order, rules.map(rule => rule.key));
   const set = (patch) => setDraft(now => ({ ...now, ...patch }));
   const update = (key, patch) => setDraft(now => ({ ...now, rules: now.rules.map(rule => (rule.key === key ? { ...rule, ...patch } : rule)) }));
   // Adding, moving or removing a rule can take the pressed button away, so focus is put back once the rules are drawn.
   const focusRule = (key, button) => setTimeout(() => {
     const rule = form.current?.querySelector(`[data-rule="${key}"]`);
-    ((button && rule?.querySelector(`${button}:not(:disabled)`)) || rule?.querySelector('select, input'))?.focus();
+    const target = button && (rule?.querySelector(`${button}:not(:disabled)`) || rule?.querySelector('.profile-rule-foot .btn:not(:disabled)'));
+    (target || rule?.querySelector('.rule-toggle, input'))?.focus();
   });
-  const add = () => { const rule = blankRule(); set({ rules: [...rules, rule] }); focusRule(rule.key); };
+  const add = () => { const rule = blankRule(); set({ rules: [...rules, rule] }); setOpened(rule.key); focusRule(rule.key, 'input'); };
   const move = (from, step) => {
     const next = [...rules];
     next.splice(from + step, 0, ...next.splice(from, 1));
@@ -128,11 +244,12 @@ function Editor({ initial, sources, global, close }) {
     if (busy) return;
     const name = draft.name.trim();
     if (!name) { setError('Enter a profile name.'); return; }
-    if (rules.some(rule => rule.trusted === null)) { setError('Replace the second feed check before saving.'); return; }
+    const old = rules.find(rule => rule.trusted === null);
+    if (old) { setOpened(old.key); setError('Replace the second feed check before saving.'); return; }
     setBusy(true);
     setError('');
     try {
-      await apiFetch('/api/profiles', { method: 'POST', json: { id: draft.id, name, resolution: draft.resolution, rules: rules.map(saved) }, quiet: true });
+      await apiFetch('/api/profiles', { method: 'POST', json: profile, quiet: true });
       toast('Profile saved.', 'success');
       close(true);
     } catch (err) {
@@ -140,11 +257,12 @@ function Editor({ initial, sources, global, close }) {
       setBusy(false);
     }
   };
-  return html`<form class="profile-editor" ref=${form} onSubmit=${submit}>
+  return html`<form class=${preview ? 'profile-editor previewing' : 'profile-editor'} ref=${form} onSubmit=${e => preview ? e.preventDefault() : submit(e)}>
+    ${preview ? html`<${Preview} profile=${profile} sources=${sources} onBack=${() => setPreview(false)} />` : null}
     <h2>${draft.id ? 'Edit profile' : 'New profile'}</h2>
     <div class="body">
       <div>
-        <label for="profile-name">Name (required)</label>
+        <label for="profile-name">Name</label>
         <input id="profile-name" class="field" required maxlength="100" autocomplete="off" placeholder=" " value=${draft.name} onInput=${(e) => set({ name: e.target.value })} />
       </div>
       <div class="profile-resolution">
@@ -154,46 +272,54 @@ function Editor({ initial, sources, global, close }) {
       </div>
       <div class="profile-rules">
         <h3>${many ? 'Rules' : 'Releases'}</h3>
+        <p class="field-hint">${many ? 'A release goes to the first rule it fits. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
         ${sources.length ? null : html`<p class="profile-note">You have no feeds yet. You can save this profile now and add a feed later.</p>`}
-        ${rules.map((rule, i) => html`<section class="profile-rule" key=${rule.key} data-rule=${rule.key} aria-label=${many ? `Rule ${i + 1}` : 'Releases'}>
+        <div class="profile-rule-list" ref=${order}>
+        ${rules.map((rule, i) => html`<section key=${rule.key} data-rule=${rule.key} aria-label=${many ? `Rule ${i + 1}` : 'Releases'}
+          class=${`profile-rule${many && opened === rule.key ? ' open' : ''}${drag.from === i ? ' dragging' : ''}${drag.over === i && drag.from !== i ? (drag.from < i ? ' over-end' : ' over-start') : ''}`}
+          onDragOver=${e => { if (drag.from === null) return; e.preventDefault(); if (drag.over !== i) setDrag({ from: drag.from, over: i }); }}
+          onDrop=${e => {
+            if (drag.from === null) return;
+            e.preventDefault();
+            setDrag({ from: null, over: null });
+            if (drag.from !== i) move(drag.from, i - drag.from);
+          }}>
           ${many ? html`<div class="profile-rule-head">
-            <h4>${i ? `${i + 1}. Otherwise, take` : '1. First, take'}</h4>
-            <button type="button" class="btn plain icon-only move-up" aria-label=${`Move rule ${i + 1} up`} title="Move up" disabled=${i === 0} onClick=${() => move(i, -1)}><${Icon} name="up" /></button>
-            <button type="button" class="btn plain icon-only move-down" aria-label=${`Move rule ${i + 1} down`} title="Move down" disabled=${i === rules.length - 1} onClick=${() => move(i, 1)}><${Icon} name="down" /></button>
-            <button type="button" class="btn plain icon-only" aria-label=${`Remove rule ${i + 1}`} title="Remove" onClick=${() => remove(i)}><${Icon} name="trash" /></button>
+            <span class="rule-grip" draggable="true" title="Drag to reorder" aria-hidden="true"
+              onDragStart=${e => { setDrag({ from: i, over: null }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.setDragImage(e.currentTarget.parentNode, 20, 24); }}
+              onDragEnd=${() => setDrag({ from: null, over: null })}><${Icon} name="grip" /></span>
+            <button type="button" class="rule-toggle" aria-expanded=${String(opened === rule.key)} onClick=${() => setOpened(opened === rule.key ? 0 : rule.key)}>
+              <span class="profile-number">${i + 1}</span>
+              ${opened === rule.key ? html`<span class="profile-from">${i ? 'Otherwise, take' : 'First, take'}</span>` : html`<${RuleText} rule=${rule} sources=${sources} />`}
+              <${Icon} name="down" class="chev" />
+            </button>
           </div>` : null}
-          ${sources.length || rule.feed ? html`<${FeedPicker} id=${`feed-${rule.key}`} value=${rule.feed} sources=${sources} onChange=${(feed) => update(rule.key, { feed })} />` : null}
-          <div class="profile-term-fields">
-            <${TermField} id=${`include-${rule.key}`} label="Title has all of" example="WEB, HEVC" value=${rule.include} onChange=${(include) => update(rule.key, { include })} />
-            <${TermField} id=${`exclude-${rule.key}`} label="Title has none of" example="REPACK, CAM" exclude value=${rule.exclude} onChange=${(exclude) => update(rule.key, { exclude })} />
-          </div>
-          <${TrustedChoice} rule=${rule} sources=${sources} last=${i === rules.length - 1} onChange=${(trusted) => update(rule.key, { trusted })} />
+          ${!many || opened === rule.key ? html`<div class="profile-rule-body">
+            <div class="profile-term-fields">
+              <${TermField} id=${`group-${rule.key}`} label="Release group" example="Any group" value=${rule.release_group} onChange=${(release_group) => update(rule.key, { release_group })} />
+              <${FeedPicker} id=${`feed-${rule.key}`} value=${rule.feed} sources=${sources} onChange=${(feed) => update(rule.key, { feed })} />
+              <${TermField} id=${`include-${rule.key}`} label="Title has all of" example="e.g. WEB, HEVC" value=${rule.include} onChange=${(include) => update(rule.key, { include })} />
+              <${TermField} id=${`exclude-${rule.key}`} label="Title has none of" example="e.g. REPACK, CAM" exclude value=${rule.exclude} onChange=${(exclude) => update(rule.key, { exclude })} />
+            </div>
+            <${TrustedChoice} rule=${rule} sources=${sources} last=${i === rules.length - 1} onChange=${(trusted) => update(rule.key, { trusted })} />
+            ${many ? html`<div class="profile-rule-foot">
+              <button type="button" class="btn plain icon-only move-up" aria-label=${`Move rule ${i + 1} up`} title="Move up" disabled=${i === 0} onClick=${() => move(i, -1)}><${Icon} name="up" /></button>
+              <button type="button" class="btn plain icon-only move-down" aria-label=${`Move rule ${i + 1} down`} title="Move down" disabled=${i === rules.length - 1} onClick=${() => move(i, 1)}><${Icon} name="down" /></button>
+              <button type="button" class="btn danger-outline" onClick=${() => remove(i)}><${Icon} name="trash" />Remove rule</button>
+            </div>` : null}
+          </div>` : null}
         </section>`)}
+        </div>
         <button type="button" class="btn plain profile-add" disabled=${rules.length >= MAX_RULES} onClick=${add}><${Icon} name="plus" />Add another rule</button>
       </div>
     </div>
     <div class="actions">
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
+      <button type="button" class="btn plain preview-action" disabled=${busy || rules.some(r => r.trusted === null)} onClick=${() => setPreview(true)}>Preview</button>
       <button type="button" class="btn" onClick=${() => close(false)}>Cancel</button>
-      <button type="submit" class="btn primary" disabled=${busy}>${busy ? 'Saving…' : 'Save profile'}</button>
+      <button type="submit" class="btn primary" disabled=${busy}>${busy ? 'Saving…' : 'Save'}</button>
     </div>
   </form>`;
-}
-
-// A rule as one line that reads in order: where from, then what the title has and has not.
-function RuleLine({ rule, number, sources }) {
-  const include = splitTerms(rule.include), exclude = splitTerms(rule.exclude);
-  const terms = (word, list, kind) => (list.length ? html`<span class=${`profile-phrase ${kind}`}>${word} ${list.map((term, i) => html`<span class="profile-term" key=${i}>${term}</span>`)}</span>` : null);
-  return html`<li>
-    ${number ? html`<span class="profile-number">${number}</span>` : null}
-    <div class="profile-reading">
-      <span class="profile-from">${feedName(sources, rule.feed)}</span>
-      ${rule.trusted ? html`<span>trusted only</span>` : null}
-      ${terms('with', include, 'include')}
-      ${terms('without', exclude, 'exclude')}
-      ${include.length || exclude.length ? null : html`<span>any title</span>`}
-    </div>
-  </li>`;
 }
 
 export function Profiles() {
@@ -208,6 +334,24 @@ export function Profiles() {
     if (done) list.reload();
   };
   const create = () => edit({ id: 0, name: '', resolution: 0, rules: [{ feed: 0, trusted: false, include: '', exclude: '' }] });
+  const current = list.data.find(p => p.is_default)?.id || 0;
+  const setDefault = async id => {
+    try {
+      await apiFetch(`/api/profiles/${id}/default`, { method: 'POST' });
+      list.reload();
+    } catch (err) { /* shown by apiFetch */ }
+  };
+  const apply = async profile => {
+    const ok = await confirmDialog({ title: `Use '${profile.name}' for all shows?`,
+      body: html`<p>Shows on another profile switch to this one. Feeds you picked and locked feeds stay, and a show is skipped if its feed is not in this profile.</p>`,
+      confirm: 'Use for all shows' });
+    if (!ok) return;
+    try {
+      const { changed, skipped } = await apiFetch(`/api/profiles/${profile.id}/apply`, { method: 'POST' });
+      toast(`Updated ${changed} ${changed === 1 ? 'show' : 'shows'}.${skipped ? ` Skipped ${skipped} whose feed is not in this profile.` : ''}`, 'success');
+      list.reload();
+    } catch (err) { /* shown by apiFetch */ }
+  };
   const remove = async (profile) => {
     const ok = await confirmDialog({ title: `Delete '${profile.name}'?`, body: html`<p>Its rules are removed. Your feeds stay.</p>`, confirm: 'Delete', danger: true });
     if (!ok) return;
@@ -217,19 +361,22 @@ export function Profiles() {
       list.reload();
     } catch (err) { /* shown by apiFetch */ }
   };
-  if (!list.data.length) {
-    return html`<div class="page medium"><${EmptyState} card title="No profiles yet" hint="A profile limits which releases a show takes. Make one here, then pick it in the show's Feed settings. Until then, shows follow your feed order and global settings.">
-      <button type="button" class="btn primary" onClick=${create}>New profile</button>
-    <//></div>`;
-  }
   return html`<div class="page profiles-page">
-    <div><button type="button" class="btn primary" onClick=${create}><${Icon} name="plus" />New profile</button></div>
+    <div class="profile-toolbar">
+      <button type="button" class="btn primary" onClick=${create}><${Icon} name="plus" />New profile</button>
+      ${list.data.length > 1 ? html`<div>
+        <label for="profile-default">Default for new shows</label>
+        <${Select} id="profile-default" value=${current} options=${list.data.map(p => [p.id, p.name])} onChange=${setDefault} />
+      </div>` : null}
+    </div>
     ${sources.length ? null : html`<p class="profile-note">You have no feeds yet, so these profiles find nothing. Add one on the <a class="link" href="#feeds">RSS Feeds</a> page.</p>`}
     <ul class="profile-list">
       ${list.data.map(profile => html`<li class="profile-entry" key=${profile.id}>
         <div class="profile-title">
           <h2>${profile.name}</h2>
-          <p>${profile.resolution ? `${profile.resolution}p` : `Global, now ${global}p`}</p>
+          <p>${profile.show_count ? `${profile.show_count} ${profile.show_count === 1 ? 'show' : 'shows'}` : 'No shows'}</p>
+          <p>${profile.resolution ? `${profile.resolution}p` : `${global}p from Settings`}</p>
+          <button type="button" class="btn plain" onClick=${() => showModal(close => html`<${Preview} profile=${{ id: profile.id, name: profile.name, resolution: profile.resolution, rules: profile.rules }} sources=${sources} close=${close} />`, { wide: true })}>Preview</button>
         </div>
         <div class="profile-detail">
           <ol>${profile.rules.map((rule, i) => html`<${RuleLine} key=${i} rule=${rule} number=${profile.rules.length > 1 ? i + 1 : 0} sources=${sources} />`)}</ol>
@@ -238,15 +385,16 @@ export function Profiles() {
         <div class="profile-actions">
           <button type="button" class="btn plain icon-only" aria-label=${`Edit ${profile.name}`} title="Edit" onClick=${() => edit(profile)}><${Icon} name="edit" /></button>
           <${MenuButton} label=${`More for ${profile.name}`} groups=${[
-            [['copy', 'Duplicate', () => edit({ ...profile, id: 0, name: `${profile.name.slice(0, 95)} copy` })]],
-            [['trash', 'Delete', () => remove(profile)]],
+            [
+              ['copy', 'Duplicate', () => edit({ ...profile, id: 0, name: `${profile.name.slice(0, 95)} copy` })],
+              ...(list.data.length > 1 ? [['shows', 'Use for all shows', () => apply(profile)]] : []),
+            ],
+            [profile.is_default ? ['trash', "Can't delete the default", null, true]
+              : profile.show_count ? ['trash', `Can't delete, ${profile.show_count} ${profile.show_count === 1 ? 'show uses' : 'shows use'} it`, null, true]
+                : ['trash', 'Delete', () => remove(profile)]],
           ]} />
         </div>
       </li>`)}
-      <li class="profile-entry">
-        <div class="profile-title"><h2>Any</h2><p>Global, now ${global}p</p></div>
-        <div class="profile-detail"><p>Uses feed priority and global quality settings. Existing feed locks still apply.</p></div>
-      </li>
     </ul>
   </div>`;
 }
