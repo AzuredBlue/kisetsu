@@ -1161,7 +1161,7 @@ fn choose_feed(
     } else {
         Some(0)
     };
-    let free = feeds::choose(ctx, show, &best, first == Some(rule))?;
+    let free = feeds::choose(ctx, show, &best, first == Some(rule), state.profile.wait())?;
     Ok(free.then_some(best.feed))
 }
 
@@ -1517,11 +1517,11 @@ mod tests {
     fn fallback_wait_expires_or_ends_when_the_first_rule_arrives() {
         use crate::profiles::{self, Profile, Rule};
         let minute_ago = START.checked_sub(1.minute()).unwrap();
-        for (pinned, preferred_arrives, published, remaining) in [
-            (false, false, Some(minute_ago), 240),
-            (false, true, None, 300),
-            (true, false, None, 300),
-            (true, true, Some(minute_ago), 240),
+        for (pinned, preferred_arrives, published, wait_minutes, remaining) in [
+            (false, false, Some(minute_ago), 30, 1740),
+            (false, true, None, 5, 300),
+            (true, false, None, 5, 300),
+            (true, true, Some(minute_ago), 5, 240),
         ] {
             let conn = store::open_in_memory().unwrap();
             let mut caches = Caches::default();
@@ -1553,6 +1553,7 @@ mod tests {
                     id: 0,
                     name: "Weekly".into(),
                     resolution: 720,
+                    wait_minutes,
                     rules: vec![rule("First"), rule("Other")],
                 },
             )
@@ -1817,6 +1818,7 @@ mod tests {
                     id: 0,
                     name: "Weekly".into(),
                     resolution: 720,
+                    wait_minutes: 5,
                     rules: vec![
                         rule("1080p"),
                         Rule {

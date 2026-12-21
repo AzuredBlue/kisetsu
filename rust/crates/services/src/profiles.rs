@@ -3,6 +3,7 @@ use std::cell::LazyCell;
 use std::collections::HashMap;
 
 use crate::{Error, Result, context::Context};
+use jiff::SignedDuration;
 use kisetsu_db::{
     rusqlite::OptionalExtension,
     schema::{FeedItem, Show},
@@ -14,6 +15,9 @@ use kisetsu_domain::schedule::published_before_air;
 use serde::{Deserialize, Serialize};
 
 const MAX_RULES: usize = 24;
+const DEFAULT_WAIT_MINUTES: i64 = 5;
+/// An episode is only looked for often during its first day, so a longer wait gains nothing.
+const MAX_WAIT_MINUTES: i64 = 24 * 60;
 
 /// Blank fields leave their check out, and feed 0 is any feed.
 #[derive(Clone, Debug, Default, PartialEq, Hash, Serialize, Deserialize)]
@@ -35,7 +39,14 @@ pub struct Profile {
     pub id: i64,
     pub name: String,
     pub resolution: i64,
+    /// How long a release only a later rule takes waits for one of an earlier rule.
+    #[serde(default = "default_wait_minutes")]
+    pub wait_minutes: i64,
     pub rules: Vec<Rule>,
+}
+
+fn default_wait_minutes() -> i64 {
+    DEFAULT_WAIT_MINUTES
 }
 
 /// A release as the rules see it.
@@ -63,6 +74,7 @@ impl Profile {
             id: 0,
             name: String::new(),
             resolution: 0,
+            wait_minutes: DEFAULT_WAIT_MINUTES,
             rules: vec![Rule::default()],
         }
     }
@@ -73,6 +85,10 @@ impl Profile {
         } else {
             self.resolution
         }
+    }
+
+    pub(crate) fn wait(&self) -> SignedDuration {
+        SignedDuration::from_mins(self.wait_minutes)
     }
 
     pub fn allows(&self, feed: i64) -> bool {
@@ -340,27 +356,28 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Preview> {
     })
 }
 
-fn decode(id: i64, name: String, resolution: i64, rules: String) -> Result<Profile> {
+type ProfileRow = (i64, String, i64, i64, String);
+
+/// Reads a row of `id,name,resolution,wait_minutes,rules`.
+fn decode(row: ProfileRow) -> Result<Profile> {
+    let (id, name, resolution, wait_minutes, rules) = row;
     let rules =
         serde_json::from_str(&rules).map_err(|_| Error::Invalid("Invalid profile rules".into()))?;
     Ok(Profile {
         id,
         name,
         resolution,
+        wait_minutes,
         rules,
     })
 }
 
 pub fn list(ctx: &Context<'_>) -> Result<Vec<Profile>> {
-    let mut stmt = ctx
-        .conn
-        .prepare("SELECT id,name,resolution,rules FROM profiles ORDER BY name COLLATE NOCASE")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-    rows.map(|row| {
-        let (id, name, res, rules) = row?;
-        decode(id, name, res, rules)
-    })
-    .collect()
+    let mut stmt = ctx.conn.prepare(
+        "SELECT id,name,resolution,wait_minutes,rules FROM profiles ORDER BY name COLLATE NOCASE",
+    )?;
+    let rows = stmt.query_map([], |row| ProfileRow::try_from(row))?;
+    rows.map(|row| decode(row?)).collect()
 }
 
 /// The show's profile, or one that takes any release when it has none.
@@ -368,15 +385,12 @@ pub fn for_show(ctx: &Context<'_>, id: Option<i64>) -> Result<Profile> {
     let row = ctx
         .conn
         .prepare_cached(
-            "SELECT p.id,p.name,p.resolution,p.rules FROM profiles p
+            "SELECT p.id,p.name,p.resolution,p.wait_minutes,p.rules FROM profiles p
              JOIN show_profiles s ON s.profile_id=p.id WHERE s.show_id=?",
         )?
-        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .query_row([id], |row| ProfileRow::try_from(row))
         .optional()?;
-    row.map_or_else(
-        || Ok(Profile::any()),
-        |(id, name, resolution, rules)| decode(id, name, resolution, rules),
-    )
+    row.map_or_else(|| Ok(Profile::any()), decode)
 }
 
 pub fn minimum(ctx: &Context<'_>, id: Option<i64>) -> Result<i64> {
@@ -432,6 +446,7 @@ pub fn ensure_default(ctx: &mut Context<'_>) -> Result<()> {
                     id: 0,
                     name: NAME.into(),
                     resolution: 0,
+                    wait_minutes: DEFAULT_WAIT_MINUTES,
                     rules,
                 },
             )?,
@@ -510,6 +525,11 @@ pub(crate) fn validate(ctx: &Context<'_>, p: &Profile) -> Result<()> {
     if !matches!(p.resolution, 0 | 480 | 720 | 1080) || !(1..=MAX_RULES).contains(&p.rules.len()) {
         return Err(Error::Invalid("Choose a resolution and 1–24 rules.".into()));
     }
+    if !(0..=MAX_WAIT_MINUTES).contains(&p.wait_minutes) {
+        return Err(Error::Invalid(format!(
+            "The wait before a later rule can be 0 to {MAX_WAIT_MINUTES} minutes."
+        )));
+    }
     let feeds = crate::feeds::ranked(ctx)?;
     for r in &p.rules {
         if [&r.release_group, &r.include, &r.include_any, &r.exclude]
@@ -573,8 +593,8 @@ pub fn save(ctx: &mut Context<'_>, p: Profile) -> Result<i64> {
         serde_json::to_string(&p.rules).map_err(|_| Error::Invalid("Invalid rules".into()))?;
     let id = if p.id == 0 {
         ctx.conn.execute(
-            "INSERT INTO profiles(name,resolution,rules) VALUES(?,?,?)",
-            (name, p.resolution, rules),
+            "INSERT INTO profiles(name,resolution,wait_minutes,rules) VALUES(?,?,?,?)",
+            (name, p.resolution, p.wait_minutes, rules),
         )?;
         ctx.conn.last_insert_rowid()
     } else {
@@ -627,8 +647,8 @@ pub fn save(ctx: &mut Context<'_>, p: Profile) -> Result<i64> {
             };
         }
         ctx.conn.execute(
-            "UPDATE profiles SET name=?,resolution=?,rules=? WHERE id=?",
-            (name, p.resolution, rules, p.id),
+            "UPDATE profiles SET name=?,resolution=?,wait_minutes=?,rules=? WHERE id=?",
+            (name, p.resolution, p.wait_minutes, rules, p.id),
         )?;
         p.id
     };
@@ -720,6 +740,7 @@ mod tests {
             id: 0,
             name: "HD".into(),
             resolution: 1080,
+            wait_minutes: 5,
             rules: vec![first, second],
         };
         for (title, want) in [
@@ -747,6 +768,7 @@ mod tests {
                 id: 0,
                 name: "Codecs".into(),
                 resolution: 1080,
+                wait_minutes: 5,
                 rules: vec![first, rule(0)],
             },
         )
@@ -791,6 +813,7 @@ mod tests {
             id: 0,
             name: String::new(),
             resolution: 1080,
+            wait_minutes: 5,
             rules: vec![first, next],
         };
         let results = preview(&ctx, &p).unwrap().rows;
@@ -858,6 +881,7 @@ mod tests {
             id: 0,
             name: String::new(),
             resolution: 1080,
+            wait_minutes: 5,
             rules: vec![rule(0)],
         };
         let preview = preview(&ctx, &p).unwrap();
@@ -901,6 +925,7 @@ mod tests {
                 id: 0,
                 name: "HD".into(),
                 resolution: 1080,
+                wait_minutes: 5,
                 rules: vec![rule(feeds::feed_id(&a))],
             },
         )
@@ -971,6 +996,7 @@ mod tests {
             id: 0,
             name: "Seasonal".into(),
             resolution: 1080,
+            wait_minutes: 5,
             rules: vec![named("SubsPlease"), named("VARYG")],
         };
         p.id = save(&mut ctx, p.clone()).unwrap();
@@ -1037,6 +1063,7 @@ mod tests {
             id: 0,
             name: "Erai".into(),
             resolution: 1080,
+            wait_minutes: 5,
             rules: vec![named("Erai-raws")],
         };
         let other = save(&mut ctx, other).unwrap();
@@ -1059,6 +1086,7 @@ mod tests {
             id: 1,
             name: "Seasonal".into(),
             resolution: 1080,
+            wait_minutes: 5,
             rules: vec![
                 named("SubsPlease", "", ""),
                 named("VARYG", "NF,Dual", "REPACK"),
@@ -1109,6 +1137,7 @@ mod tests {
             id: 0,
             name: "Single".into(),
             resolution: 0,
+            wait_minutes: 5,
             rules: vec![filtered, rule(0)],
         };
         save(&mut ctx, p.clone()).unwrap();
@@ -1136,7 +1165,7 @@ mod tests {
     #[test]
     fn rules_stored_with_fields_of_older_versions_still_load() {
         let stored = r#"[{"feed":7,"confirm":0,"resolution":1080,"include":"NF","exclude":""}]"#;
-        let profile = decode(1, "Old".into(), 0, stored.into()).unwrap();
+        let profile = decode((1, "Old".into(), 0, 5, stored.into())).unwrap();
         let expected = Rule {
             feed: 7,
             include: "NF".into(),

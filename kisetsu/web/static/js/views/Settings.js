@@ -372,7 +372,7 @@ export function Settings() {
     <details class="adv">
       <summary class="section-title">Advanced</summary>
       <div class="card card-divided form-grid">
-        <${SetRow} name="Single-feed timing" hint="Check every 15 minutes and hunt every 2 minutes after airing. This gives preferred releases more chances during the five-minute fallback wait. AniList sync stays unchanged.">
+        <${SetRow} name="Faster checks" hint="Sets Feed check to 15 minutes and Check after airing to 2. A release your profile prefers is then more likely to be found before a later rule is used.">
           <button type="button" class="btn sm" onClick=${() => { form.set('feed_refresh_minutes', 15); form.set('hunt_interval_minutes', 2); }}>Use 15 / 2 min</button>
         <//>
         <${SetRow} name="AniList sync (min)" htmlFor="set-sync" hint="How often your AniList list is read." size="num"><input id="set-sync" type="number" min="1" max="10080" class="field num" ...${bind('anilist_sync_minutes')} /><//>

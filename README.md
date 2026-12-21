@@ -66,7 +66,7 @@ A profile is a list of rules, best first. For example:
 2. Erai-raws, without HEVC
 3. Any group
 
-If SubsPlease releases the episode, Kisetsu takes it right away. If only Erai-raws has it, Kisetsu gives SubsPlease five minutes to show up, then takes the Erai-raws one.
+If SubsPlease releases the episode, Kisetsu takes it right away. If only Erai-raws has it, Kisetsu gives SubsPlease five minutes to show up, then takes the Erai-raws one. You can change how long it waits in the profile.
 
 After its first download, a show sticks to that rule and feed, so the rest of the season comes from the same place. To let it choose again, open the show and press **Unlock** under **Profile**.
 

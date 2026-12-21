@@ -14,6 +14,8 @@ import { MenuButton, Select } from '../m3/Menu.js';
 const RESOLUTIONS = [[0, 'Global'], [480, '480p'], [720, '720p'], [1080, '1080p']];
 const MAX_RULES = 24;
 const MAX_TERMS = 512;
+const DEFAULT_WAIT = 5;
+const MAX_WAIT = 24 * 60;
 
 const splitTerms = (value) => value.split(',').map(term => term.trim()).filter(Boolean);
 const feedName = (sources, id) => (id ? sources.find(([source]) => source === id)?.[1] || 'Missing feed' : 'any feed');
@@ -212,7 +214,7 @@ export function Editor({ initial, sources, global, close, hold }) {
       editor.querySelector('.preview-action')?.focus();
     };
   }, [preview]);
-  const profile = { id: draft.id, name: draft.name.trim(), resolution: draft.resolution, rules: draft.rules.map(savedRule) };
+  const profile = { id: draft.id, name: draft.name.trim(), resolution: draft.resolution, wait_minutes: Number(draft.wait_minutes), rules: draft.rules.map(savedRule) };
   const content = JSON.stringify(profile);
   const opening = useRef(content);
   const [leaving, setLeaving] = useState(false);
@@ -301,7 +303,14 @@ export function Editor({ initial, sources, global, close, hold }) {
       </div>
       <div class="profile-rules">
         <h3>${many ? 'Rules' : 'Releases'}</h3>
-        <p class="field-hint">${many ? 'The first rule wins immediately. Later rules wait up to five minutes for a higher priority match. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
+        <p class="field-hint">Separate several groups or words with commas. Leave out the brackets around group names.</p>
+        ${many ? html`<div class="profile-wait">
+          <div>
+            <label for="profile-wait">Wait for a better rule (min)</label>
+            <input id="profile-wait" type="number" class="field num" required min="0" max=${MAX_WAIT} step="1" value=${draft.wait_minutes} onInput=${(e) => set({ wait_minutes: e.target.value })} />
+          </div>
+          <p class="field-hint">Rule 1 is taken at once. A release that only fits a later rule waits this long after it was published, in case a better one appears. 0 takes it at once.</p>
+        </div>` : null}
         ${sources.length ? null : html`<p class="add-note info"><${Icon} name="info" small /><span>You have no feeds yet. You can save this profile now and add a feed later.</span></p>`}
         ${warnings.length ? html`<div class="stack-sm" role="status">${warnings.map(message => html`<p key=${message} class="add-note warn"><${Icon} name="alert" small /><span>${message}</span></p>`)}</div>` : null}
         <div class="profile-rule-list" ref=${order}>
@@ -368,7 +377,7 @@ export function Profiles() {
     const done = await showModal((close, hold) => html`<${Editor} initial=${initial} sources=${sources} global=${global} close=${close} hold=${hold} />`, { wide: true });
     if (done) list.reload();
   };
-  const create = () => edit({ id: 0, name: '', resolution: 0, rules: [{ feed: 0, trusted: false, include: '', exclude: '' }] });
+  const create = () => edit({ id: 0, name: '', resolution: 0, wait_minutes: DEFAULT_WAIT, rules: [{ feed: 0, trusted: false, include: '', exclude: '' }] });
   const current = list.data.find(p => p.is_default)?.id || 0;
   const setDefault = async id => {
     try {

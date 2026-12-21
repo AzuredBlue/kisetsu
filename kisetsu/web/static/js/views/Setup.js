@@ -214,7 +214,7 @@ export function Setup({ sandbox, reviewing }) {
       if (name === 'profiles' && groups && typedGroups) {
         const draft = withTyped(groups);
         setTypedGroups(draft);
-        await apiFetch('/api/profiles', { method: 'POST', json: { id: profile.id, name: profile.name, resolution: draft.resolution, rules: rulesOf(draft) }, quiet: true });
+        await apiFetch('/api/profiles', { method: 'POST', json: { id: profile.id, name: profile.name, resolution: draft.resolution, wait_minutes: profile.wait_minutes, rules: rulesOf(draft) }, quiet: true });
         profiles.reload();
       }
       if (name === 'downloads') await save({ base_dir: form.value('base_dir'), default_category: form.value('default_category'), default_seed_ratio: Number(form.value('default_seed_ratio')), delete_watched: form.value('delete_watched') });

@@ -1143,6 +1143,7 @@ fn a_profile_takes_a_matching_release_without_waiting_for_an_idle_feed() {
                     id: 0,
                     name: "Seasonal".into(),
                     resolution: 0,
+                    wait_minutes: 5,
                     rules: vec![Rule {
                         release_group: "Grp".into(),
                         ..Rule::default()
@@ -1185,6 +1186,7 @@ fn search_older_continues_past_a_full_page_of_rejected_releases() {
                         id: 0,
                         name: "Preferred".into(),
                         resolution: 1080,
+                        wait_minutes: 5,
                         rules: vec![Rule {
                             feed,
                             release_group: "Grp".into(),
@@ -1563,6 +1565,7 @@ fn add_show_previews_the_profile_resolution_and_keeps_the_profile() {
                     id: 0,
                     name: "HD".into(),
                     resolution: 720,
+                    wait_minutes: 5,
                     rules: vec![rule],
                 },
             )

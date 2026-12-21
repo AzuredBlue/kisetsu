@@ -21,9 +21,6 @@ use crate::facts::facts_for;
 use crate::library;
 use crate::profiles::Listing;
 
-/// A release only a later profile rule takes waits this long for one of an earlier rule.
-pub const CANDIDATE_GRACE: SignedDuration = SignedDuration::from_secs(300);
-
 /// What proved that a show's releases really come from a feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Evidence {
@@ -206,13 +203,14 @@ fn drop_offsets(
 
 /// Whether the show may take the release `best` carries now; takes its feed when it may.
 ///
-/// A release of the profile's first choice is taken at once. Any other waits out the grace
-/// period, counted from when it was published, in case an earlier rule's release still arrives.
+/// A release of the profile's first choice is taken at once. Any other waits for `wait`,
+/// counted from when it was published, in case an earlier rule's release still arrives.
 pub(crate) fn choose(
     ctx: &mut Context<'_>,
     show: &mut Show,
     best: &Carrier,
     first_choice: bool,
+    wait: SignedDuration,
 ) -> Result<bool> {
     // A show that already has its feed keeps it while it waits for a better rule there.
     let settled = show.feed_is_fixed()
@@ -222,7 +220,7 @@ pub(crate) fn choose(
             .candidate_since
             .filter(|_| show.feed_id == best.feed.id)
             .unwrap_or_else(|| best.published_at.unwrap_or(ctx.now));
-        if grace_over(since) > ctx.now {
+        if wait_over(since, wait) > ctx.now {
             let mut waiting = show.clone();
             waiting.candidate_since = Some(since);
             if !settled {
@@ -259,8 +257,8 @@ pub(crate) fn stop_waiting(ctx: &mut Context<'_>, show: &mut Show) -> Result<()>
     Ok(())
 }
 
-fn grace_over(since: Timestamp) -> Timestamp {
-    since.checked_add(CANDIDATE_GRACE).unwrap_or(Timestamp::MAX)
+fn wait_over(since: Timestamp, wait: SignedDuration) -> Timestamp {
+    since.checked_add(wait).unwrap_or(Timestamp::MAX)
 }
 
 /// When the first show waiting for an earlier rule may take what it has, for the scheduler's
@@ -271,10 +269,14 @@ pub fn next_candidate_due(ctx: &Context<'_>) -> Result<Option<Timestamp>> {
         "WHERE candidate_since IS NOT NULL AND paused = 0 AND completed = 0",
         [],
     )?;
-    Ok(waiting
-        .iter()
-        .filter_map(|show| show.candidate_since.map(grace_over))
-        .min())
+    let mut due = None;
+    for show in &waiting {
+        if let Some(since) = show.candidate_since {
+            let at = wait_over(since, crate::profiles::for_show(ctx, show.id)?.wait());
+            due = Some(due.map_or(at, |due: Timestamp| due.min(at)));
+        }
+    }
+    Ok(due)
 }
 
 /// Makes a feed the show's guess: it downloads from it, but an assignment is not the lock.
