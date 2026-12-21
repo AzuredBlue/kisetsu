@@ -349,6 +349,10 @@ fn checked_summary(db_path: &Path) -> std::result::Result<Summary, BackupError> 
         return Err(BackupError::NotABackup);
     }
     read_every_row(&conn).map_err(unreadable)?;
+    let mut caches = Caches::default();
+    Context::new(&conn, Timestamp::UNIX_EPOCH, &mut caches)
+        .and_then(|ctx| crate::profiles::list(&ctx))
+        .map_err(unreadable)?;
     summary(&conn).map_err(unreadable)
 }
 
@@ -597,6 +601,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("x.zip");
         std::fs::write(&file, b"not a zip").unwrap();
+        assert!(matches!(
+            unpack(&file, dir.path()),
+            Err(BackupError::NotABackup)
+        ));
+        let conn = open_in_memory().unwrap();
+        conn.execute(
+            r#"INSERT INTO profiles(name,resolution,rules) VALUES('A',0,'[{"unknown":1}]')"#,
+            [],
+        )
+        .unwrap();
+        let mut caches = Caches::default();
+        let ctx = Context::new(&conn, START, &mut caches).unwrap();
+        write_backup(&ctx, &file, None).unwrap();
         assert!(matches!(
             unpack(&file, dir.path()),
             Err(BackupError::NotABackup)
