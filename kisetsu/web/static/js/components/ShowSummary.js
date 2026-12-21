@@ -173,7 +173,7 @@ export function RuleList({ profile, feeds }) {
   const from = (rule) => (!feeds || feeds.length < 2 ? null : rule.feed ? feeds.find(f => f.id === rule.feed)?.name || 'Missing feed' : 'Any feed');
   const shared = many && rules.every(rule => rule.feed === rules[0].feed) ? from(rules[0]) : null;
   return html`${many ? html`<p class="rules-title">Takes the first rule that fits${shared ? html`<span class="muted">from ${rules[0].feed ? shared : 'any feed'}</span>` : null}</p>` : null}
-    ${many ? html`<p class="field-hint">Shows without a fixed feed wait up to five minutes before taking a later rule.</p>` : null}
+    ${many ? html`<p class="field-hint">A later rule waits up to five minutes for a release that fits an earlier one.</p>` : null}
     <ol class="show-rules">${rules.map((rule, i) => html`<${Rule} key=${i} mark=${many ? i + 1 : null} name=${ruleGroups(rule)} note=${shared ? null : from(rule)} rule=${rule} />`)}</ol>`;
 }
 

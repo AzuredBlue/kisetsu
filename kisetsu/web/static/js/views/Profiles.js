@@ -273,7 +273,7 @@ export function Editor({ initial, sources, global, close }) {
       </div>
       <div class="profile-rules">
         <h3>${many ? 'Rules' : 'Releases'}</h3>
-        <p class="field-hint">${many ? 'The first rule wins immediately. Later rules wait up to five minutes for a higher priority match on shows without a fixed feed. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
+        <p class="field-hint">${many ? 'The first rule wins immediately. Later rules wait up to five minutes for a higher priority match. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
         ${sources.length ? null : html`<p class="add-note info"><${Icon} name="info" small /><span>You have no feeds yet. You can save this profile now and add a feed later.</span></p>`}
         ${warnings.length ? html`<div class="stack-sm" role="status">${warnings.map(message => html`<p key=${message} class="add-note warn"><${Icon} name="alert" small /><span>${message}</span></p>`)}</div>` : null}
         <div class="profile-rule-list" ref=${order}>
