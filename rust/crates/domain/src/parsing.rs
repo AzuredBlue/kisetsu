@@ -152,6 +152,8 @@ const NON_GROUP_TAGS: &[&str] = &[
     "8bit",
     "multi",
 ];
+/// The letters and digits the tags in `QUALITY_TAGS` and `TRAILING_TAG` start with.
+const TAG_STARTS: &str = "124578abcdefhmnoprtuvwx";
 /// Widths of a frame and the lines a full frame that wide has.
 const LINES_BY_WIDTH: &[(i64, i64)] = &[(3840, 2160), (1920, 1080), (1280, 720)];
 /// Which of `RANGE_REGEXES` finds a range in brackets.
@@ -221,7 +223,7 @@ regexes! {
     AUDIO_CHANNELS = r"\b(?:DDP?|EAC-?3|AC3|AAC|FLAC|OPUS|DTS(?:-HD)?|TrueHD|PCM|DD\+?|Dolby|Atmos)?\s*(?:[1-7]\.[0-2]|2\.0|5\.1|7\.1)\b", Insensitive;
     FRAME_RATE = r"\b[0-9０-９]+(?:\.[0-9０-９]+)?\s*fps\b", Insensitive;
     BIT_DEPTH = r"\b[0-9０-９]{1,2}\s*-?\s*bits?\b", Insensitive;
-    QUALITY_TAGS = r"\b(?:2160p|1080p|1080i|720p|576p|540p|480p|4k|8k|UHD|FHD|HD|WEB-?DL|WEBRip|BDRip|BluRay|BD|HDTV|DVD(?:Rip)?|REMUX|Dual-Audio|Multi-Audio|Multi-Subs?|MultiSub|Uncensored|Batch|Complete)\b", Insensitive;
+    QUALITY_TAGS = r"\b(?:2160p|1080p|1080i|720p|576p|540p|480p|4k|8k|UHD|FHD|HD|WEB-?DL|WEBRip|BDRip|BluRay|BD|HDTV|DVD(?:Rip)?|REMUX|Dual-Audio|Multi-Audio|Multi-Subs?|MultiSub|Uncensored|Batch|Complete)\b", Insensitive starting TAG_STARTS;
     DUAL_NUMBERING = r"-\s*([0-9０-９]{1,4})\s*\(\s*S([0-9０-９]{1,2})E([0-9０-９]{1,4})\s*\)", Insensitive;
     SEASON_EPISODE = r"\bS([0-9０-９]{1,2})\s*[-_.]?\s*E([0-9０-９]{1,4})\b", Insensitive;
     SEASON_DASH_EPISODE = r"\b(?:S|Season\s*)([0-9０-９]{1,2})\s*-\s*([0-9０-９]{1,4})\b", Insensitive;
@@ -230,7 +232,7 @@ regexes! {
     TRAILING_TAG = concat!(
         r"\b(?:2160p|1080p|1080i|720p|576p|540p|480p|4k|8k|UHD|FHD|HD|WEB-?DL|WEBRip|BDRip|BluRay|BD|HDTV|DVD(?:Rip)?|REMUX|AVC|HEVC|x264|x265|H\.?264|H\.?265|AV1|VP9|AAC|FLAC|OPUS|DDP?|EAC3|AC3|TrueHD|PCM|Dual-Audio|Multi-Audio|Multi-Subs?|MultiSub|DUAL|NF|CR|AMZN|HIDIVE|BILI|REPACK[0-9０-９]?|PROPER|Uncensored|Batch|Complete)\b",
         r"[\s\-_|/:\(\[\{.]*$",
-    ), Insensitive;
+    ), Insensitive starting TAG_STARTS;
     TRAILING_SEPARATORS = r"[\s\-_|/:\(\[\{.]+$", Sensitive;
     LEADING_SEPARATORS = r"^[\s\-_|/:\)\]\}\.]+", Sensitive;
     RESOLUTION = r"\b(2160|1080|720|576|540|480|360)p\b|\b(4k)\b", Insensitive;
