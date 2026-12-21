@@ -97,6 +97,8 @@ pub struct ExistingFolder {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Batch {
     pub item: FeedItem,
+    /// The rule of the show's profile that takes it.
+    pub rule: usize,
     pub numbers: Vec<i64>,
 }
 
@@ -536,6 +538,7 @@ fn batches(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Vec<Batch>> {
         .max()
         .unwrap_or(1);
     let whole = whole_season_exists(show);
+    let lock = feeds::locked_rule(ctx, show, feed)?;
     let mut found = Vec::new();
     for item in FeedItem::select(ctx.conn, "WHERE feed_id = ? ORDER BY id", [feed.id])? {
         if item.torrent_url.as_deref().is_none_or(str::is_empty) || too_old(show, &item) {
@@ -549,12 +552,9 @@ fn batches(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Vec<Batch>> {
         {
             continue;
         }
-        if profile
-            .rank((&item).into(), ctx.settings.min_resolution, None)
-            .is_none()
-        {
+        let Some(rule) = profile.rank((&item).into(), ctx.settings.min_resolution, lock) else {
             continue;
-        }
+        };
         let name = strip_batch(&item.title);
         let parsed = parse_release_title(&name);
         if release_season(&name).unwrap_or(1) != season
@@ -565,7 +565,11 @@ fn batches(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Vec<Batch>> {
         }
         let numbers = covered(batch_range(&item.title), target, whole);
         if !numbers.is_empty() {
-            found.push(Batch { item, numbers });
+            found.push(Batch {
+                item,
+                rule,
+                numbers,
+            });
         }
     }
     found.sort_by_key(|batch| {
@@ -581,6 +585,47 @@ fn group_of(name: &str) -> Option<String> {
     parse_release_title(name)
         .release_group
         .map(|group| group.to_lowercase())
+}
+
+/// What the feed offers for the show, single episodes and batches, all of one rule of the show's
+/// profile, as the show then downloads from that rule: the one of the batch the `files` on disk
+/// came from, or else the first with a release.
+fn offers(
+    ctx: &mut Context<'_>,
+    show: &Show,
+    feed: &Feed,
+    files: &[String],
+) -> Result<(BTreeMap<i64, Candidate>, Vec<Batch>)> {
+    let mut releases = releases(ctx, show, feed)?;
+    let mut batches = batches(ctx, show, feed)?;
+    let groups: HashSet<String> = files.iter().filter_map(|name| group_of(name)).collect();
+    let rule = batches
+        .iter()
+        .filter(|batch| group_of(&batch.item.title).is_some_and(|group| groups.contains(&group)))
+        .map(|batch| batch.rule)
+        .min()
+        .or_else(|| {
+            let singles = releases.values().map(|release| release.entry.rule);
+            singles.chain(batches.iter().map(|batch| batch.rule)).min()
+        });
+    releases.retain(|_, release| Some(release.entry.rule) == rule);
+    batches.retain(|batch| Some(batch.rule) == rule);
+    Ok((releases, batches))
+}
+
+/// Pins the show to `feed`, and locks it there when its files on disk came from that feed.
+fn follow_feed(
+    ctx: &mut Context<'_>,
+    show: &mut Show,
+    feed: &Feed,
+    files: &[String],
+) -> Result<()> {
+    feeds::pin(ctx, show, feed)?;
+    let saved = adoption::feed_from_saved_files(ctx, show, files, &[])?;
+    if let Some(saved) = saved.filter(|saved| saved.feed.id == feed.id) {
+        feeds::lock_listing(ctx, show, feed, &saved.item, Evidence::SavedFilesUnique)?;
+    }
+    Ok(())
 }
 
 /// The feed the files on disk came from.
@@ -736,7 +781,7 @@ pub fn preview(
     // Stored only for this dry run: the releases are kept for real when the user adds the show.
     store_found(ctx, found)?;
     let folder = existing_folder(ctx, entry);
-    let show = draft(ctx, entry, folder.as_ref(), profile_id)?;
+    let mut show = draft(ctx, entry, folder.as_ref(), profile_id)?;
     let mut on_disk_feed: Option<Feed> = None;
     let mut note = None;
     if let Some(folder) = &folder {
@@ -758,6 +803,9 @@ pub fn preview(
         }
     }
     let files: &[String] = folder.as_ref().map_or(&[], |folder| &folder.files);
+    if let Some(feed) = &on_disk_feed {
+        follow_feed(ctx, &mut show, feed, files)?;
+    }
     let disk_keys: HashSet<String> = files.iter().map(|name| library_key(name)).collect();
     let disk_numbers: BTreeSet<i64> = files
         .iter()
@@ -765,8 +813,7 @@ pub fn preview(
         .collect();
     let mut groups = Vec::new();
     for feed in feeds::ranked(ctx)? {
-        let offered = releases(ctx, &show, &feed)?;
-        let held = batches(ctx, &show, &feed)?;
+        let (offered, held) = offers(ctx, &show, &feed, files)?;
         if offered.is_empty() && held.is_empty() {
             continue;
         }
@@ -920,24 +967,10 @@ pub fn confirm(
             "This profile does not allow the selected feed.".into(),
         ));
     }
-    feeds::pin(ctx, &mut show, &feed)?;
-    if let Some(folder) = &folder {
-        let saved = adoption::feed_from_saved_files(ctx, &show, &folder.files, &[])?;
-        if let Some(saved) = saved.filter(|saved| saved.feed.id == feed.id) {
-            // The user kept the feed the files on disk came from: that is the evidence a lock
-            // needs.
-            feeds::lock_listing(
-                ctx,
-                &mut show,
-                &feed,
-                &saved.item,
-                Evidence::SavedFilesUnique,
-            )?;
-        }
-    }
+    let files: &[String] = folder.as_ref().map_or(&[], |folder| &folder.files);
+    follow_feed(ctx, &mut show, &feed, files)?;
     let chosen: HashSet<&str> = item_keys.iter().map(String::as_str).collect();
-    let offered_releases = releases(ctx, &show, &feed)?;
-    let offered_batches = batches(ctx, &show, &feed)?;
+    let (offered_releases, offered_batches) = offers(ctx, &show, &feed, files)?;
     let batch_ids: HashSet<Option<i64>> =
         offered_batches.iter().map(|batch| batch.item.id).collect();
     // Each episode comes from one release: a chosen batch holds its episodes, singles fill in
@@ -1064,7 +1097,16 @@ pub fn confirm(
                 switch_source: replaced.is_some(),
                 ..StartOptions::default()
             };
-            let dl = downloads::start_download(ctx, &mut show, &feed, &mut episode, item, options)?;
+            let dl =
+                match downloads::start_download(ctx, &mut show, &feed, &mut episode, item, options)
+                {
+                    // A torrent taken over from qBittorrent locked the show to another rule.
+                    Err(crate::Error::Invalid(reason)) => {
+                        result.errors.push(format!("Ep {number}: {reason}"));
+                        continue;
+                    }
+                    started => started?,
+                };
             if let Some(dl) = &dl {
                 let hash = dl.info_hash.clone().filter(|hash| !hash.is_empty());
                 if let Some(hash) =
