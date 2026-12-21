@@ -206,7 +206,7 @@ fn v11(tx: &Transaction<'_>) -> Result<()> {
     add_column(tx, "shows", "watched_applied", "INTEGER")
 }
 
-// Older binaries must not interpret a profiled URL as an unrestricted RSS feed.
+/// The profile rule each locked show takes its releases by.
 fn v12(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE release_locks (

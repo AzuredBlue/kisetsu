@@ -1,6 +1,6 @@
 //! Convert compatible searches to a single feed on the same indexer.
 use crate::{
-    nyaa, profile,
+    nyaa,
     sites::{self, Site},
     url,
 };
@@ -77,7 +77,7 @@ pub fn shared_feed(address: &str) -> Option<SharedFeed> {
     let param = match site {
         Site::Nyaa => {
             return Some(SharedFeed {
-                address: profile::BASE.into(),
+                address: nyaa::BASE.into(),
                 label: "Nyaa".into(),
                 filters: nyaa_filters(address)?,
             });
@@ -135,7 +135,7 @@ pub fn shared_feed(address: &str) -> Option<SharedFeed> {
 
 pub fn is_shared_listing(address: &str) -> bool {
     if nyaa::supported(address) {
-        return address == profile::BASE;
+        return address == nyaa::BASE;
     }
     shared_feed(address)
         .is_some_and(|feed| feed.filters.include.is_empty() && feed.filters.exclude.is_empty())

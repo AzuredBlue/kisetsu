@@ -90,8 +90,6 @@ pub fn add_feed(
     url: &str,
     qbit_path: Option<&str>,
 ) -> Result<Feed> {
-    kisetsu_clients::profile::rules(url)
-        .map_err(|_| Error::Invalid("Check the legacy feed filters.".into()))?;
     if let Some(existing) = Feed::find(ctx.conn, "WHERE url = ?", [url])? {
         return Ok(existing);
     }
@@ -120,11 +118,6 @@ pub fn edit_feed(
 ) -> Result<()> {
     if let Some(url) = url.filter(|url| *url != feed.url) {
         crate::profiles::protect_feed(ctx, feed_id(feed))?;
-        if url.contains(kisetsu_clients::profile::MARK)
-            || feed.url.contains(kisetsu_clients::profile::MARK)
-        {
-            return Err(Error::Invalid("Create a new profile to change release rules. Existing locks and stored items belong to the original profile.".into()));
-        }
         if let Some(clash) = Feed::find(ctx.conn, "WHERE url = ? AND id != ?", (url, feed.id))? {
             return Err(Error::FeedUrlTaken { name: clash.name });
         }
@@ -662,20 +655,7 @@ pub fn check_rule(
             })?;
         return Ok(Some(rank));
     }
-    let Some(rules) =
-        kisetsu_clients::profile::rules(&feed.url).map_err(|e| Error::Invalid(e.to_string()))?
-    else {
-        return Ok(None);
-    };
-    let rank = kisetsu_clients::profile::rank(guid)
-        .filter(|&i| rules.get(i).is_some_and(|rule| rule.matches(title)))
-        .ok_or_else(|| Error::Invalid("Unverified source for this release".into()))?;
-    if locked_rule(ctx, show, feed)?.is_some_and(|i| i != rank) {
-        return Err(Error::Invalid(
-            "This show is locked to another release rule".into(),
-        ));
-    }
-    Ok(Some(rank))
+    Ok(None)
 }
 
 pub fn remember_rule(

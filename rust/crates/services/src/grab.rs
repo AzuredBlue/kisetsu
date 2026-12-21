@@ -298,7 +298,7 @@ pub fn resolve(
     let mut matcher = narrowed_for(base, show, state, feed);
     let mut items = items_of(ctx, show, feed)?;
     let custom = &state.profile;
-    let profile = custom.is_some() || feed.url.contains(kisetsu_clients::profile::MARK);
+    let profile = custom.is_some();
     let mut ranks = HashMap::new();
     if let Some(p) = custom {
         matcher.min_resolution = state.preferred;
@@ -316,12 +316,6 @@ pub fn resolve(
             }
         }
         items.retain(|item| ranks.contains_key(&item.id));
-    } else if profile {
-        let lock = feeds::locked_rule(ctx, show, feed)?;
-        items.retain(|item| {
-            kisetsu_clients::profile::rank(&item.guid)
-                .is_some_and(|rank| lock.is_none_or(|i| i == rank))
-        });
     }
     let tolerance = ctx.tolerance_hours();
     let mut names = show.effective_aliases();
@@ -498,12 +492,7 @@ pub fn resolve(
     // Choose a single rule before comparing versions. A lower-priority group's
     // v2 must never displace another group's v1 or supply a second episode.
     if profile {
-        let rank = |entry: &Resolved| {
-            ranks
-                .get(&entry.item.id)
-                .copied()
-                .or_else(|| kisetsu_clients::profile::rank(&entry.item.guid))
-        };
+        let rank = |entry: &Resolved| ranks.get(&entry.item.id).copied();
         let winner = resolved
             .iter()
             .filter(|entry| {

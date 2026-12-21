@@ -330,7 +330,7 @@ mod tests {
         fakes::{START, anilist_show, article},
         ingest, shows,
     };
-    use kisetsu_clients::profile::BASE;
+    use kisetsu_clients::nyaa::BASE;
     use kisetsu_db::store;
     use std::path::Path;
 

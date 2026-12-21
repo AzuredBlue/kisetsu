@@ -5,6 +5,8 @@ use crate::rss::{FeedArticle, FeedFetchError, normalize_info_hash};
 use crate::url;
 use jiff::Timestamp;
 
+/// The English-translated anime listing, which a combined feed reads.
+pub const BASE: &str = "https://nyaa.si/?page=rss&c=1_2&f=0";
 pub const PAGE_SIZE: usize = 75;
 /// Nyaa refuses every page after this one.
 pub(crate) const LAST_PAGE: usize = 100;
