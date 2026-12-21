@@ -207,7 +207,14 @@ fn prepare(ctx: &Context<'_>) -> Result<(Plan, String)> {
 }
 
 pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
-    let (plan, address) = prepare(ctx)?;
+    let (mut plan, address) = prepare(ctx)?;
+    // New listings change the suggested groups. The request names the ones to use.
+    for (source, reviewed) in plan.sources.iter_mut().zip(&request.plan.sources) {
+        source
+            .rule
+            .release_group
+            .clone_from(&reviewed.rule.release_group);
+    }
     if plan != request.plan || request.groups.len() != plan.sources.len() {
         return Err(invalid(
             "The feed setup changed. Review the migration again.",
@@ -369,9 +376,13 @@ mod tests {
             .unwrap();
         }
         feeds::pin(&mut ctx, &mut show, &second).unwrap();
-        let items = ["[Team] One - 01 (1080p)", "[TeamRaws] One - 02 (1080p)"]
-            .map(|t| article(t, Some(START), None, None, None));
-        ingest::ingest(&mut ctx, &first, &items).unwrap();
+        let items = [
+            "[Team] One - 01 (1080p)",
+            "[TeamRaws] One - 02 (1080p)",
+            "[Team] One - 03 (1080p)",
+        ]
+        .map(|t| article(t, Some(START), None, None, None));
+        ingest::ingest(&mut ctx, &first, &items[..2]).unwrap();
         ingest::ingest(&mut ctx, &second, &items[..1]).unwrap();
         let mut stale = request(&ctx);
         stale.plan.sources.reverse();
@@ -383,6 +394,8 @@ mod tests {
         assert!(offer(&ctx).unwrap().is_some());
         let req = request(&ctx);
         assert_eq!(req.groups[0], "Team, TeamRaws, OldTeam");
+        // A read while the dialog is open changes the counts behind the suggestion.
+        ingest::ingest(&mut ctx, &first, &items[2..]).unwrap();
         let archive = apply(&mut ctx, req).unwrap();
         assert!(offer(&ctx).unwrap().is_none());
         assert_eq!(feeds::ranked(&ctx).unwrap().len(), 1);
@@ -399,18 +412,14 @@ mod tests {
         };
         assert_eq!(rank(&items[1].title), Some(0));
         assert_eq!(rank("[Team] One - 01 (1080p HEVC)"), Some(1));
-        assert_eq!(
-            conn.query_row("SELECT count(*) FROM feed_items", [], |r| r
-                .get::<_, i64>(0))
-                .unwrap(),
-            2
-        );
         let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM feed_items"), 3);
         assert_eq!(count("SELECT max(offset) FROM episode_offsets"), 0);
         let scratch = tempfile::tempdir().unwrap();
         let staged = backup::unpack(Path::new(&archive), scratch.path()).unwrap();
         backup::restore(&mut ctx, &staged, "").unwrap();
         assert!(offer(&ctx).unwrap().is_some());
+        assert_eq!(count("SELECT count(*) FROM feed_items"), 4);
     }
 
     #[test]
