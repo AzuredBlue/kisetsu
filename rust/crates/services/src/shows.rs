@@ -470,6 +470,7 @@ pub fn delete_show(
         ctx.caches.misplaced.remove(&id);
         ctx.caches.searched.remove(&id);
         crate::backfill::forget_search(ctx, id)?;
+        crate::grab::forget_decisions(ctx, Some(id))?;
         ctx.caches.off_schedule.remove(&id);
         ctx.caches.schedule_names.remove(&id);
         ctx.caches.skipped.remove(&id);

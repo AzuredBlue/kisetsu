@@ -310,7 +310,7 @@ pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
     ctx.caches.skipped.clear();
     ctx.caches.read_windows.clear();
     ctx.caches.searched.clear();
-    ctx.caches.release_decisions.clear();
+    crate::grab::forget_decisions(ctx, None)?;
     ctx.caches.carried.clear();
     ctx.caches.unnamed = None;
     ctx.emit(&[

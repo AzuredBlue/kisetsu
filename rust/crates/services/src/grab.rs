@@ -27,7 +27,7 @@ use kisetsu_domain::schedule::{
 use tracing::warn;
 
 use crate::backfill;
-use crate::context::Context;
+use crate::context::{Context, get_state, set_state};
 use crate::downloads::{self, StartOptions};
 use crate::error::{Error, Result};
 use crate::events::{self, Subject};
@@ -854,6 +854,37 @@ struct FeedRead {
 /// Expected of most of what a feed lists, so it is not logged.
 const ALREADY_HAVE: &str = "You already have this episode";
 
+/// Prefix of the state entries that keep each show's logged decisions, so a restart does not log
+/// them again.
+const DECISIONS_KEY: &str = "decisions:";
+
+/// The decisions already logged for a show.
+fn logged_decisions(ctx: &mut Context<'_>, show_id: i64) -> Result<HashSet<(i64, i64, String)>> {
+    if let Some(known) = ctx.caches.release_decisions.remove(&show_id) {
+        return Ok(known);
+    }
+    let stored = get_state(ctx.conn, &format!("{DECISIONS_KEY}{show_id}"), "[]")?;
+    Ok(serde_json::from_str(&stored).unwrap_or_default())
+}
+
+/// Clears the logged decisions of one show, or of every show.
+pub fn forget_decisions(ctx: &mut Context<'_>, show_id: Option<i64>) -> Result<()> {
+    if let Some(id) = show_id {
+        ctx.caches.release_decisions.remove(&id);
+        ctx.conn.execute(
+            "DELETE FROM app_state WHERE key = ?",
+            [format!("{DECISIONS_KEY}{id}")],
+        )?;
+    } else {
+        ctx.caches.release_decisions.clear();
+        ctx.conn.execute(
+            "DELETE FROM app_state WHERE key GLOB ?",
+            [format!("{DECISIONS_KEY}*")],
+        )?;
+    }
+    Ok(())
+}
+
 /// Releases a pass left alone, one log line per feed and reason.
 #[derive(Default)]
 struct Skips(Vec<Skip>);
@@ -994,11 +1025,7 @@ fn grab_show(
     let mut grabbed = false;
     let mut decisions = HashSet::new();
     let show_id = show.id.unwrap_or_default();
-    let previous = ctx
-        .caches
-        .release_decisions
-        .remove(&show_id)
-        .unwrap_or_default();
+    let previous = logged_decisions(ctx, show_id)?;
     let name = show.title(&ctx.settings.title_language);
     let mut skips = Skips::default();
     let mut skip = |feed: &Feed, item: &FeedItem, number: i64, reason: &str| {
@@ -1083,6 +1110,10 @@ fn grab_show(
         }
     }
     skips.log(&name);
+    if decisions != previous {
+        let key = format!("{DECISIONS_KEY}{show_id}");
+        set_state(ctx.conn, &key, &serde_json::json!(decisions).to_string())?;
+    }
     ctx.caches.release_decisions.insert(show_id, decisions);
     let read_ok = candidates
         .iter()
