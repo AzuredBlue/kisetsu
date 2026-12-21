@@ -77,22 +77,18 @@ export function useRowAction(showId, done) {
 // Finished episodes shown before "Show all": a long-running show has hundreds of them.
 const DONE_SHOWN = 50;
 
-export function EpisodeList({ episodes, groups, paused, delay, watched = null, now, actions, onSearch, searching }) {
+export function EpisodeList({ episodes, groups, paused, delay, watched = null, now, actions }) {
   const [allDone, setAllDone] = useState(false);
   const usable = (groups || []).filter(g => g.usable).flatMap(g => g.matches);
   const replacements = new Map();
   usable.forEach(m => { const best = replacements.get(m.episode); if (m.replaces && (!best || m.version > best.version)) replacements.set(m.episode, m); });
   const rows = episodes.map(ep => ({ ep, ...describe(ep, { paused, now, delay, watched }) }));
-  const missedAny = (group) => rows.some(r => r.group === group && r.ep.status === 'missed');
-  const search = (group) => !missedAny(group) ? null : searching
-    ? html`<span class="muted row"><${Spinner} small /> Searching…</span>`
-    : html`<button type="button" class="link" onClick=${onSearch} title="Ask the feeds' sites for the episodes that are no longer in their RSS">Search older</button>`;
   const body = GROUPS.map(([name, title]) => {
     const sorted = rows.filter(r => r.group === name).sort((a, b) => b.ep.number - a.ep.number);
     if (!sorted.length) return null;
     const folded = name === 'done' && !allDone && sorted.length > DONE_SHOWN ? sorted.length - DONE_SHOWN : 0;
     const entries = folded ? sorted.slice(0, DONE_SHOWN) : sorted;
-    return html`<li class="list-head" key=${`g:${name}`}><span>${title}</span><span class="muted tabular">${sorted.length}</span><span class="push">${search(name)}</span></li>
+    return html`<li class="list-head" key=${`g:${name}`}><span>${title}</span><span class="muted tabular">${sorted.length}</span></li>
       ${entries.map(({ ep, label, tone, hint }) => {
         const release = ep.release;
         const deleted = ep.status === 'completed' && release && release.watched === 'deleted';
