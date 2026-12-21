@@ -318,6 +318,57 @@ fn a_routine_read_skips_an_idle_feed_but_startup_and_a_manual_refresh_read_it() 
 }
 
 #[test]
+fn nekobt_recovers_a_gap_after_an_idle_hour_without_repeating_listings() {
+    let env = Env::new();
+    let url = "https://nekobt.to/api/torznab/api?t=search&limit=2";
+    env.anilist()
+        .shows
+        .push(anilist_show(1, "Sousou no Frieren"));
+    env.add_feed("nekoBT", url);
+    post(&env, url, "Original", START);
+    env.jobs.startup().unwrap();
+    assert_eq!(
+        env.jobs.refresh_feeds(false).unwrap(),
+        Some(Duration::from_secs(3600))
+    );
+    env.advance(SignedDuration::from_hours(1));
+    env.feeds().items.remove(url);
+    post(
+        &env,
+        url,
+        "Middle",
+        at(START, SignedDuration::from_mins(45)),
+    );
+    post(
+        &env,
+        url,
+        "Newest",
+        at(START, SignedDuration::from_mins(55)),
+    );
+    let next = format!("{url}&offset=2");
+    post(&env, &next, "Original", START);
+    post(
+        &env,
+        &next,
+        "Older",
+        at(START, SignedDuration::from_mins(5)),
+    );
+    env.jobs.refresh_feeds(false).unwrap();
+    assert_eq!(fetched(&env, &next), 1);
+    let count = env
+        .engine
+        .read(|ctx| {
+            Ok(ctx
+                .conn
+                .query_row("SELECT count(*) FROM feed_items", [], |row| {
+                    row.get::<_, i64>(0)
+                })?)
+        })
+        .unwrap();
+    assert_eq!(count, 4);
+}
+
+#[test]
 fn shared_nyaa_keeps_an_hourly_overlap_and_respects_the_hunt_interval() {
     let env = Env::new();
     env.anilist()
@@ -1128,67 +1179,74 @@ fn a_profile_takes_a_matching_release_without_waiting_for_an_idle_feed() {
 
 #[test]
 fn search_older_continues_past_a_full_page_of_rejected_releases() {
-    use kisetsu_clients::{nyaa, sites};
-    use kisetsu_services::profiles::{self, Profile, Rule};
-    let env = Env::new();
-    airing(&env, 1);
-    let feed = env.add_feed("Nyaa", NYAA);
-    full_sync(&env);
-    env.jobs.sync_anilist(false).unwrap();
-    env.jobs.ready.store(true, Ordering::Release);
-    let show = env.show(1);
-    let id = show.id.unwrap();
-    let due = env
-        .engine
-        .call(move |ctx| {
-            let profile = profiles::save(
-                ctx,
-                Profile {
-                    id: 0,
-                    name: "Preferred".into(),
-                    resolution: 1080,
-                    rules: vec![Rule {
-                        feed,
-                        release_group: "Grp".into(),
-                        trusted: false,
-                        confirm: 0,
-                        include: String::new(),
-                        include_any: String::new(),
-                        exclude: String::new(),
-                    }],
-                },
-            )?;
-            profiles::assign(ctx, &show, profile)?;
-            backfill::due(
-                ctx,
-                DueOptions {
-                    force: true,
-                    everywhere: true,
-                    ..DueOptions::default()
-                },
-                None,
-            )
-        })
-        .unwrap();
-    let address = sites::nyaa_search_url(NYAA, &due[0].terms[0]);
-    let decoys = (0..75)
-        .map(|i| {
-            article(
-                &title(1).replace("[Grp]", &format!("[Other{i}]")),
-                Some(START),
-                None,
-                None,
-                None,
-            )
-        })
-        .collect();
-    env.feeds().searchable.insert(NYAA.into(), decoys);
-    post(&env, &nyaa::page_url(&address, 2), &title(1), START);
-    env.jobs.search_older(id).unwrap();
-    assert!(env.feeds().fetched().contains(&nyaa::page_url(&address, 2)));
-    env.jobs.grab().unwrap();
-    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
-    assert_eq!(env.jobs.search_older(id).unwrap(), (0, false));
+    for url in [
+        NYAA,
+        "https://nekobt.to/api/torznab/api?t=search",
+        "http://localhost:9696/3/api?t=search&cat=5070&limit=10",
+    ] {
+        use kisetsu_clients::{listing_pages::Pages, sites};
+        let pages = Pages::for_url(url).unwrap();
+        use kisetsu_services::profiles::{self, Profile, Rule};
+        let env = Env::new();
+        airing(&env, 1);
+        let feed = env.add_feed("Shared", url);
+        full_sync(&env);
+        env.jobs.sync_anilist(false).unwrap();
+        env.jobs.ready.store(true, Ordering::Release);
+        let show = env.show(1);
+        let id = show.id.unwrap();
+        let due = env
+            .engine
+            .call(move |ctx| {
+                let profile = profiles::save(
+                    ctx,
+                    Profile {
+                        id: 0,
+                        name: "Preferred".into(),
+                        resolution: 1080,
+                        rules: vec![Rule {
+                            feed,
+                            release_group: "Grp".into(),
+                            trusted: false,
+                            confirm: 0,
+                            include: String::new(),
+                            include_any: String::new(),
+                            exclude: String::new(),
+                        }],
+                    },
+                )?;
+                profiles::assign(ctx, &show, profile)?;
+                backfill::due(
+                    ctx,
+                    DueOptions {
+                        force: true,
+                        everywhere: true,
+                        ..DueOptions::default()
+                    },
+                    None,
+                )
+            })
+            .unwrap();
+        let address = sites::with_search_term(url, "q", &due[0].terms[0]);
+        let decoys = (0..pages.size())
+            .map(|i| {
+                article(
+                    &title(1).replace("[Grp]", &format!("[Other{i}]")),
+                    Some(START),
+                    None,
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        env.feeds().searchable.insert(url.into(), decoys);
+        post(&env, &pages.address(&address, 2), &title(1), START);
+        env.jobs.search_older(id).unwrap();
+        assert!(env.feeds().fetched().contains(&pages.address(&address, 2)));
+        env.jobs.grab().unwrap();
+        assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+        assert_eq!(env.jobs.search_older(id).unwrap(), (0, false));
+    }
 }
 
 #[test]

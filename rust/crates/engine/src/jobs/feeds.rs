@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use kisetsu_clients::traffic::host_of;
-use kisetsu_clients::{nyaa, rss::FeedFetchError};
+use kisetsu_clients::{listing_pages::Pages, rss::FeedFetchError};
 use kisetsu_services::feedsync::{self, FeedRef, FetchFailure, FetchResult, Outcome, ReadMode};
 
 use super::*;
@@ -52,7 +52,7 @@ impl Jobs {
         for (mut feed, mut result) in due.into_iter().zip(results) {
             let count = result.as_ref().map_or(0, Vec::len);
             if let (Some(previous), Ok(items)) = (feed.previous, &mut result) {
-                if nyaa::supported(&feed.url) {
+                if let Some(source) = Pages::for_url(&feed.url) {
                     let cutoff = previous
                         .saturating_sub(SignedDuration::from_mins(30))
                         .unwrap_or(previous);
@@ -67,20 +67,21 @@ impl Jobs {
                     }
                     // On retry re-read a boundary page to allow for new postings.
                     let mut resume = feed.history_page;
-                    feed.history_error = nyaa::extend(
-                        items,
-                        feed.history_page,
-                        |page| {
-                            let older = self.remote.nyaa_page(&feed.url, page)?;
-                            resume = page;
-                            Ok(older)
-                        },
-                        |all| {
-                            all.iter()
-                                .any(|a| a.published_at.is_some_and(|t| t <= cutoff))
-                        },
-                    )
-                    .err();
+                    feed.history_error = source
+                        .extend(
+                            items,
+                            feed.history_page,
+                            |page| {
+                                let older = self.remote.listing_page(source, &feed.url, page)?;
+                                resume = page;
+                                Ok(older)
+                            },
+                            |all| {
+                                all.iter()
+                                    .any(|a| a.published_at.is_some_and(|t| t <= cutoff))
+                            },
+                        )
+                        .err();
                     if feed.history_error.is_some() {
                         feed.history_page = resume;
                     }

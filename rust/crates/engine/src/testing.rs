@@ -243,8 +243,13 @@ impl FakeRemote {
 }
 
 impl Remote for FakeRemote {
-    fn nyaa_page(&self, address: &str, page: usize) -> Result<Vec<FeedArticle>, FeedFetchError> {
-        self.fetch_feed(&kisetsu_clients::nyaa::page_url(address, page))
+    fn listing_page(
+        &self,
+        pages: kisetsu_clients::listing_pages::Pages,
+        address: &str,
+        page: usize,
+    ) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        self.fetch_feed(&pages.address(address, page))
     }
 
     fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {

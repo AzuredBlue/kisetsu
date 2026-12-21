@@ -6,9 +6,8 @@ use crate::url;
 use jiff::Timestamp;
 
 pub const PAGE_SIZE: usize = 75;
-pub const MAX_PAGES: usize = 24;
 /// Nyaa refuses every page after this one.
-const LAST_PAGE: usize = 100;
+pub(crate) const LAST_PAGE: usize = 100;
 
 pub fn supported(address: &str) -> bool {
     address.starts_with("https://nyaa.si/?")
@@ -81,36 +80,6 @@ fn parse_page(html: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
     Ok(items)
 }
 
-/// Keep the pages already received on a network failure. A repeated page is
-/// not proof that we reached the end of the archive.
-pub fn extend(
-    items: &mut Vec<FeedArticle>,
-    first_page: usize,
-    mut page: impl FnMut(usize) -> Result<Vec<FeedArticle>, FeedFetchError>,
-    mut enough: impl FnMut(&[FeedArticle]) -> bool,
-) -> Result<(), String> {
-    if items.len() < PAGE_SIZE || enough(items) {
-        return Ok(());
-    }
-    let mut seen: std::collections::HashSet<_> = items.iter().map(|a| a.guid.clone()).collect();
-    for number in first_page..first_page.saturating_add(MAX_PAGES - 1) {
-        if number > LAST_PAGE {
-            return Ok(());
-        }
-        let older = page(number).map_err(|e| format!("Nyaa page {number}: {e}"))?;
-        let last = older.len() < PAGE_SIZE;
-        let before = items.len();
-        items.extend(older.into_iter().filter(|a| seen.insert(a.guid.clone())));
-        if last || enough(items) {
-            return Ok(());
-        }
-        if items.len() == before {
-            return Err(format!("Nyaa repeated page {number}"));
-        }
-    }
-    Err(format!("Nyaa history reached the {MAX_PAGES}-page limit"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,7 +108,7 @@ mod tests {
         };
         let mut items: Vec<_> = (0..PAGE_SIZE).map(make).collect();
         let mut fetched = Vec::new();
-        let result = extend(
+        let result = crate::listing_pages::Pages::Nyaa.extend(
             &mut items,
             2,
             |page| {
@@ -165,7 +134,7 @@ mod tests {
         };
         let mut items: Vec<_> = (0..PAGE_SIZE).map(article).collect();
         let mut fetched = Vec::new();
-        let result = extend(
+        let result = crate::listing_pages::Pages::Nyaa.extend(
             &mut items,
             LAST_PAGE - 1,
             |page| {
@@ -178,42 +147,5 @@ mod tests {
         );
         assert_eq!(result, Ok(()));
         assert_eq!(fetched, [LAST_PAGE - 1, LAST_PAGE]);
-    }
-
-    #[test]
-    #[ignore = "requires 1.xml and numbered HTML results in NYAA_WEEK"]
-    fn captured_week() {
-        let dir = std::path::PathBuf::from(std::env::var("NYAA_WEEK").unwrap());
-        let mut items =
-            crate::rss::parse_feed(&std::fs::read(dir.join("1.xml")).unwrap(), None).unwrap();
-        let start = items[0]
-            .published_at
-            .unwrap()
-            .checked_sub(jiff::SignedDuration::from_hours(168))
-            .unwrap();
-        let mut pages = 1;
-        extend(
-            &mut items,
-            2,
-            |number| {
-                pages = number;
-                parse_page(&std::fs::read_to_string(dir.join(format!("{number}.html"))).unwrap())
-            },
-            |all| all.iter().any(|a| a.published_at.unwrap() <= start),
-        )
-        .unwrap();
-        assert!(items.last().unwrap().published_at.unwrap() <= start);
-        let count = items
-            .iter()
-            .filter(|a| a.published_at.unwrap() >= start)
-            .count();
-        eprintln!(
-            "{} pages, {} distinct listings, {} in seven days, {} outside RSS",
-            pages,
-            items.len(),
-            count,
-            count - PAGE_SIZE
-        );
-        assert!(count > PAGE_SIZE);
     }
 }

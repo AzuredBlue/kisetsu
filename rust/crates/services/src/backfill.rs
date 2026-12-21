@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
 use kisetsu_clients::sites::{self, Grouping, Site};
-use kisetsu_clients::{nyaa, traffic};
+use kisetsu_clients::{listing_pages::Pages, nyaa, traffic};
 use kisetsu_db::rusqlite::Params;
 use kisetsu_db::schema::{Episode, Feed, Show};
 use kisetsu_db::storage::format_timestamp;
@@ -625,8 +625,9 @@ pub struct SharedSearch {
 
 /// Asks a site's search for a feed's releases of a term.
 pub trait Searcher {
-    fn nyaa_page(
+    fn listing_page(
         &self,
+        pages: Pages,
         address: &str,
         page: usize,
     ) -> std::result::Result<Vec<FeedArticle>, FeedFetchError>;
@@ -791,12 +792,14 @@ impl SiteSearch<'_> {
                 if let Some(grouping) = grouping {
                     grouping.saw(&host, size);
                 }
-                if nyaa::supported(&feed.url) && articles.len() >= nyaa::PAGE_SIZE {
-                    let address = sites::nyaa_search_url(&feed.url, term);
-                    let result = nyaa::extend(
+                if let Some(source) =
+                    Pages::for_url(&feed.url).filter(|p| articles.len() >= p.size())
+                {
+                    let address = sites::with_search_term(&feed.url, "q", term);
+                    let result = source.extend(
                         &mut articles,
                         2,
-                        |page| self.searcher.nyaa_page(&address, page),
+                        |page| self.searcher.listing_page(source, &address, page),
                         |all| {
                             let matched = releases_in(feed, all, item, self.matcher, self.now);
                             let covered = item.numbers(&matched, self.now);

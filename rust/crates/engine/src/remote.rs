@@ -14,7 +14,12 @@ use kisetsu_services::backfill::Searcher;
 
 /// The outside world, as far as the jobs go. Jobs ask it from several threads at once.
 pub trait Remote: Send + Sync {
-    fn nyaa_page(&self, address: &str, page: usize) -> Result<Vec<FeedArticle>, FeedFetchError>;
+    fn listing_page(
+        &self,
+        pages: kisetsu_clients::listing_pages::Pages,
+        address: &str,
+        page: usize,
+    ) -> Result<Vec<FeedArticle>, FeedFetchError>;
 
     /// The items a feed lists now.
     fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError>;
@@ -98,8 +103,18 @@ impl WebRemote {
 }
 
 impl Remote for WebRemote {
-    fn nyaa_page(&self, address: &str, page: usize) -> Result<Vec<FeedArticle>, FeedFetchError> {
-        kisetsu_clients::nyaa::fetch_page(&self.fetcher, address, page)
+    fn listing_page(
+        &self,
+        pages: kisetsu_clients::listing_pages::Pages,
+        address: &str,
+        page: usize,
+    ) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        match pages {
+            kisetsu_clients::listing_pages::Pages::Nyaa => {
+                kisetsu_clients::nyaa::fetch_page(&self.fetcher, address, page)
+            }
+            _ => self.fetcher.fetch_feed(&pages.address(address, page)),
+        }
     }
 
     fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
@@ -179,8 +194,13 @@ impl Remote for WebRemote {
 pub(crate) struct RemoteSearch<'a>(pub &'a dyn Remote);
 
 impl Searcher for RemoteSearch<'_> {
-    fn nyaa_page(&self, address: &str, page: usize) -> Result<Vec<FeedArticle>, FeedFetchError> {
-        self.0.nyaa_page(address, page)
+    fn listing_page(
+        &self,
+        pages: kisetsu_clients::listing_pages::Pages,
+        address: &str,
+        page: usize,
+    ) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        self.0.listing_page(pages, address, page)
     }
 
     fn search(

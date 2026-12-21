@@ -199,19 +199,3 @@ fn only_explicit_listing_metadata_grants_trust() {
         assert_eq!(parse(&xml)[0].trusted, expected, "{metadata}");
     }
 }
-
-#[test]
-#[ignore = "requires a captured feed"]
-fn count_explicit_trust_markers() {
-    let xml = std::fs::read(std::env::var("RSS_CAPTURE").unwrap()).unwrap();
-    let items = parse_feed(&xml, None).unwrap();
-    let trusted = items.iter().filter(|item| item.trusted).count();
-    println!("{trusted} trusted out of {} listings", items.len());
-    assert_eq!(
-        trusted,
-        std::env::var("EXPECTED_TRUSTED")
-            .unwrap()
-            .parse::<usize>()
-            .unwrap()
-    );
-}
