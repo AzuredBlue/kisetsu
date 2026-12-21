@@ -274,8 +274,8 @@ export function Editor({ initial, sources, global, close }) {
       <div class="profile-rules">
         <h3>${many ? 'Rules' : 'Releases'}</h3>
         <p class="field-hint">${many ? 'The first rule wins immediately. Later rules wait up to five minutes for a higher priority match on shows without a fixed feed. ' : ''}Separate several groups or words with commas. Leave out the brackets around group names.</p>
-        ${sources.length ? null : html`<p class="profile-note">You have no feeds yet. You can save this profile now and add a feed later.</p>`}
-        ${warnings.length ? html`<div class="profile-note" role="status">${warnings.map(message => html`<p>${message}</p>`)}</div>` : null}
+        ${sources.length ? null : html`<p class="add-note info"><${Icon} name="info" small /><span>You have no feeds yet. You can save this profile now and add a feed later.</span></p>`}
+        ${warnings.length ? html`<div class="stack-sm" role="status">${warnings.map(message => html`<p key=${message} class="add-note warn"><${Icon} name="alert" small /><span>${message}</span></p>`)}</div>` : null}
         <div class="profile-rule-list" ref=${order}>
         ${rules.map((rule, i) => html`<section key=${rule.key} data-rule=${rule.key} aria-label=${many ? `Rule ${i + 1}` : 'Releases'}
           class=${`profile-rule${many && opened === rule.key ? ' open' : ''}${drag.from === i ? ' dragging' : ''}${drag.over === i && drag.from !== i ? (drag.from < i ? ' over-end' : ' over-start') : ''}`}
@@ -372,7 +372,7 @@ export function Profiles() {
         <${Select} id="profile-default" value=${current} options=${list.data.map(p => [p.id, p.name])} onChange=${setDefault} />
       </div>` : null}
     </div>
-    ${sources.length ? null : html`<p class="profile-note">You have no feeds yet, so these profiles find nothing. Add one on the <a class="link" href="#feeds">RSS Feeds</a> page.</p>`}
+    ${sources.length ? null : html`<p class="add-note warn"><${Icon} name="alert" small /><span>You have no feeds yet, so these profiles find nothing. Add one on the <a class="link" href="#feeds">RSS Feeds</a> page.</span></p>`}
     <ul class="profile-list">
       ${list.data.map(profile => html`<li class="profile-entry" key=${profile.id}>
         <div class="profile-title">
