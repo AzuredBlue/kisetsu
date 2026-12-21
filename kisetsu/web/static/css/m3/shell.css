@@ -66,6 +66,7 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow: h
   & .note-bad { color: var(--error); }
   & .note-info { color: var(--info); }
   /* A note that opens the view with its details is a text button. */
+  & .notes > .btn { margin-inline: -1.25rem -.75rem; }
   & button:is(.note-warn, .note-bad, .note-info) { min-height: 2.5rem; margin: 0 -.75rem; padding: 0 .75rem; border-radius: 1.25rem; transition: var(--morph), var(--tone); &:hover { background: color-mix(in srgb, currentColor 8%, transparent); } &:active { border-radius: var(--small); } }
 }
 .bar-menu, .nav-bar { display: none; }

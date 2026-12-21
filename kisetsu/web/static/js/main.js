@@ -3,7 +3,7 @@ import { setErrorHandler } from './api.js';
 import { connect, useResource } from './store.js';
 import { applyTheme, applyUserAccent } from './theme.js';
 import { leaveTarget, requestLeave, useRoute } from './router.js';
-import { NAV } from './nav.js';
+import { NAV, useDownloads } from './nav.js';
 import { BarMenu, NavBar, NavRail } from './m3/Navigation.js';
 import { DownloadsButton } from './components/Downloads.js';
 import { warmFonts } from './fonts.js';
@@ -26,6 +26,7 @@ import { Setup } from './views/Setup.js';
 const TITLES = { ...Object.fromEntries(NAV.map(([id, label]) => [id, label])), add: 'Add show', history: 'Downloads' };
 
 function Notes({ info }) {
+  const { togglePause } = useDownloads(info);
   if (!info) return null;
   const offline = info.offline;
   const failed = info.episodes ? info.episodes.failed : 0;
@@ -38,13 +39,13 @@ function Notes({ info }) {
   return html`<div class="notes">
     ${info.sandbox ? html`<span class="pill pill-info" title="A throwaway copy: downloads are pretended and logged (see Logs). qBittorrent and your files are never changed.">Sandbox</span>` : null}
     ${offline ? html`<span class="note-bad" title="Kisetsu did not answer the last check. Trying again.">Not responding</span>` : null}
-    ${info.all_paused ? html`<span class="note-warn">Paused</span>` : null}
-    ${info.qbit_error ? html`<span class="note-bad" title=${info.qbit_error}>qBittorrent unreachable</span>` : null}
+    ${info.all_paused ? html`<span class="note-warn">All downloads paused</span><button type="button" class="btn plain" onClick=${togglePause}>Resume</button>` : null}
+    ${info.qbit_error ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('settings')} title=${`${info.qbit_error}\nOpen the Settings to check its address.`}>qBittorrent unreachable</button>` : null}
     ${info.feeds === 0 ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('feeds')} title="Nothing can be found or downloaded until you add an RSS feed.">No RSS feeds</button>` : null}
     ${background.length ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('logs')} title=${`${background.join('\n')}\nIt is tried again in a minute. Open the Logs to see more.`}>Background task failing</button>` : null}
-    ${testing ? html`<span class="note-info" title="No release found yet for these shows. Checking for matching releases.">${testing} Searching</span>` : null}
+    ${testing ? html`<span class="note-info" title="No release found yet for these shows. Checking for matching releases.">${testing} searching</span>` : null}
     ${stuck ? html`<span class="note-bad" title=${`${stuck} episode${stuck === 1 ? ' was' : 's were'} added but qBittorrent never showed ${stuck === 1 ? 'it' : 'them'} (or kept refusing ${stuck === 1 ? 'it' : 'them'}) for over an hour, though it answers. Check that qBittorrent can download: its network or VPN, free space and the save folder. Kisetsu keeps trying.`}>qBittorrent isn't picking up new torrents</span>` : null}
-    ${failed ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('history')} title="Episodes that could not be downloaded. Open Downloads to see why.">${failed} Failed</button>` : null}
+    ${failed ? html`<button type="button" class="note-bad" onClick=${() => requestLeave('history')} title="Episodes that could not be downloaded. Open Downloads to see why.">${failed} failed</button>` : null}
     ${failing.length ? html`<button type="button" class="note-warn" onClick=${() => requestLeave('feeds')} title=${`Could not read: ${failing.join(', ')}. Open the RSS Feeds to see why.`}>${failing.length} feed${failing.length === 1 ? '' : 's'} failing</button>` : null}
     ${anilist ? html`<span class="note-warn" title="AniList is limiting requests or not answering. Downloads carry on meanwhile.">AniList paused</span>` : null}
   </div>`;
