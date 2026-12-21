@@ -146,7 +146,10 @@ input[type="radio"] { border-radius: 50%; &::after { width: .625rem; height: .62
   &:hover { --lift: var(--medium); background: color-mix(in srgb, var(--on-surface) 8%, var(--box)); }
   &:active { --lift: var(--large); background: color-mix(in srgb, var(--on-surface) 10%, var(--box)); }
   &:focus-visible { z-index: 1; --lift: var(--large); outline-offset: -3px; }
+  /* The title is the row's link, so its focus is shown on the whole row. */
+  &:has(.row-link:focus-visible) { --lift: var(--large); outline: 3px solid var(--secondary); outline-offset: -3px; }
 }
+.row-link { color: var(--on-surface); &:hover { text-decoration: none; } &:focus-visible { outline: none; } }
 .list-head { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: .25rem 1rem; font: var(--body-small); & > :first-child { font: var(--title-small); color: var(--primary); } & .push { margin-left: auto; } }
 
 .section-title { font: var(--title-large); color: var(--on-surface); }

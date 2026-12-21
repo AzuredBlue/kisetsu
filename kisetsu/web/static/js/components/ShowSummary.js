@@ -5,7 +5,7 @@ import { posterEdgeColors, posterTextColor } from '../color.js';
 import { edgeOf, readEdge, useEdges } from '../edges.js';
 import { countdown, expectedNote, initials, localDateTime, localTime, plural, progressFraction, releaseState, shownExpected } from '../format.js';
 import { coverSet, mediumCover } from '../covers.js';
-import { go, prefetch } from '../router.js';
+import { openShow, prefetch } from '../router.js';
 import { showPrimary } from '../m3/scheme.js';
 import { useTheme } from '../theme.js';
 import { DownloadMark, DownloadWord } from './Downloads.js';
@@ -108,7 +108,7 @@ export function Poster({ show, dim: dimmedOverride, small = false, sizes }) {
         onLoad=${(e) => { if (!plain) readEdge(e.currentTarget, show.cover); }}
         onError=${() => setFailure({ cover: show.cover, broken: plain })} />`
     : html`<div class=${`no-art${dim}`}>${initials(show.title)}</div>`;
-  return html`<div class="poster on-art" data-poster-id=${show.id}>${art}</div>`;
+  return html`<div class="poster on-art" aria-hidden="true" data-poster-id=${show.id}>${art}</div>`;
 }
 
 // Filled with the accent the show's own page uses (its --ac-art), or the user's when its colours are not computed yet.
@@ -299,7 +299,7 @@ export function ShowCard({ show, now }) {
   const hasAir = !!(air.ep || air.info);
   const { resolved } = useTheme();
   useEdges(show.cover);
-  return html`<div class="show-card" role="link" tabindex="0" style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
+  return html`<a class="show-card" href=${`#show/${show.id}`} style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${openShow(show.id)}>
     <div class="poster-frame">
       <${Poster} show=${show} sizes="auto, (min-width: 1024px) 15rem, 11rem" />
       ${show.status !== 'waiting' ? html`<div class="tag-slot"><${StatusTag} show=${show} /></div>` : null}
@@ -314,15 +314,15 @@ export function ShowCard({ show, now }) {
       ${hasAir ? html`<${Problems} show=${show} />` : hasCount ? null : html`<${Problems} show=${show} />`}
       ${show.feed && show.feed.failing ? html`<div class="meta warn truncate" title=${`${show.feed.name} is failing`}>${show.feed.name} is failing</div>` : null}
     </div>
-  </div>`;
+  </a>`;
 }
 
 export function ShowRow({ show, now }) {
   const air = airSummary(show, now);
-  return html`<div class="show-row" role="link" tabindex="0" onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(show.id); }}>
+  return html`<div class="show-row" onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${openShow(show.id)}>
     <div class="sr-poster"><${Poster} show=${show} small /><${DownloadMark} id=${show.id} small /></div>
     <div class="sr-title">
-      <h3 class="truncate" title=${show.title}>${show.title}</h3>
+      <h3 class="truncate" title=${show.title}><a class="row-link" href=${`#show/${show.id}`}>${show.title}</a></h3>
       <div class="sr-feed-sub truncate" title=${feedName(show)}>${feedName(show)}${show.counts.failed ? html`<span class="bad"> ${show.counts.failed} failed</span>` : null}${show.counts.missed ? html`<span class="warn"> ${show.counts.missed} missed</span>` : null}</div>
     </div>
     <div class="sr-air"><span class="ep">${air.ep}</span>${' '}<span class=${whenClass(air.tone)} title=${air.title}>${air.live ? html`<${DownloadWord} id=${show.id} withPercent />` : air.info}</span>${air.expected ? html`<span class="muted" title=${air.title}>, out ${air.expected}</span>` : null}</div>

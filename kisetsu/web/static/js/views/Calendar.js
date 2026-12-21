@@ -1,6 +1,6 @@
 import { html, useMemo, useState } from '../ui.js';
 import { useResource } from '../store.js';
-import { go, prefetch, useNow } from '../router.js';
+import { openShow, prefetch, useNow } from '../router.js';
 import { shows as showsData } from '../data.js';
 import { Icon } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
@@ -132,7 +132,7 @@ function CalendarItem({ entry, resolved }) {
   const { show, episode } = entry;
   useEdges(show.cover);
   const state = outcome(entry);
-  return html`<button type="button" class=${`cal-item${show.paused ? ' paused' : state && state.settled ? ' settled' : ''}`} style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${() => go(show.id)}>
+  return html`<a class=${`cal-item${show.paused ? ' paused' : state && state.settled ? ' settled' : ''}`} href=${`#show/${show.id}`} style=${posterVars(show, resolved)} onPointerEnter=${(e) => prefetch(show.id, e.currentTarget)} onClick=${openShow(show.id)}>
     <div class="cal-poster"><${Poster} show=${show} dim=${show.paused} small /></div>
     <div class="cal-info">
       <h3 class="clamp-3" title=${show.title}>${show.title}</h3>
@@ -140,7 +140,7 @@ function CalendarItem({ entry, resolved }) {
         ? html`<span class="ep ok" title=${state.text} aria-label=${state.text}><${Icon} name="check" small /></span>`
         : html`<span class=${whenClass(state.tone)}>${state.text}</span>`}${expectedTag(entry, state)}<${StatusTag} show=${show} /></div>
     </div>
-  </button>`;
+  </a>`;
 }
 
 function Slot({ slot }) {

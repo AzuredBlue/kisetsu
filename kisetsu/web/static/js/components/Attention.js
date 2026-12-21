@@ -3,7 +3,7 @@ import { searchFeedback } from '../searchFeedback.js';
 import { html, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
-import { go } from '../router.js';
+import { openShow } from '../router.js';
 import { attention as attentionData } from '../data.js';
 import { episodeLabel, localTime } from '../format.js';
 import { Icon, Spinner } from './Icon.js';
@@ -51,15 +51,15 @@ export function NeedsAttention() {
   return html`<section class="stack-sm show-section">
     <div class="page-head"><div class="row"><h2 class="section-title">Needs attention</h2><span class="count-badge">${data.length}</span></div></div>
     <div class="card card-divided attention-card">
-      ${data.map(row => html`<div class="attention-row" key=${row.keys[0]} role="link" tabindex="0" onClick=${() => go(row.show_id)} onKeyDown=${(e) => { if (e.key === 'Enter') go(row.show_id); }}>
+      ${data.map(row => html`<div class="attention-row" key=${row.keys[0]} onClick=${openShow(row.show_id)}>
         <div class="sr-poster"><${Poster} show=${{ id: row.show_id, title: row.show, cover: row.cover }} dim=${false} small /></div>
         <div class="attention-main">
-          <div class="history-title"><span class="history-show">${row.show}</span><span class="ep tabular">Ep ${episodeLabel(row.episodes)}</span><span class=${`state ${KIND_TONES[row.kind]}`}>${KIND_LABELS[row.kind]}</span></div>
+          <div class="history-title"><a class="history-show row-link" href=${`#show/${row.show_id}`}>${row.show}</a><span class="ep tabular">Ep ${episodeLabel(row.episodes)}</span><span class=${`state ${KIND_TONES[row.kind]}`}>${KIND_LABELS[row.kind]}</span></div>
           <div class="attention-reason">${row.reason}</div>
         </div>
         <${Action} row=${row} pending=${pending} run=${run} />
         <button type="button" class="btn plain icon-only sm" aria-label="Dismiss" title="Hide from this list. The episode is left as it is, and a release that turns up later is still downloaded."
-          onClick=${(e) => { e.stopPropagation(); dismiss(row.keys); }} onKeyDown=${(e) => e.stopPropagation()}><${Icon} name="x" small /></button>
+          onClick=${(e) => { e.stopPropagation(); dismiss(row.keys); }}><${Icon} name="x" small /></button>
       </div>`)}
     </div>
   </section>`;

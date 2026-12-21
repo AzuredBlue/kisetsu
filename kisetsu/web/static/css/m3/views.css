@@ -25,7 +25,8 @@
 .show-card .air-expected { display: none; }
 @media (min-width: 1024px) { .show-card .air-expected { display: inline; } }
 
-.show-card { position: relative; isolation: isolate; display: flex; flex-direction: column; align-self: start; min-width: 0; cursor: pointer;
+.show-card { position: relative; isolation: isolate; display: flex; flex-direction: column; align-self: start; min-width: 0; color: inherit;
+  &:hover { text-decoration: none; }
   /* The colour a hovered card shows goes all round it, so nothing moves. */
   &::before { content: ""; position: absolute; inset: -.5rem; z-index: -1; border-radius: calc(var(--large) + .5rem); background: color-mix(in srgb, rgb(var(--show-panel, 0 0 0 / 0)) 55%, var(--surface-container)); opacity: 0; transition: opacity var(--fade-t) var(--fade), var(--morph); }
   &:active::before { border-radius: calc(var(--extra-large) + .5rem); }
@@ -206,7 +207,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 .cal-time { margin-bottom: .5rem; font: var(--title-small); &.passed { color: var(--on-surface-variant); } }
 .cal-items { display: grid; gap: 1rem; }
 .cal-item {
-  display: flex; align-items: flex-start; gap: .75rem; width: 100%; border-radius: var(--small); text-align: left; font: var(--body-small);
+  display: flex; align-items: flex-start; gap: .75rem; border-radius: var(--small); color: inherit; font: var(--body-small);
   & .cal-poster { flex: none; width: 4rem; overflow: hidden; border-radius: var(--small); transition: opacity var(--fade-t) var(--fade); }
   & .no-art { font: var(--title-medium); }
   & .cal-info { flex: 1; min-width: 0; }
@@ -215,6 +216,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   & .ep { color: var(--on-surface-variant); &.ok { color: var(--ok); } & .icon { display: block; width: 1.125rem; height: 1.125rem; } }
   &.settled .cal-poster { opacity: .7; } &.paused .cal-poster { filter: grayscale(1); opacity: .5; }
   &.paused h3, &.settled h3 { color: var(--on-surface-variant); font-weight: 500; }
+  &:hover { text-decoration: none; }
   &:hover h3 { color: var(--show-text, var(--primary)); }
   &:hover .cal-poster { opacity: 1; }
 }

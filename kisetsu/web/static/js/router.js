@@ -204,6 +204,13 @@ export async function go(target) {
   });
 }
 
+// The click handler of a link to a show: a click that asks for a new tab or window is left to the browser.
+export const openShow = (id) => (e) => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  go(id);
+};
+
 function showOrigin(route) {
   return ['history', 'feeds', 'calendar'].includes(route.name) ? route.name : 'shows';
 }
