@@ -45,12 +45,8 @@ impl Jobs {
             .unwrap_or_else(|| (next.unwrap_or(2) - 1).max(1));
         let aired = next.map_or(total, |next| next - 1);
         // Episodes the user watched are not looked for; with every aired one watched there is
-        // nothing to search.
-        let wanted: Vec<i64> = if plan.watched == 0 || plan.watched < aired {
-            (plan.watched + 1..=total).collect()
-        } else {
-            Vec::new()
-        };
+        // nothing to search. The first one may be out before its air time.
+        let wanted: Vec<i64> = (plan.watched + 1..=aired.max(1)).collect();
         let mut stopped = None;
         let mut articles = Found::new();
         if !plan.terms.is_empty() && !plan.feeds.is_empty() && !wanted.is_empty() {
@@ -65,7 +61,7 @@ impl Jobs {
                 feeds: plan.feeds.clone(),
                 missing: wanted,
                 signature: 0,
-                first_air: None,
+                first_air: plan.oldest,
                 air_times: Vec::new(),
                 target_count: None,
                 latest_aired: None,

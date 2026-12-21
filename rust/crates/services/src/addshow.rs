@@ -64,6 +64,8 @@ pub struct Plan {
     /// The names of the feeds whose sites cannot be searched.
     pub unsearchable: Vec<String>,
     pub min_resolution: i64,
+    /// Releases published before this are some earlier show's.
+    pub oldest: Option<Timestamp>,
     /// The episodes up to this one were watched and are not searched for (0: none).
     pub watched: i64,
 }
@@ -299,6 +301,7 @@ pub fn search_plan(ctx: &Context<'_>, entry: &ListEntry, profile_id: i64) -> Res
         min_resolution: profile.minimum(ctx.settings.min_resolution),
         profile,
         global_resolution: ctx.settings.min_resolution,
+        oldest: oldest_release(&shows::show_from_entry(entry, false)),
         watched: if ctx.settings.delete_watched {
             entry.progress.unwrap_or(0)
         } else {
@@ -439,17 +442,19 @@ fn season_start(show: &Show) -> Option<Timestamp> {
     Some(start.timestamp())
 }
 
+/// When the show's first release may have been published, going by its season.
+fn oldest_release(show: &Show) -> Option<Timestamp> {
+    season_start(show)?.checked_sub(SEASON_SLACK).ok()
+}
+
 /// Whether the item was published long before the show's season, so it is some older show's.
 ///
 /// The engine's own air-time check cannot tell yet: the show has no air times until it is
 /// confirmed.
 fn too_old(show: &Show, item: &FeedItem) -> bool {
-    match (season_start(show), item.published_at) {
-        (Some(start), Some(published)) => start
-            .checked_sub(SEASON_SLACK)
-            .is_ok_and(|limit| published < limit),
-        _ => false,
-    }
+    oldest_release(show)
+        .zip(item.published_at)
+        .is_some_and(|(oldest, published)| published < oldest)
 }
 
 /// The release the feed offers for each episode: the highest version, then the preferred
