@@ -372,9 +372,6 @@ export function Settings() {
     <details class="adv">
       <summary class="section-title">Advanced</summary>
       <div class="card card-divided form-grid">
-        <${SetRow} name="Faster checks" hint="Sets Feed check to 15 minutes and Check after airing to 2. A release your profile prefers is then more likely to be found before a later rule is used.">
-          <button type="button" class="btn sm" onClick=${() => { form.set('feed_refresh_minutes', 15); form.set('hunt_interval_minutes', 2); }}>Use 15 / 2 min</button>
-        <//>
         <${SetRow} name="AniList sync (min)" htmlFor="set-sync" hint="How often your AniList list is read." size="num"><input id="set-sync" type="number" min="1" max="10080" class="field num" ...${bind('anilist_sync_minutes')} /><//>
         <${SetRow} name="Feed check (min)" htmlFor="set-feeds" hint="Routine checks for missing episodes slow to hourly after a day. A shared Nyaa, Torznab, Tokyo Toshokan or Anime Tosho feed also checks hourly between airings." size="num"><input id="set-feeds" type="number" min="5" max="240" class="field num" ...${bind('feed_refresh_minutes')} /><//>
         <${SetRow} name="Check after airing (min)" htmlFor="set-hunt" hint="How often to hunt for a missing release during the first day after airing." size="num"><input id="set-hunt" type="number" min="2" max="60" class="field num" ...${bind('hunt_interval_minutes')} /><//>
