@@ -770,11 +770,19 @@ fn episode_and_season(segment: &str) -> (&str, Option<i64>, Option<i64>) {
         );
     }
     let numbered = first_number(segment);
-    if let Some(found) = EPISODE_NUMBER
+    let last_number = EPISODE_NUMBER
         .find_iter(&segment[numbered..])
         .filter(|found| is_episode_number(&segment[..numbered + found.start()], found))
-        .last()
-    {
+        .reduce(|earlier, later| {
+            // The last number is the episode's, unless it is part of an episode title that follows
+            // one (" - 03 - Dinner for 101").
+            if earlier.name("after_more").is_some() && !is_set_apart(&later) {
+                earlier
+            } else {
+                later
+            }
+        });
+    if let Some(found) = last_number {
         let name = segment[..numbered + found.start()].trim();
         return (name, found.name("num").map(number), None);
     }
@@ -802,6 +810,16 @@ fn first_number(segment: &str) -> usize {
     segment.len()
 }
 
+/// Whether a number is marked as an episode's, by a dash before it or as "E05" or "#05".
+fn is_set_apart(found: &Match<'_>) -> bool {
+    found.name("pre").unwrap_or_default().contains('-') || is_prefixed(found)
+}
+
+fn is_prefixed(found: &Match<'_>) -> bool {
+    let number = found.as_str().trim_matches([' ', '-', '_']);
+    number.starts_with(['E', '#'])
+}
+
 /// Whether a standalone number after the text `before` is an episode's: not a year, and not the
 /// number of a season, part or volume.
 fn is_episode_number(before: &str, found: &Match<'_>) -> bool {
@@ -810,8 +828,7 @@ fn is_episode_number(before: &str, found: &Match<'_>) -> bool {
     if found.name("after_more").is_some() && !found.name("pre").unwrap_or_default().contains('-') {
         return false;
     }
-    let prefixed = whole.trim_matches([' ', '-', '_']).starts_with(['E', '#']);
-    if prefixed {
+    if is_prefixed(found) {
         return true;
     }
     let number = number(found.name("num").unwrap_or_default());
@@ -1531,6 +1548,23 @@ mod tests {
         all.extend(RANGE_REGEXES.iter());
         all.extend(SEASON_NAME_PATTERNS.iter());
         assert!(all.iter().all(|regex| regex.compiled()));
+    }
+
+    #[test]
+    fn a_number_in_an_episode_title_is_not_the_episode() {
+        for (title, episode) in [
+            ("[Group] Show - 03 - Dinner for 101 [1080p].mkv", 3),
+            ("[Group] Show - 03 - Room 101.mkv", 3),
+            // A number set apart like an episode's still counts, as does one after a name's.
+            ("[Group] Show - 100 - The Movie - 05 [1080p].mkv", 5),
+            ("[Group] Show - 2 - Arc E05 [1080p].mkv", 5),
+            ("[Group] Show 2 - 05 [1080p].mkv", 5),
+            ("[Group] Show 2 - Arc 05 [1080p].mkv", 5),
+        ] {
+            assert_eq!(parse_release_title(title).episode, Some(episode), "{title}");
+        }
+        let parsed = parse_release_title("[Group] Show - 03 - Dinner for 101 [1080p].mkv");
+        assert_eq!(parsed.title, "Show");
     }
 
     #[test]
