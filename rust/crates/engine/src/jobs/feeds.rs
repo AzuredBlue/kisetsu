@@ -42,34 +42,39 @@ impl Jobs {
                     let cutoff = previous
                         .saturating_sub(SignedDuration::from_mins(30))
                         .unwrap_or(previous);
-                    // If the RSS window moved past our latest partial read, fill
-                    // the new gap before continuing into the older one.
-                    if feed
+                    let resume = feed
                         .history_head
-                        .as_ref()
-                        .is_some_and(|head| !items.iter().any(|a| &a.guid == head))
-                    {
-                        feed.history_page = 2;
-                    }
-                    // On retry re-read a boundary page to allow for new postings.
-                    let mut resume = feed.history_page;
-                    feed.history_error = source
-                        .extend(
-                            items,
-                            feed.history_page,
-                            |page| {
-                                let older = self.remote.listing_page(source, &feed.url, page)?;
-                                resume = page;
-                                Ok(older)
-                            },
-                            |all| {
-                                all.iter()
-                                    .any(|a| a.published_at.is_some_and(|t| t <= cutoff))
-                            },
-                        )
-                        .err();
-                    if feed.history_error.is_some() {
-                        feed.history_page = resume;
+                        .as_deref()
+                        .map(|head| (head, feed.history_page));
+                    let mut reached = feed.history_page;
+                    let mut refused = false;
+                    let result = source.extend(
+                        items,
+                        resume,
+                        |page| {
+                            reached = page;
+                            self.remote
+                                .listing_page(source, &feed.url, page)
+                                .inspect_err(|e| refused = !e.may_pass())
+                        },
+                        // The last listing is the oldest, whatever is pinned above it. Undated
+                        // ones cannot tell how far back they go.
+                        |new| {
+                            new.iter()
+                                .rev()
+                                .find_map(|a| a.published_at)
+                                .is_none_or(|t| t <= cutoff)
+                        },
+                    );
+                    match result {
+                        Err(reason) if refused => {
+                            tracing::warn!("No older listings for '{}': {reason}", feed.name);
+                        }
+                        Err(reason) => {
+                            feed.history_error = Some(reason);
+                            feed.history_page = reached;
+                        }
+                        Ok(()) => {}
                     }
                     if items.len() > count {
                         tracing::info!(

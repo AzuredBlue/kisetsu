@@ -112,14 +112,14 @@ mod tests {
         let mut fetched = Vec::new();
         let result = crate::listing_pages::Pages::Nyaa.extend(
             &mut items,
-            2,
+            None,
             |page| {
                 fetched.push(page);
                 Ok((70..145).map(make).collect())
             },
             |_| false,
         );
-        assert!(result.unwrap_err().contains("repeated"));
+        assert_eq!(result, Ok(()));
         assert_eq!(fetched, [2, 3]);
         assert_eq!(items.len(), 145);
     }
@@ -138,7 +138,7 @@ mod tests {
         let mut fetched = Vec::new();
         let result = crate::listing_pages::Pages::Nyaa.extend(
             &mut items,
-            LAST_PAGE - 1,
+            Some(("0", LAST_PAGE - 1)),
             |page| {
                 fetched.push(page);
                 Ok((page * PAGE_SIZE..(page + 1) * PAGE_SIZE)
@@ -149,5 +149,22 @@ mod tests {
         );
         assert_eq!(result, Ok(()));
         assert_eq!(fetched, [LAST_PAGE - 1, LAST_PAGE]);
+
+        // The page an earlier read reached has moved down as far as its newest listing did.
+        let mut items: Vec<_> = (0..PAGE_SIZE).map(article).collect();
+        let mut fetched = Vec::new();
+        let result = crate::listing_pages::Pages::Nyaa.extend(
+            &mut items,
+            Some(("160", 24)),
+            |page| {
+                fetched.push(page);
+                Ok(((page - 1) * PAGE_SIZE..page * PAGE_SIZE)
+                    .map(article)
+                    .collect())
+            },
+            |new| new.iter().any(|a| a.guid == "2000"),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(fetched, [2, 3, 26, 27]);
     }
 }

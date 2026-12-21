@@ -48,6 +48,12 @@ impl FeedFetchError {
             _ => false,
         }
     }
+
+    /// Whether asking again later may help: a transient cause or a rate limit.
+    pub fn may_pass(&self) -> bool {
+        self.is_transient()
+            || matches!(self, Self::RateLimited { .. } | Self::RateLimitedFor { .. })
+    }
 }
 
 /// One item of a feed.

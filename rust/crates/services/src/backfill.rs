@@ -807,16 +807,18 @@ impl SiteSearch<'_> {
                     Pages::for_url(&feed.url).filter(|p| articles.len() >= p.size())
                 {
                     let address = sites::with_search_term(&feed.url, "q", term);
+                    let mut matched = Vec::new();
                     let result = source.extend(
                         &mut articles,
-                        2,
+                        None,
                         |page| self.searcher.listing_page(source, &address, page),
-                        |all| {
-                            let matched = releases_in(feed, all, item, self.matcher, self.now);
-                            let covered = item.numbers(&matched.all, self.now);
+                        |new| {
+                            let listed = releases_in(feed, new, item, self.matcher, self.now);
+                            matched.extend(listed.all);
+                            let covered = item.numbers(&matched, self.now);
                             item.covers_everything(&covered)
                                 || item.first_air.is_some_and(|start| {
-                                    all.last().and_then(|a| a.published_at).is_some_and(|date| {
+                                    new.last().and_then(|a| a.published_at).is_some_and(|date| {
                                         date < start.saturating_sub(WEEK).unwrap_or(start)
                                     })
                                 })

@@ -1,4 +1,6 @@
 //! Bounded catch-up for indexers that serve older listings in publication order.
+use std::collections::HashSet;
+
 use crate::{
     nyaa,
     rss::{FeedArticle, FeedFetchError},
@@ -66,12 +68,16 @@ impl Pages {
             }
         }
     }
-    /// Keep the pages already received on a network failure. A repeated page is
-    /// not proof that we reached the end of the archive.
+
+    /// Adds older pages to `items`, the first page, until `enough`, which sees each listing once,
+    /// is satisfied or the site has no more. The pages received before a failure are kept.
+    ///
+    /// `resume` is the newest listing of an earlier read and the page it reached. The pages
+    /// between the two are not read again.
     pub fn extend(
         self,
         items: &mut Vec<FeedArticle>,
-        first_page: usize,
+        mut resume: Option<(&str, usize)>,
         mut page: impl FnMut(usize) -> Result<Vec<FeedArticle>, FeedFetchError>,
         mut enough: impl FnMut(&[FeedArticle]) -> bool,
     ) -> Result<(), String> {
@@ -79,11 +85,15 @@ impl Pages {
             Self::Nyaa => "Nyaa",
             Self::Torznab(_) => "Torznab",
         };
-        if items.len() < self.size() || enough(items) {
+        if enough(items) || items.len() < self.size() {
             return Ok(());
         }
-        let mut seen: std::collections::HashSet<_> = items.iter().map(|a| a.guid.clone()).collect();
-        for number in first_page..first_page.saturating_add(MAX_PAGES - 1) {
+        let mut seen: HashSet<_> = items.iter().map(|a| a.guid.clone()).collect();
+        let mut number = 2;
+        for _ in 1..MAX_PAGES {
+            if let Some((_, reached)) = resume.take_if(|(head, _)| seen.contains(*head)) {
+                number += reached.saturating_sub(2);
+            }
             if self == Self::Nyaa && number > nyaa::LAST_PAGE {
                 return Ok(());
             }
@@ -91,12 +101,12 @@ impl Pages {
             let last = older.len() < self.size();
             let before = items.len();
             items.extend(older.into_iter().filter(|a| seen.insert(a.guid.clone())));
-            if last || enough(items) {
+            // A page with nothing new comes from a site that lists no further, or ignores the
+            // offset.
+            if last || items.len() == before || enough(&items[before..]) {
                 return Ok(());
             }
-            if items.len() == before {
-                return Err(format!("{site} repeated page {number}"));
-            }
+            number += 1;
         }
         Err(format!("{site} history reached the {MAX_PAGES}-page limit"))
     }
