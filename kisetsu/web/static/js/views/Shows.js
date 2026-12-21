@@ -116,6 +116,7 @@ export function Shows() {
     if (query) search(''); else e.target.blur();
   };
   const filtering = !!query.trim();
+  const elsewhere = groups.completed.length + groups.planned.length;
   const tools = html`<div class="row wrap">
     <div class="add-search shows-filter">
       <${Icon} name="search" small />
@@ -128,7 +129,7 @@ export function Shows() {
     <${FirstDownloads} />
     <${FeedMergeOffer} />
     <${NeedsAttention} />
-    <${Section} title="Releasing" tone="" count=${groups.releasing.length} list=${groups.releasing} view=${view} swap=${swap} empty=${filtering ? html`<${EmptyState} title=${`No releasing show matches "${query.trim()}"`} />` : html`<${EmptyState} title="Nothing airing right now" hint="Shows on your AniList Watching list that air this season appear here after a sync. Use Add show for anything else." />`} tools=${tools} />
+    <${Section} title="Releasing" tone="" count=${groups.releasing.length} list=${groups.releasing} view=${view} swap=${swap} empty=${filtering ? (elsewhere ? null : html`<${EmptyState} title=${`No show matches "${query.trim()}"`} />`) : html`<${EmptyState} title="Nothing airing right now" hint="Shows on your AniList Watching list that air this season appear here after a sync. Use Add show for anything else." />`} tools=${tools} />
     ${groups.completed.length ? html`<${Section} title="Completed" tone="done" count=${groups.completed.length} list=${groups.completed} view=${view} swap=${swap} />` : null}
     ${groups.planned.length ? html`<${Section} title="Planned" tone="info" count=${groups.planned.length} list=${groups.planned} view=${view} swap=${swap} />` : null}
   </div>`;
