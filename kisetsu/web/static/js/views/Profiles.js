@@ -1,4 +1,4 @@
-import { html, useEffect, useMemo, useRef, useState } from '../ui.js';
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../ui.js';
 import { previewResults, ruleWarnings, savedRule, showCoverage } from '../profileRules.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
@@ -220,7 +220,25 @@ export function Editor({ initial, sources, global, close }) {
   const [drag, setDrag] = useState({ from: null, over: null });
   // The one rule whose fields are shown. A rule on its own always shows them.
   const [opened, setOpened] = useState(0);
-  useEffect(() => { form.current?.querySelector(`[data-rule="${opened}"]`)?.scrollIntoView({ block: 'nearest' }); }, [opened]);
+  // Each rule's height before the open one changes, to fold from.
+  const heights = useRef(new Map());
+  const openRule = (key) => {
+    heights.current = new Map([...order.current.children].map(el => [el.dataset.rule, el.offsetHeight]));
+    setOpened(key);
+  };
+  useLayoutEffect(() => {
+    const sections = [...order.current.children];
+    sections.forEach(el => el.fold?.cancel());
+    form.current.querySelector(`[data-rule="${opened}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (!heights.current.size) return;
+    const style = getComputedStyle(order.current);
+    const timing = { duration: parseFloat(style.getPropertyValue('--spring-t')), easing: style.getPropertyValue('--fade').trim() };
+    sections.forEach(el => {
+      const from = heights.current.get(el.dataset.rule) || 0, to = el.offsetHeight;
+      if (from !== to) el.fold = el.animate([{ height: `${from}px`, overflow: 'clip' }, { height: `${to}px`, overflow: 'clip' }], timing);
+    });
+    heights.current.clear();
+  }, [opened]);
   useReorder(order, rules.map(rule => rule.key));
   const set = (patch) => setDraft(now => ({ ...now, ...patch }));
   const update = (key, patch) => setDraft(now => ({ ...now, rules: now.rules.map(rule => (rule.key === key ? { ...rule, ...patch } : rule)) }));
@@ -230,7 +248,7 @@ export function Editor({ initial, sources, global, close }) {
     const target = button && (rule?.querySelector(`${button}:not(:disabled)`) || rule?.querySelector('.profile-rule-foot .btn:not(:disabled)'));
     (target || rule?.querySelector('.rule-toggle, input'))?.focus();
   });
-  const add = () => { const rule = blankRule(); set({ rules: [...rules, rule] }); setOpened(rule.key); focusRule(rule.key, 'input'); };
+  const add = () => { const rule = blankRule(); set({ rules: [...rules, rule] }); openRule(rule.key); focusRule(rule.key, 'input'); };
   const move = (from, step) => {
     const next = [...rules];
     next.splice(from + step, 0, ...next.splice(from, 1));
@@ -290,7 +308,7 @@ export function Editor({ initial, sources, global, close }) {
             <span class="rule-grip" draggable="true" title="Drag to reorder" aria-hidden="true"
               onDragStart=${e => { setDrag({ from: i, over: null }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.setDragImage(e.currentTarget.parentNode, 20, 24); }}
               onDragEnd=${() => setDrag({ from: null, over: null })}><${Icon} name="grip" /></span>
-            <button type="button" class="rule-toggle" aria-expanded=${String(opened === rule.key)} onClick=${() => setOpened(opened === rule.key ? 0 : rule.key)}>
+            <button type="button" class="rule-toggle" aria-expanded=${String(opened === rule.key)} onClick=${() => openRule(opened === rule.key ? 0 : rule.key)}>
               <span class="profile-number">${i + 1}</span>
               ${opened === rule.key ? html`<span class="profile-from">${i ? 'Otherwise, take' : 'First, take'}</span>` : html`<${RuleText} rule=${rule} sources=${sources} />`}
               <${Icon} name="down" class="chev" />

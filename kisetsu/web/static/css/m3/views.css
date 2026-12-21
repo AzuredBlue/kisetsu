@@ -567,7 +567,7 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
 /* Rules are connected rows. The open one stands apart from its neighbours. */
 .profile-rule-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .profile-rule {
-  position: relative; border-radius: var(--extra-small); background: var(--surface-container-low); transition: var(--morph), opacity var(--fade-fast-t) var(--fade-fast);
+  position: relative; border-radius: var(--extra-small); background: var(--surface-container-low); transition: var(--morph), margin var(--spring-t) var(--fade), opacity var(--fade-fast-t) var(--fade-fast);
   &:first-child { border-top-left-radius: var(--large); border-top-right-radius: var(--large); }
   &:last-child { border-bottom-left-radius: var(--large); border-bottom-right-radius: var(--large); }
   &.open { margin-block: .5rem; border-radius: var(--large-increased); &:first-child { margin-top: 0; } &:last-child { margin-bottom: 0; } }
