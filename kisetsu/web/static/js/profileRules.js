@@ -49,7 +49,17 @@ export function previewResults(rows, ruleCount, { listOnly, feed, query, filter,
 export function ruleWarnings(rules) {
   const warnings = [];
   const terms = value => (value || '').split(',').map(s => s.trim()).filter(Boolean);
-  const broad = new Map();
+  // Trust and confirmation failures also stop evaluation. Only compare title and source filters.
+  const covers = (a, b) => {
+    if (a.feed && a.feed !== b.feed) return false;
+    const containsAll = (superset, subset) => {
+      const have = terms(superset).map(s => s.toLowerCase());
+      return terms(subset).every(s => have.includes(s.toLowerCase()));
+    };
+    const allows = (first, later) => !terms(first).length || (terms(later).length && containsAll(first, later));
+    return allows(a.release_group, b.release_group) && allows(a.include_any, b.include_any)
+      && containsAll(b.include, a.include) && containsAll(b.exclude, a.exclude);
+  };
   rules.forEach((rule, index) => {
     const number = index + 1;
     const required = terms(rule.include);
@@ -62,12 +72,9 @@ export function ruleWarnings(rules) {
     } else if (alternatives.length && alternatives.every(blocked)) {
       warnings.push(`Rule ${number} excludes every option in “Title has any of”.`);
     }
-    const earlier = broad.get(rule.feed) || broad.get(0);
-    if (earlier) {
-      warnings.push(`Rule ${earlier} checks every listing that could reach rule ${number}. Only shows already locked to rule ${number} can use it.`);
-    } else if (!terms(rule.release_group).length && !required.length && !alternatives.length && !excluded.length) {
-      // A failed trust check stops evaluation too.
-      broad.set(rule.feed, number);
+    const earlier = rules.slice(0, index).findIndex(previous => covers(previous, rule));
+    if (earlier >= 0) {
+      warnings.push(`Rule ${earlier + 1} checks every listing that could reach rule ${number}. Only shows already locked to rule ${number} can use it.`);
     }
   });
   return warnings;

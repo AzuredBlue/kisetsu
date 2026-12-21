@@ -56,3 +56,11 @@ test('preview distinguishes absent shows from rejected releases and filters by s
   const options = { listOnly: true, feed: 1, showId: 2, query: '', filter: 'all' };
   assert.deepEqual(previewResults(releases, 2, options).shown, [releases[1]]);
 });
+
+test('a broad uploader search covers a later rule with additional exclusions', () => {
+  const broad = { feed: 0, release_group: 'Team, TeamRaws', include: 'NF', exclude: 'REPACK' };
+  const narrow = { feed: 7, release_group: 'team', include: 'nf', exclude: 'REPACK, Dual-Audio' };
+  assert.match(ruleWarnings([broad, narrow])[0], /Rule 1.*rule 2/);
+  assert.deepEqual(ruleWarnings([narrow, broad]), []);
+  assert.deepEqual(ruleWarnings([broad, { ...narrow, release_group: 'Other' }]), []);
+});
