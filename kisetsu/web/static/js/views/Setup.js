@@ -32,7 +32,7 @@ function groupsOf({ rules, resolution }) {
   const groups = rules.map(rule => rule.release_group.trim());
   const any = !groups[groups.length - 1];
   if (any) groups.pop();
-  const plain = rules.every(rule => !rule.feed && !rule.confirm && !rule.trusted && !rule.include && !rule.include_any && !rule.exclude);
+  const plain = rules.every(rule => !rule.feed && !rule.trusted && !rule.include && !rule.include_any && !rule.exclude);
   return plain && groups.every(group => group && !group.includes(',')) ? { groups, any, resolution, typing: '' } : null;
 }
 
@@ -47,7 +47,7 @@ function withTyped(draft) {
 }
 
 const rulesOf = ({ groups, any }) => [...groups, ...(any || !groups.length ? [''] : [])]
-  .map(release_group => ({ feed: 0, trusted: false, release_group, include: '', exclude: '' }));
+  .map(release_group => ({ feed: 0, trusted: false, release_group, include: '', include_any: '', exclude: '' }));
 
 function GroupOrder({ draft, setDraft, global }) {
   const { groups, any, resolution, typing } = draft;

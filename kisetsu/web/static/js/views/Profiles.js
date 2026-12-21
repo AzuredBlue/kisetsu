@@ -21,14 +21,12 @@ const feedName = (sources, id) => (id ? sources.find(([source]) => source === id
 const groupsOf = (rule) => splitTerms(rule.release_group || '').join(' or ') || 'Any group';
 
 // In the editor everything before a term field's last comma is a finished term and the rest is still being typed.
-// `trusted` stays null on a rule with an old second feed check until its replacement is picked.
 let lastKey = 0;
 const editable = (rule) => ({
   key: ++lastKey,
   feed: rule.feed,
   release_group: rule.release_group ? `${rule.release_group},` : '',
-  confirm: rule.confirm || 0,
-  trusted: rule.confirm ? null : Boolean(rule.trusted),
+  trusted: Boolean(rule.trusted),
   include: rule.include && `${rule.include},`,
   include_any: rule.include_any ? `${rule.include_any},` : '',
   exclude: rule.exclude && `${rule.exclude},`,
@@ -49,7 +47,6 @@ function RuleText({ rule, sources }) {
     ${terms('with any of', rule.include_any, 'include')}
     ${terms('without', rule.exclude, 'exclude')}
     ${rule.trusted ? html`<span>trusted only</span>` : null}
-    ${rule.trusted === null ? html`<span class="warn">needs its second feed check replaced</span>` : null}
   </span>`;
 }
 
@@ -103,21 +100,9 @@ function TrustedChoice({ rule, sources, last, onChange }) {
   const trusted = selected.reduce((sum, source) => sum + source[3], 0);
   const coverage = items ? ` ${trusted} of ${items} stored listings marked trusted.` : '';
   const hint = `Skip listings without a trusted marker${last ? '' : ', even if a later rule matches'}.${coverage}`;
-  if (!rule.confirm) {
-    return html`<label class="switch-row"><span><span>Trusted only</span><span class="field-hint" id=${`trusted-hint-${rule.key}`}>${hint}</span></span>
-        <input type="checkbox" role="switch" class="sr-only" aria-label="Trusted only" aria-describedby=${`trusted-hint-${rule.key}`} checked=${rule.trusted} onChange=${(e) => onChange(e.target.checked)} />
-        <span class="switch" aria-hidden="true"></span></label>`;
-  }
-  const choice = (value, name, hint) => html`<label>
-    <input type="radio" name=${`legacy-${rule.key}`} required checked=${rule.trusted === value} onChange=${() => onChange(value)} />
-    <span><b>${name}</b><span class="field-hint">${hint}</span></span>
-  </label>`;
-  return html`<fieldset class="profile-legacy" aria-describedby=${`legacy-hint-${rule.key}`}>
-    <legend class="warn"><${Icon} name="alert" small />Replace the second feed check (required)</legend>
-    <p id=${`legacy-hint-${rule.key}`}>This rule only takes releases that '${feedName(sources, rule.confirm)}' lists too. That option is gone, so pick what to use instead. The old check stays if you cancel.</p>
-    ${choice(true, 'Trusted only', hint)}
-    ${choice(false, 'No check', 'Take any release that fits this rule.')}
-  </fieldset>`;
+  return html`<label class="switch-row"><span><span>Trusted only</span><span class="field-hint" id=${`trusted-hint-${rule.key}`}>${hint}</span></span>
+      <input type="checkbox" role="switch" class="sr-only" aria-label="Trusted only" aria-describedby=${`trusted-hint-${rule.key}`} checked=${rule.trusted} onChange=${(e) => onChange(e.target.checked)} />
+      <span class="switch" aria-hidden="true"></span></label>`;
 }
 
 // The server uses the same matcher as a grab. Filter the snapshot locally so
@@ -133,8 +118,8 @@ function Preview({ profile, sources, onBack, close }) {
   const [limit, setLimit] = useState(40);
   useEffect(() => {
     let live = true;
-    apiFetch('/api/profiles/preview?coverage=true', { method: 'POST', json: profile, quiet: true })
-      .then(data => { if (live) setSnapshot(Array.isArray(data) ? { rows: data, shows: [] } : data); })
+    apiFetch('/api/profiles/preview', { method: 'POST', json: profile, quiet: true })
+      .then(data => { if (live) setSnapshot(data); })
       .catch(err => { if (live) setError(err.message); });
     return () => { live = false; };
   }, []);
@@ -234,7 +219,7 @@ export function Editor({ initial, sources, global, close }) {
   const order = useRef(null);
   const [drag, setDrag] = useState({ from: null, over: null });
   // The one rule whose fields are shown. A rule on its own always shows them.
-  const [opened, setOpened] = useState(() => rules.find(rule => rule.trusted === null)?.key || 0);
+  const [opened, setOpened] = useState(0);
   useEffect(() => { form.current?.querySelector(`[data-rule="${opened}"]`)?.scrollIntoView({ block: 'nearest' }); }, [opened]);
   useReorder(order, rules.map(rule => rule.key));
   const set = (patch) => setDraft(now => ({ ...now, ...patch }));
@@ -262,8 +247,6 @@ export function Editor({ initial, sources, global, close }) {
     if (busy) return;
     const name = draft.name.trim();
     if (!name) { setError('Enter a profile name.'); return; }
-    const old = rules.find(rule => rule.trusted === null);
-    if (old) { setOpened(old.key); setError('Replace the second feed check before saving.'); return; }
     setBusy(true);
     setError('');
     try {
@@ -335,7 +318,7 @@ export function Editor({ initial, sources, global, close }) {
     </div>
     <div class="actions">
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
-      <button type="button" class="btn plain preview-action" disabled=${busy || rules.some(r => r.trusted === null)} onClick=${() => setPreview(true)}>Preview</button>
+      <button type="button" class="btn plain preview-action" disabled=${busy} onClick=${() => setPreview(true)}>Preview</button>
       <button type="button" class="btn" onClick=${() => close(false)}>Cancel</button>
       <button type="submit" class="btn primary" disabled=${busy}>${busy ? 'Saving…' : 'Save'}</button>
     </div>
@@ -400,7 +383,6 @@ export function Profiles() {
         </div>
         <div class="profile-detail">
           <ol>${profile.rules.map((rule, i) => html`<${RuleLine} key=${i} rule=${rule} number=${profile.rules.length > 1 ? i + 1 : 0} sources=${sources} />`)}</ol>
-          ${profile.rules.some(rule => rule.confirm) ? html`<p class="profile-old warn"><${Icon} name="alert" small /><span>Still uses the old second feed check. Edit this profile to replace it.</span></p>` : null}
         </div>
         <div class="profile-actions">
           <button type="button" class="btn plain icon-only" aria-label=${`Edit ${profile.name}`} title="Edit" onClick=${() => edit(profile)}><${Icon} name="edit" /></button>

@@ -1,12 +1,8 @@
 const savedTerms = (value) => value.split(',').filter(term => term.trim()).join(',').trim();
 
-// Keep preview and save compatible with servers predating the optional any-of filter.
-export function savedRule({ feed, release_group, trusted, include, include_any = '', exclude }) {
-  const rule = { feed, release_group: savedTerms(release_group), trusted, include: savedTerms(include), exclude: savedTerms(exclude) };
-  const any = savedTerms(include_any);
-  if (any) rule.include_any = any;
-  return rule;
-}
+export const savedRule = ({ feed, release_group, trusted, include, include_any, exclude }) => ({
+  feed, release_group: savedTerms(release_group), trusted, include: savedTerms(include), include_any: savedTerms(include_any), exclude: savedTerms(exclude),
+});
 
 // Count coverage before narrowing to one show, search term or verdict.
 export function showCoverage(shows, rows, feed) {
@@ -49,7 +45,7 @@ export function previewResults(rows, ruleCount, { listOnly, feed, query, filter,
 export function ruleWarnings(rules) {
   const warnings = [];
   const terms = value => (value || '').split(',').map(s => s.trim()).filter(Boolean);
-  // Trust and confirmation failures also stop evaluation. Only compare title and source filters.
+  // A release that fails the trust check goes to no later rule, so only title and source filters are compared.
   const covers = (a, b) => {
     if (a.feed && a.feed !== b.feed) return false;
     const containsAll = (superset, subset) => {

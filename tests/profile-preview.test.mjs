@@ -32,10 +32,10 @@ test('editor warns about contradictory fragments and unreachable rules on the sa
   assert.deepEqual(ruleWarnings([{ include_any: 'HEVC, x265', exclude: 'hevc' }, rule]), []);
 });
 
-test('preview and save omit an empty optional filter and keep entered alternatives', () => {
+test('preview and save drop empty terms and keep entered ones', () => {
   const rule = { feed: 7, release_group: 'SubsPlease', trusted: false, include: '', exclude: '' };
-  for (const include_any of [undefined, '', ' , ,']) {
-    assert.deepEqual(savedRule({ ...rule, include_any }), rule);
+  for (const include_any of ['', ' , ,']) {
+    assert.deepEqual(savedRule({ ...rule, include_any }), { ...rule, include_any: '' });
   }
   assert.deepEqual(savedRule({ ...rule, include_any: 'HEVC,x265,' }), { ...rule, include_any: 'HEVC,x265' });
 });

@@ -1,4 +1,3 @@
-const isProfile = feed => feed?.url.includes('#kisetsu-profile=');
 // The feed list, shared by the Feeds page and the setup wizard.
 import { html, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
@@ -53,7 +52,7 @@ function FeedForm({ feed, close }) {
       <div><label class="field-label" for="feed-name">Name</label><input id="feed-name" class="field" placeholder=" " required autocomplete="off" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
       <div>
         <label class="field-label" for="feed-url">RSS URL</label>
-        <input id="feed-url" class="field mono" type="url" disabled=${isProfile(feed)} required autocomplete="off" placeholder="https://…" value=${isProfile(feed) ? 'Legacy filtered feed' : url} onInput=${(e) => setUrl(e.target.value)} />
+        <input id="feed-url" class="field mono" type="url" required autocomplete="off" placeholder="https://…" value=${url} onInput=${(e) => setUrl(e.target.value)} />
         <p class="field-hint">${feed ? "Changing the URL keeps locked shows and stored releases." : 'Choose release groups and quality in Profiles.'}</p>
       </div>
       ${error ? html`<p class="error-text" role="alert">${error}</p>` : null}
@@ -101,7 +100,7 @@ export function FeedsTable({ feeds, editable = true, selected = null, onSelect =
             ? `${feed.shows} show${feed.shows === 1 ? '' : 's'}${feed.locked > 0 ? `, ${feed.locked} locked` : ''}`
             : 'No shows'}</span>` : null}
         </div>
-        <div class="feed-url mono truncate" title=${isProfile(feed) ? 'Legacy filtered feed' : feed.url}>${isProfile(feed) ? 'Legacy filtered feed' : readableUrl(feed.url)}</div>
+        <div class="feed-url mono truncate" title=${feed.url}>${readableUrl(feed.url)}</div>
       <//>
       ${editable ? html`<div class="feed-actions">
         <button type="button" class="btn plain icon-only sm" onClick=${async () => { await openFeedDialog(feed); }} title="Edit feed" aria-label=${`Edit ${feed.name}`}><${Icon} name="edit" small /></button>

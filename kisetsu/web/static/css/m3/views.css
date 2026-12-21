@@ -539,8 +539,6 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   & .icon { width: 1rem; height: 1rem; }
 }
 .exclude .profile-term { --box: transparent; --on: var(--on-surface-variant); box-shadow: inset 0 0 0 1px var(--outline); }
-.profile-old, .profile-legacy legend { display: flex; align-items: center; gap: .5rem; }
-.profile-old { font: var(--body-medium); }
 .profile-note { padding: .75rem 1rem; border-radius: var(--large); background: var(--secondary-container); color: var(--on-secondary-container); font: var(--body-medium); & .link { color: inherit; text-decoration: underline; } }
 
 /* The heading and the buttons stay put and only what is between them scrolls. */
@@ -563,11 +561,6 @@ textarea.path-field { field-sizing: content; resize: none; overflow-wrap: anywhe
   & .profile-terms:not(.exclude) .profile-term { box-shadow: inset 0 0 0 1px var(--outline-variant); }
   & button.profile-term { min-height: 1.625rem; padding-right: .375rem; text-align: left; transition: var(--tone); &:hover { background: color-mix(in srgb, var(--on) 8%, var(--box)); } &:active { background: color-mix(in srgb, var(--on) 10%, var(--box)); } &:focus-visible { outline-offset: 0; } }
   & .switch-row { border-radius: var(--medium); & .field-hint { display: block; } }
-  & .profile-legacy {
-    display: grid; gap: .75rem; min-width: 0; margin: 0; padding: 1rem; border: 1px solid var(--warn); border-radius: var(--medium); color: var(--on-surface);
-    & legend { float: left; padding: 0; font: var(--title-small); }
-    & label { display: flex; align-items: flex-start; gap: .75rem; cursor: pointer; & > span { display: grid; min-width: 0; } }
-  }
   & .profile-add { justify-self: start; }
   & .preview-action { margin-inline: -.75rem auto; }
   &.previewing > :not(.profile-preview) { display: none; }
