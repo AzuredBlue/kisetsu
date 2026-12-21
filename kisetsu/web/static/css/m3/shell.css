@@ -87,6 +87,8 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow: h
   .nav-bar { display: flex; flex: none; padding: .375rem .25rem max(.375rem, env(safe-area-inset-bottom)); background: var(--surface-container); & .nav-item { flex: 1; min-width: 0; } }
 }
 
+.bar-back { margin-inline: -.5rem; }
+
 .page { margin-inline: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-content: start; }
 .page.narrow { max-width: 60rem; margin-inline: 0; }
 .page.medium { max-width: 48rem; }

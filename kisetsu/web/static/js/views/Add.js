@@ -388,12 +388,17 @@ export function Add({ route }) {
   };
   // The list comes back where it was left; a picked show starts at the top.
   useLayoutEffect(() => { document.getElementById('content').scrollTop = id ? 0 : scroll.current; }, [id]);
+  // On the list Escape first clears what was searched for.
   useEffect(() => {
-    if (!id) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') go('add'); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (id) go('add');
+      else if (text) setText('');
+      else go('shows');
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [id]);
+  }, [id, text]);
   useEffect(() => { if (entry && entry.followed) go(entry.show_id); }, [entry && entry.followed]);
   let body;
   if (!id) body = html`<${PickEntry} list=${list} text=${text} setText=${setText} onOpen=${open} />`;

@@ -86,7 +86,7 @@ function Shell() {
     <main>
       <header class="topbar">
         <div class="row" style="min-width:0">
-          ${route.name === 'show' ? html`<${ShowTitle} id=${route.id} />` : route.name === 'add' && route.id ? html`<${AddTitle} id=${route.id} />` : html`<h1 class="truncate">${title}</h1>`}
+          ${route.name === 'show' ? html`<${ShowTitle} id=${route.id} />` : route.name === 'add' && route.id ? html`<${AddTitle} id=${route.id} />` : html`${route.name === 'add' ? html`<button type="button" class="btn plain icon-only bar-back" onClick=${() => requestLeave('shows')} aria-label="Back to Shows" title="Back to Shows (Esc)">${backIcon}</button>` : null}<h1 class="truncate">${title}</h1>`}
         </div>
         <${Notes} info=${info} />
         <div class="bar-menu"><${DownloadsButton} route=${route} /><${BarMenu} info=${info} at=${live.at} /></div>
