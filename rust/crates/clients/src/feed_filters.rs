@@ -134,11 +134,9 @@ pub fn shared_feed(address: &str) -> Option<SharedFeed> {
 }
 
 pub fn is_shared_listing(address: &str) -> bool {
-    if nyaa::supported(address) {
-        return address == nyaa::BASE;
-    }
-    shared_feed(address)
-        .is_some_and(|feed| feed.filters.include.is_empty() && feed.filters.exclude.is_empty())
+    shared_feed(address).is_some_and(|SharedFeed { filters, .. }| {
+        filters.uploader.is_none() && filters.include.is_empty() && filters.exclude.is_empty()
+    })
 }
 
 #[cfg(test)]
@@ -167,6 +165,8 @@ mod tests {
 
     #[test]
     fn shared_feeds_keep_their_own_site_and_fixed_parameters() {
+        assert!(is_shared_listing("https://nyaa.si/?page=rss&c=1_2"));
+        assert!(!is_shared_listing("https://nyaa.si/?page=rss&u=team"));
         for (base, query) in [
             ("https://nekobt.to/api/torznab/api?t=search", "&q="),
             (
