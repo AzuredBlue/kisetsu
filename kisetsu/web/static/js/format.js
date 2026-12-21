@@ -96,13 +96,13 @@ export function dayLabel(iso, now = new Date()) {
   return capitalize(formatDate(d, LONG_DAY));
 }
 
-// "in 4m 12s" for a wait of `seconds`.
+// "in 4m", or "in 42s" in the last minute, for a wait of `seconds`.
 export function wait(seconds) {
   const total = Math.max(0, Math.floor(seconds));
   if (total <= 0) return 'now';
   if (total < 60) return `in ${total}s`;
   const minutes = Math.floor(total / 60);
-  if (minutes < 60) return `in ${minutes}m ${total % 60}s`;
+  if (minutes < 60) return `in ${minutes}m`;
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m > 0 ? `in ${h}h ${m}m` : `in ${h}h`;

@@ -61,7 +61,7 @@ export function NavRail({ route, info, at }) {
         ${NAV.map(([id, text, icon]) => html`<${Destination} key=${id} id=${id} label=${text} icon=${icon} route=${route} count=${id === 'shows' && info ? info.shows : null} onGo=${async () => { if (await requestLeave(id) !== false) setOver(false); }} />`)}
       </nav>
       <div class="rail-foot">
-        <div class="next-check"><span>Next feed check</span><${NextCheck} info=${info} at=${at} /></div>
+        <div class="next-check" title="Next feed check"><span>Next feed check</span><${NextCheck} info=${info} at=${at} /></div>
         <div class="rail-actions">
           <button type="button" class="btn sync" onClick=${sync} disabled=${running} aria-label="Sync now" title=${SYNC_TITLE}>${running ? html`<${Spinner} small />` : html`<${Icon} name="refresh" />`}<span>Sync now</span></button>
           <${DownloadsButton} route=${route} onGo=${() => setOver(false)} />

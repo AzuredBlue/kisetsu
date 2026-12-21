@@ -29,7 +29,8 @@ export function NextCheck({ info, at }) {
 }
 
 function Countdown({ until }) {
-  const now = useNow(1000, until);
+  const lastMinute = until - 60000;
+  const now = useNow(...(Date.now() < lastMinute ? [60000, lastMinute] : [1000, until]));
   const left = (until - now) / 1000;
   return html`<span>${left <= 0 ? 'Checking…' : wait(left)}</span>`;
 }
