@@ -471,11 +471,27 @@ pub fn extract_release_group_tag(raw_title: &str) -> Option<String> {
     }
 
     // Some releases append an alternate title after the scene group.
-    let scene_title = raw_title
-        .trim_end()
-        .strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" ("))
-        .map_or(raw_title, |(prefix, _)| prefix);
+    // Match the outer pair, since an alternate title can contain a year
+    // or another parenthesized subtitle of its own.
+    let mut scene_title = raw_title.trim_end();
+    if scene_title.ends_with(')') {
+        let mut depth = 0;
+        for (i, ch) in scene_title.char_indices().rev() {
+            match ch {
+                ')' => depth += 1,
+                '(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(prefix) = scene_title[..i].strip_suffix(' ') {
+                            scene_title = prefix;
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     if let Some(candidate) = SCENE_GROUP
         .find(scene_title)
         .filter(|m| {
@@ -1214,6 +1230,12 @@ mod tests {
                 "Show S01E12 1080p AMZN WEB-DL DDP2.0 H.264-VARYG (Alternate title, Uncensored)"
             )
             .as_deref(),
+            Some("VARYG")
+        );
+        assert_eq!(
+            extract_release_group_tag(
+                "Ranma 1-2 2024 S03E04 1080p NF WEB-DL DUAL H.264-VARYG (Ranma 1/2 (2024) 3rd Season, Dual-Audio, Multi-Subs)"
+            ).as_deref(),
             Some("VARYG")
         );
         assert_eq!(
