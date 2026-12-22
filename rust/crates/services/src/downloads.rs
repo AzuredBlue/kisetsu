@@ -1659,8 +1659,11 @@ enum ReplacementStep {
     /// It did not finish in time: it is dropped and the previous release kept.
     GiveUp,
     Errored,
-    /// Still being checked, or not started.
+    /// Still being checked.
     Hold,
+    /// Checked and stopped: qBittorrent stops a torrent after a check asked for while it was
+    /// paused, whether or not it was resumed meanwhile.
+    Stopped,
     Downloading,
     /// Finished and checked, whether seeding or stopped: the previous release goes.
     Finish,
@@ -1675,12 +1678,14 @@ fn replacement_step(dl: &Download, torrent: &Torrent, now: Timestamp) -> Replace
         ReplacementStep::GiveUp
     } else if torrent.errored() {
         ReplacementStep::Errored
-    } else if torrent.checking() || (torrent.progress <= 0.0 && !finished) {
+    } else if torrent.checking() {
         ReplacementStep::Hold
-    } else if !finished {
-        ReplacementStep::Downloading
-    } else {
+    } else if finished {
         ReplacementStep::Finish
+    } else if dl.state == DownloadState::Verifying && torrent.paused() {
+        ReplacementStep::Stopped
+    } else {
+        ReplacementStep::Downloading
     }
 }
 
@@ -1722,11 +1727,18 @@ fn advance_replacement(
             dl.next_retry_at = Some(ctx.after(ERROR_RETRY));
             save(ctx, dl)?;
         }
+        // It stays Verifying until it is seen running, so one the user stops later stays stopped.
+        ReplacementStep::Stopped => ctx.qbit()?.resume(std::slice::from_ref(&torrent.hash))?,
         ReplacementStep::Downloading => {
-            dl.state = DownloadState::Downloading;
-            dl.last_error = None;
-            dl.next_retry_at = None;
-            save(ctx, dl)?;
+            if dl.state != DownloadState::Downloading
+                || dl.last_error.is_some()
+                || dl.next_retry_at.is_some()
+            {
+                dl.state = DownloadState::Downloading;
+                dl.last_error = None;
+                dl.next_retry_at = None;
+                save(ctx, dl)?;
+            }
         }
         ReplacementStep::Finish => {
             if let Some(mut old) = old {
