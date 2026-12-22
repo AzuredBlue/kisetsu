@@ -19,6 +19,9 @@ use crate::facts::facts_for;
 const UNMATCHED_KEEP: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// Matches of a completed show are kept this long.
 const COMPLETED_KEEP: SignedDuration = SignedDuration::from_hours(60 * 24);
+/// An episode of a completed show may still get a corrected release (v2 or REPACK) this long
+/// after it aired.
+pub(crate) const CORRECTED_FOR: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// Items kept per show, newest first.
 const PER_SHOW_CAP: i64 = 300;
 const SIGNATURE_KEY: &str = "match_signature";
@@ -35,9 +38,19 @@ pub struct IngestResult {
     pub reconsider: BTreeSet<i64>,
 }
 
-/// Shows whose releases are looked for: not completed, and already near enough to premiere.
+/// Shows whose releases are looked for: already near enough to premiere, and not completed.
+///
+/// A completed show the user has not watched to the end stays for a while, for corrected
+/// releases of what it has from its feed.
 pub fn followed_shows(ctx: &Context<'_>) -> Result<Vec<Show>> {
-    let shows = Show::select(ctx.conn, "WHERE completed = 0 ORDER BY id", [])?;
+    let corrected_since = ctx.now.saturating_sub(CORRECTED_FOR).unwrap_or(ctx.now);
+    let shows = Show::select(
+        ctx.conn,
+        "WHERE completed = 0 OR (feed_state IN ('PINNED', 'LOCKED') \
+         AND coalesce(watched, 0) < total_episodes \
+         AND EXISTS (SELECT 1 FROM episodes WHERE show_id = shows.id AND air_at > ?)) ORDER BY id",
+        [format_timestamp(corrected_since)],
+    )?;
     let facts = facts_for(ctx, &shows)?;
     Ok(shows
         .into_iter()
@@ -304,9 +317,12 @@ pub fn rematch(ctx: &mut Context<'_>, show_ids: Option<&[i64]>) -> Result<usize>
     let set = matchers(ctx)?;
     match show_ids {
         None => {
-            // A completed show is not matched any more, so its Releases tab lives on what it has until `prune` ages that out.
+            let kept = no_longer_matched(ctx, &set)?;
             ctx.conn.execute(
-                "DELETE FROM feed_item_matches WHERE show_id NOT IN (SELECT id FROM shows WHERE completed = 1)",
+                &format!(
+                    "DELETE FROM feed_item_matches WHERE show_id NOT IN ({})",
+                    id_list(&kept)
+                ),
                 [],
             )?;
         }
@@ -334,6 +350,18 @@ pub fn rematch(ctx: &mut Context<'_>, show_ids: Option<&[i64]>) -> Result<usize>
     }
     ctx.emit(&["shows"]);
     Ok(made)
+}
+
+/// The completed shows that are not followed. They are not matched any more, so the Releases tab
+/// of each lives on the matches it has until `prune` ages them out.
+fn no_longer_matched(ctx: &Context<'_>, set: &MatcherSet) -> Result<Vec<i64>> {
+    let mut completed: Vec<i64> = ctx
+        .conn
+        .prepare_cached("SELECT id FROM shows WHERE completed = 1")?
+        .query_map([], |row| row.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    completed.retain(|id| !set.signatures.contains_key(id));
+    Ok(completed)
 }
 
 fn id_list(ids: &[i64]) -> String {
@@ -414,11 +442,7 @@ fn rematch_affected(
     changed: &BTreeSet<i64>,
     removed: &BTreeSet<i64>,
 ) -> Result<()> {
-    let completed: BTreeSet<i64> = ctx
-        .conn
-        .prepare_cached("SELECT id FROM shows WHERE completed = 1")?
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?;
+    let kept = no_longer_matched(ctx, set)?;
     let touched: Vec<i64> = changed.union(removed).copied().collect();
     let mut affected: BTreeSet<i64> = ctx
         .conn
@@ -446,9 +470,12 @@ fn rematch_affected(
             }
         }
     }
-    let gone: Vec<i64> = removed.difference(&completed).copied().collect();
+    let gone: Vec<i64> = removed
+        .iter()
+        .filter(|id| !kept.contains(id))
+        .copied()
+        .collect();
     if !gone.is_empty() {
-        // A completed show keeps its matches for its Releases tab, as `rematch` does.
         ctx.conn.execute(
             &format!(
                 "DELETE FROM feed_item_matches WHERE show_id IN ({})",
@@ -461,9 +488,9 @@ fn rematch_affected(
     for chunk in ordered.chunks(CHUNK) {
         ctx.conn.execute(
             &format!(
-                "DELETE FROM feed_item_matches WHERE item_id IN ({}) \
-                 AND show_id NOT IN (SELECT id FROM shows WHERE completed = 1)",
-                id_list(chunk)
+                "DELETE FROM feed_item_matches WHERE item_id IN ({}) AND show_id NOT IN ({})",
+                id_list(chunk),
+                id_list(&kept)
             ),
             [],
         )?;
@@ -474,9 +501,7 @@ fn rematch_affected(
         };
         let parsed = parse_release_title(title);
         for show_id in matching_show_ids(&set.matchers, &parsed, None) {
-            if !completed.contains(&show_id) {
-                insert_match(ctx, item_id, show_id)?;
-            }
+            insert_match(ctx, item_id, show_id)?;
         }
     }
     Ok(())

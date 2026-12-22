@@ -1224,6 +1224,26 @@ fn take(
         }));
     }
     let held = state.held_version(&episode);
+    if show.completed {
+        // It is only followed for corrected releases of what it has.
+        if episode.status != EpisodeStatus::Completed {
+            return Ok(Some("The show is complete"));
+        }
+        if version <= held {
+            return Ok(Some(ALREADY_HAVE));
+        }
+        // The next season may be on the same feed, named and numbered much like this one.
+        let recent = episode
+            .air_at
+            .is_some_and(|air_at| ctx.now.duration_since(air_at) <= ingest::CORRECTED_FOR);
+        let title = parse_release_title(&item.title).title;
+        let same = state
+            .current_of(&episode)
+            .is_some_and(|old| parse_release_title(&old.title).title == title);
+        if !recent || !same {
+            return Ok(Some("The show is complete"));
+        }
+    }
     let cur = state.current_of(&episode);
     let preferred = entry.preferred;
     let quality_upgrade = state.quality_upgrades
