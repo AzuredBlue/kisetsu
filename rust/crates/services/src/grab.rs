@@ -17,8 +17,8 @@ use kisetsu_domain::matcher::{
 };
 use kisetsu_domain::numbering::{LedgerRow, SeasonFacts, inferred_offset, rebase_plan};
 use kisetsu_domain::parsing::{
-    episode_pair, is_batch, names_something_else, parse_release_title, release_resolution,
-    release_season, resolution_rank, season_conflict, strip_batch,
+    is_batch, names_something_else, parse_release_title, release_resolution, release_season,
+    resolution_rank, season_conflict, strip_batch,
 };
 use kisetsu_domain::schedule::{
     RELEASE_HOLDING, ShowFacts, air_horizon, date_mapped_episode, is_dated, latest_aired,
@@ -406,7 +406,7 @@ pub fn resolve(
             continue;
         }
         let local_number =
-            absolute_unmarked && raw <= state.target_count && release_season(&item.title).is_some();
+            absolute_unmarked && raw <= state.target_count && parsed.named_season.is_some();
         let mapped = SeasonFacts {
             offset: if local_number { None } else { offset },
             latest_aired: state.newest_aired,
@@ -446,7 +446,7 @@ pub fn resolve(
             continue;
         }
         let version = parsed.version.max(1);
-        let pair = episode_pair(&item.title);
+        let pair = parsed.pair;
         let second = pair
             .filter(|pair| pair.0 == raw)
             .and_then(|_| state.episode(number + 1))

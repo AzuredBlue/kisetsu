@@ -18,7 +18,7 @@ use kisetsu_db::schema::{
 };
 use kisetsu_db::storage::format_timestamp;
 use kisetsu_domain::enums::EpisodeStatus;
-use kisetsu_domain::parsing::{episode_pair, is_batch, same_release};
+use kisetsu_domain::parsing::{episode_pair, parse_release_title, same_release};
 use kisetsu_domain::patterns::sanitize_folder_name;
 use tracing::{info, warn};
 
@@ -123,7 +123,10 @@ pub fn is_final_failure(dl: &Download) -> bool {
 /// Whether the download's torrent holds other episodes too: flagged when added, or named like a
 /// batch or a double episode.
 pub fn is_batch_download(dl: &Download) -> bool {
-    dl.batch || is_batch(&dl.title) || episode_pair(&dl.title).is_some()
+    dl.batch || {
+        let release = parse_release_title(&dl.title);
+        release.batch || release.pair.is_some()
+    }
 }
 
 /// `states` as the members of an SQL `IN` list.

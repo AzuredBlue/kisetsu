@@ -252,10 +252,14 @@ pub struct ParsedRelease {
     pub title: String,
     pub episode: Option<i64>,
     pub season: Option<i64>,
+    /// `release_season` of the raw title.
+    pub named_season: Option<i64>,
     pub release_group: Option<String>,
     pub version: i64,
     /// `is_batch` of the raw title.
     pub batch: bool,
+    /// `episode_pair` of the raw title.
+    pub pair: Option<(i64, i64)>,
 }
 
 /// What `match_release_to_show` and `match_parsed` take besides the title and the aliases.
@@ -540,10 +544,12 @@ pub fn parse_release_title(raw_title: &str) -> ParsedRelease {
     ParsedRelease {
         raw_title: raw_title.to_owned(),
         season: tagged_season(&read),
+        named_season: season_of(&read),
         title: release_name(&read),
         episode,
         version: read.version.map_or(1, i64::from),
         batch: read.batch,
+        pair: pair_of(&read),
         release_group: read.group,
     }
 }
@@ -789,8 +795,11 @@ pub fn batch_range(raw_title: &str) -> Option<(i64, i64)> {
 /// The two episodes of a double release ("- 01-02", "- 12 + 13"): one torrent of two episodes in
 /// a row. None for anything else; a longer range, or one called a batch, is a batch.
 pub fn episode_pair(raw_title: &str) -> Option<(i64, i64)> {
-    let read = nafuda::parse_release(raw_title);
-    range(&read).filter(|&span| is_pair(span) && !read.batch)
+    pair_of(&nafuda::parse_release(raw_title))
+}
+
+fn pair_of(read: &nafuda::Release) -> Option<(i64, i64)> {
+    range(read).filter(|&span| is_pair(span) && !read.batch)
 }
 
 fn is_pair((first, last): (i64, i64)) -> bool {
@@ -1006,8 +1015,11 @@ pub fn without_season(title: &str) -> String {
 /// front of the episode number ("Link Click S3", "Foo 2nd Season", "Mob Psycho 100 III"), then
 /// from an "S03E05" tag.
 pub fn release_season(raw_title: &str) -> Option<i64> {
-    let read = nafuda::parse_release(raw_title);
-    name_season(read.name.as_deref().unwrap_or_default()).or_else(|| tagged_season(&read))
+    season_of(&nafuda::parse_release(raw_title))
+}
+
+fn season_of(read: &nafuda::Release) -> Option<i64> {
+    name_season(read.name.as_deref().unwrap_or_default()).or_else(|| tagged_season(read))
 }
 
 /// The arc marker a show's aliases insist on, if any. Only cour or stage and part markers count:

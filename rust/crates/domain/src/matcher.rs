@@ -171,10 +171,12 @@ pub fn narrow_to_feed(
 
 /// Whether the release names a season the show's names don't. The feed's own naming (the
 /// learned name) is trusted.
-fn other_season(matcher: &Matcher, title: &Title<'_>) -> bool {
+fn other_season(matcher: &Matcher, release: &ParsedRelease, title: &Title<'_>) -> bool {
     !matcher.seasons.is_empty()
+        && release
+            .named_season
+            .is_some_and(|season| !matcher.seasons.contains(&season))
         && !names_learned(matcher, title)
-        && release_season(title.text).is_some_and(|season| !matcher.seasons.contains(&season))
 }
 
 /// Whether the title has the learned name.
@@ -202,7 +204,7 @@ fn broad_filter(release: &ParsedRelease) -> impl Fn(&Matcher) -> bool {
             // `is_match` uses more scratch memory when workers share these patterns.
             && (matcher.pattern.find(&title).is_some()
                 || name.best_score(&matcher.prepared).0 >= FUZZY_MATCH_THRESHOLD)
-            && !other_season(matcher, &title)
+            && !other_season(matcher, release, &title)
     }
 }
 
@@ -257,10 +259,10 @@ pub fn decide<'a>(
     let search = || pattern.and_then(|pattern| pattern.find(&title));
     let (matched, _, name) =
         match_prepared(release, &matcher.prepared, requirement, search, &options);
-    if matched && matcher.season_known && release_season(title.text) != matcher.season {
+    if matched && matcher.season_known && release.named_season != matcher.season {
         return (false, name);
     }
-    if matched && !matcher.strict && other_season(matcher, &title) {
+    if matched && !matcher.strict && other_season(matcher, release, &title) {
         return (false, name);
     }
     (matched, name)
@@ -452,7 +454,7 @@ fn of_the_named_season<'a>(
     matched: Vec<(i64, &'a Matcher)>,
     release: &ParsedRelease,
 ) -> Vec<(i64, &'a Matcher)> {
-    let Some(season) = release_season(&release.raw_title) else {
+    let Some(season) = release.named_season else {
         return matched;
     };
     let naming: Vec<_> = matched

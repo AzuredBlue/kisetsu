@@ -3,7 +3,7 @@ use super::*;
 pub mod titles;
 pub mod undo;
 use kisetsu_domain::parsing::{
-    media_tags, parse_release_title, release_resolution, release_season, without_season,
+    is_batch, media_tags, parse_release_title, release_resolution, release_season, without_season,
 };
 use serde::{Deserialize, Serialize};
 
