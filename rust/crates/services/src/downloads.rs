@@ -514,8 +514,8 @@ pub fn replaceable(ctx: &Context<'_>, episode: &Episode) -> Result<Option<Downlo
     };
     let shared = ctx
         .conn
-        .prepare_cached("SELECT 1 FROM downloads WHERE info_hash = ? AND id != ?")?
-        .exists((&hash, old.id))?;
+        .prepare_cached("SELECT 1 FROM downloads WHERE info_hash = ? AND episode_id != ?")?
+        .exists((&hash, episode.id))?;
     Ok((!shared).then_some(old))
 }
 
