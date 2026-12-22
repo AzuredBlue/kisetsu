@@ -1450,7 +1450,6 @@ fn advance(
     {
         return Ok(());
     }
-    let suspended = show.paused || show.completed;
     if matches!(dl.state, DownloadState::Adding | DownloadState::RetryWait) {
         if let Some(torrent) = locate_add(ctx, dl)? {
             if dl.supersedes_id.is_some() && dl.next_retry_at.is_some_and(|due| due > ctx.now) {
@@ -1458,7 +1457,7 @@ fn advance(
             }
             return exposed(ctx, show, episode, dl, &torrent);
         }
-        if suspended || observe_only {
+        if show.paused || observe_only {
             return Ok(());
         }
         if dl.state == DownloadState::Adding {
