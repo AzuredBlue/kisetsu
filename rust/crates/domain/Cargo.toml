@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 regex-automata.workspace = true
 jiff.workspace = true
+nafuda.workspace = true
 sha1_smol.workspace = true
 
 [lints.clippy]

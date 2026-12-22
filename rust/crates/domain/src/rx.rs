@@ -19,9 +19,8 @@ use std::sync::{Mutex, PoisonError};
 use regex_automata::meta;
 use regex_automata::util::captures::Captures as Groups;
 use regex_automata::util::iter::Searcher;
-use regex_automata::util::prefilter::Prefilter;
 use regex_automata::util::syntax;
-use regex_automata::{Input, MatchKind, PatternID};
+use regex_automata::{Input, PatternID};
 
 /// Whether letters match regardless of case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,15 +31,13 @@ pub enum Case {
 
 /// Patterns written in the code, each compiled on first use. In tests, `written_regexes()` lists
 /// them all, so a new pattern is always checked to compile.
-///
-/// `starting STARTS` names the characters every match starts with, for `Regex::literal_starting`.
 macro_rules! regexes {
-    ($($(#[$doc:meta])* $name:ident = $pattern:expr, $flags:ident $(starting $starts:ident)?;)*) => {
+    ($($(#[$doc:meta])* $name:ident = $pattern:expr, $flags:ident;)*) => {
         $(
             $(#[$doc])*
             static $name: ::std::sync::LazyLock<$crate::rx::Regex> =
                 ::std::sync::LazyLock::new(|| {
-                    $crate::rx::regexes!(@new $pattern, $flags $(, $starts)?)
+                    $crate::rx::Regex::literal($pattern, $crate::rx::Case::$flags)
                 });
         )*
 
@@ -48,12 +45,6 @@ macro_rules! regexes {
         fn written_regexes() -> Vec<&'static $crate::rx::Regex> {
             vec![$(&*$name),*]
         }
-    };
-    (@new $pattern:expr, $flags:ident) => {
-        $crate::rx::Regex::literal($pattern, $crate::rx::Case::$flags)
-    };
-    (@new $pattern:expr, $flags:ident, $starts:ident) => {
-        $crate::rx::Regex::literal_starting($pattern, $crate::rx::Case::$flags, $starts)
     };
 }
 pub(crate) use regexes;
@@ -120,20 +111,8 @@ impl Regex {
     /// automaton a search runs slower, and the reverse automaton it would search backwards with
     /// is not built either.
     pub fn new(pattern: &str, case: Case) -> Result<Self, Box<meta::BuildError>> {
-        Self::build(pattern, case, None)
-    }
-
-    fn build(
-        pattern: &str,
-        case: Case,
-        starts: Option<Prefilter>,
-    ) -> Result<Self, Box<meta::BuildError>> {
-        let mut config = meta::Config::new().hybrid(false).dfa(false).onepass(false);
-        if starts.is_some() {
-            config = config.prefilter(starts);
-        }
         let regex = meta::Regex::builder()
-            .configure(config)
+            .configure(meta::Config::new().hybrid(false).dfa(false).onepass(false))
             .syntax(syntax::Config::new().case_insensitive(case == Case::Insensitive))
             .build(pattern)?;
         Ok(Self {
@@ -144,16 +123,6 @@ impl Regex {
     /// A pattern written in the code. The tests compile every one.
     pub(crate) fn literal(pattern: &str, case: Case) -> Self {
         Self::new(pattern, case).unwrap_or(Self { program: None })
-    }
-
-    /// `literal` for a pattern whose every match starts with one of `starts`, in either case: a
-    /// search only looks where one of them is. "k" and "s" cannot be among them, since a pattern
-    /// also takes letters outside ASCII for these two.
-    pub(crate) fn literal_starting(pattern: &str, case: Case, starts: &str) -> Self {
-        let starts = [starts.to_ascii_lowercase(), starts.to_ascii_uppercase()].concat();
-        let starts: Vec<String> = starts.chars().map(String::from).collect();
-        let starts = Prefilter::new(MatchKind::LeftmostFirst, &starts);
-        Self::build(pattern, case, starts).unwrap_or(Self { program: None })
     }
 
     #[cfg(test)]
@@ -284,13 +253,6 @@ impl<'h> Match<'h> {
             .get_group_by_name(name)
             .map(|span| &self.text[span])
     }
-
-    /// The start and end of a group, or None when it did not take part in the match.
-    pub fn span(&self, index: usize) -> Option<(usize, usize)> {
-        self.groups
-            .get_group(index)
-            .map(|span| (span.start, span.end))
-    }
 }
 
 #[cfg(test)]
@@ -320,7 +282,6 @@ mod tests {
         let texts: Vec<_> = found.iter().map(Match::as_str).collect();
         assert_eq!(texts, ["12", " 345", " 7"]);
         assert_eq!(found[1].name("n"), Some("345"));
-        assert_eq!(found[1].span(1), Some((3, 6)));
         assert_eq!(numbers.replace_all("12 345 6x", "-"), "-- 6x");
     }
 
