@@ -151,8 +151,17 @@ impl Jobs {
     /// Dates the episodes of a show the user just added, then lets the grab and settle passes
     /// follow it.
     pub fn after_manual_add(&self) {
-        if let Err(error) = self.refresh_schedules() {
-            warn!("Could not date the new show's episodes: {error}");
+        match self.refresh_schedules() {
+            Ok(None) => {}
+            Ok(Some(wait)) => {
+                let now = self.engine.now();
+                locked(&self.state)
+                    .schedule_retry
+                    .get_or_insert_with(|| (now, BTreeSet::new()));
+                self.scheduler
+                    .poke("sync_anilist", wait.max(SYNC_RETRY_FLOOR));
+            }
+            Err(error) => warn!("Could not date the new show's episodes: {error}"),
         }
         self.poke_now(&["grab", "settle", "hunt", "palette"]);
     }
