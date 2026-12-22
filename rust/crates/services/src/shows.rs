@@ -517,12 +517,11 @@ pub fn want_episode(
 
 fn apply_list_airing(ctx: &mut Context<'_>, show: &Show, entry: &ListEntry) -> Result<()> {
     let mut episodes = ensure_episodes(ctx, show)?;
-    if let Some((number, air_at)) = entry.next_airing_episode.zip(entry.next_airing_at) {
-        if let Some(episode) = episodes.iter_mut().find(|episode| episode.number == number) {
-            if apply_air_time(ctx, episode, air_at)? {
-                ctx.emit(&["episodes", &format!("show:{}", episode.show_id)]);
-            }
-        }
+    if let Some((number, air_at)) = entry.next_airing_episode.zip(entry.next_airing_at)
+        && let Some(episode) = episodes.iter_mut().find(|episode| episode.number == number)
+        && apply_air_time(ctx, episode, air_at)?
+    {
+        ctx.emit(&["episodes", &format!("show:{}", episode.show_id)]);
     }
     Ok(())
 }
@@ -669,20 +668,20 @@ pub fn rollover(ctx: &mut Context<'_>) -> Result<Vec<String>> {
             .next_airing_episode
             .filter(|next| *next != 0)
             .unwrap_or(1);
-        if let Some(total) = show.total_episodes.filter(|total| *total != 0) {
-            if current >= total {
-                if final_episode_accounted(ctx, &show)? {
-                    show.next_airing_episode = None;
-                    show.next_airing_at = None;
-                    show.completed = true;
-                    show.update(ctx.conn)?;
-                    logs.push(format!(
-                        "'{}' finished ({total}/{total} episodes).",
-                        show.title(&ctx.settings.title_language)
-                    ));
-                }
-                continue;
+        if let Some(total) = show.total_episodes.filter(|total| *total != 0)
+            && current >= total
+        {
+            if final_episode_accounted(ctx, &show)? {
+                show.next_airing_episode = None;
+                show.next_airing_at = None;
+                show.completed = true;
+                show.update(ctx.conn)?;
+                logs.push(format!(
+                    "'{}' finished ({total}/{total} episodes).",
+                    show.title(&ctx.settings.title_language)
+                ));
             }
+            continue;
         }
         match Episode::find(
             ctx.conn,

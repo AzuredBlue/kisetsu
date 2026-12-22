@@ -134,7 +134,7 @@ pub struct Swatch {
 /// pixel is nearest to.
 pub fn quantize(rgb: &[u8], colours: usize) -> Vec<Swatch> {
     let mut counts: HashMap<[u8; 3], u32> = HashMap::new();
-    for pixel in rgb.chunks_exact(3) {
+    for pixel in rgb.as_chunks::<3>().0 {
         *counts.entry([pixel[0], pixel[1], pixel[2]]).or_default() += 1;
     }
     let mut unique: Vec<Colour> = counts

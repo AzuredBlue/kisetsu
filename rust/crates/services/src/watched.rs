@@ -185,13 +185,12 @@ fn mark(ctx: &mut Context<'_>, show: &Show) -> Result<bool> {
             dl.end_reason = Some(EndReason::Watched);
             dl.update(ctx.conn)?;
         }
-        if let Some(mut cur) = downloads::current(ctx, &episode)? {
-            if cur.info_hash.is_some()
-                && matches!(cur.state, DownloadState::Done | DownloadState::Failed)
-            {
-                cur.end_reason = Some(EndReason::Watched);
-                cur.update(ctx.conn)?;
-            }
+        if let Some(mut cur) = downloads::current(ctx, &episode)?
+            && cur.info_hash.is_some()
+            && matches!(cur.state, DownloadState::Done | DownloadState::Failed)
+        {
+            cur.end_reason = Some(EndReason::Watched);
+            cur.update(ctx.conn)?;
         }
     }
     Ok(true)
@@ -522,10 +521,10 @@ pub fn backlog(ctx: &mut Context<'_>) -> Result<Backlog> {
                     )
                 });
             row.1.insert(episode.number);
-            if index == 0 {
-                if let Some(torrent) = listed.as_ref().and_then(|listed| listed.get(&info_hash)) {
-                    row.2 += torrent.size;
-                }
+            if index == 0
+                && let Some(torrent) = listed.as_ref().and_then(|listed| listed.get(&info_hash))
+            {
+                row.2 += torrent.size;
             }
         }
     }

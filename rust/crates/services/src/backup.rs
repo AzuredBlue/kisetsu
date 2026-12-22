@@ -189,10 +189,10 @@ fn copy_tables(source: &Connection, target: &Connection) -> kisetsu_db::rusqlite
             let mut values = (0..names.len())
                 .map(|index| row.get::<_, Sql>(index))
                 .collect::<kisetsu_db::rusqlite::Result<Vec<_>>>()?;
-            if table == "settings" {
-                if let Some(at) = names.iter().position(|name| name == "qbit_password") {
-                    values[at] = Sql::Text(String::new());
-                }
+            if table == "settings"
+                && let Some(at) = names.iter().position(|name| name == "qbit_password")
+            {
+                values[at] = Sql::Text(String::new());
             }
             insert.execute(params_from_iter(values))?;
         }

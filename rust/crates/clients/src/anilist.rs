@@ -485,10 +485,10 @@ impl AniListClient {
         if username.is_empty() {
             return Ok(Vec::new());
         }
-        if reuse_within.is_some_and(|within| self.fresh_list(username, within)) {
-            if let Some(entries) = self.cached_entries() {
-                return Ok(entries);
-            }
+        if reuse_within.is_some_and(|within| self.fresh_list(username, within))
+            && let Some(entries) = self.cached_entries()
+        {
+            return Ok(entries);
         }
         self.fetch_list(username, DEFAULT_RETRIES)
     }
@@ -551,11 +551,11 @@ impl AniListClient {
         // Resume only identical filters, including the original airing cutoff.
         let pending = std::mem::take(&mut locked(&self.state).pending);
         for saved in pending {
-            if now - saved.at < 600.0 {
-                if let Some(key) = filters.iter().position(|filter| *filter == saved.filter) {
-                    nodes[key] = Some(saved.nodes);
-                    next_page[key] = saved.next;
-                }
+            if now - saved.at < 600.0
+                && let Some(key) = filters.iter().position(|filter| *filter == saved.filter)
+            {
+                nodes[key] = Some(saved.nodes);
+                next_page[key] = saved.next;
             }
         }
         remaining.sort_by_key(|&key| next_page[key] == 1);

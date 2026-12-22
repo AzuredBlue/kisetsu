@@ -77,10 +77,11 @@ impl Guard {
             return Ok(Some(Refusal::Host));
         }
         let safe = SAFE_METHODS.contains(&method);
-        if let Some(origin) = origin.filter(|origin| !origin.is_empty()) {
-            if !safe && split_netloc(origin)? != host_header {
-                return Ok(Some(Refusal::Origin));
-            }
+        if let Some(origin) = origin.filter(|origin| !origin.is_empty())
+            && !safe
+            && split_netloc(origin)? != host_header
+        {
+            return Ok(Some(Refusal::Origin));
         }
         if self.sandbox && !safe && SANDBOX_REFUSED.contains(&path) {
             return Ok(Some(Refusal::Sandbox));

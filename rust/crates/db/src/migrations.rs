@@ -290,10 +290,10 @@ fn migrate_with(conn: &mut Connection, steps: &[(i64, Step)]) -> Result<()> {
         tx.commit()?;
         version = *target;
     }
-    if !made.is_empty() {
-        if let Some(path) = path.as_deref() {
-            prune_backups(path, &made);
-        }
+    if !made.is_empty()
+        && let Some(path) = path.as_deref()
+    {
+        prune_backups(path, &made);
     }
     Ok(())
 }

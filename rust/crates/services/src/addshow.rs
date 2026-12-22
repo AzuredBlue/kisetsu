@@ -315,10 +315,10 @@ pub fn search_plan(ctx: &Context<'_>, entry: &ListEntry, profile_id: i64) -> Res
 pub fn store_found(ctx: &mut Context<'_>, found: &[(i64, Vec<FeedArticle>)]) -> Result<usize> {
     let mut added = 0;
     for (feed_id, articles) in found {
-        if let Some(feed) = feeds::feed_by_id(ctx, Some(*feed_id))? {
-            if !articles.is_empty() {
-                added += ingest::ingest(ctx, &feed, articles)?.new;
-            }
+        if let Some(feed) = feeds::feed_by_id(ctx, Some(*feed_id))?
+            && !articles.is_empty()
+        {
+            added += ingest::ingest(ctx, &feed, articles)?.new;
         }
     }
     Ok(added)
@@ -1116,10 +1116,9 @@ pub fn confirm(
                 let hash = dl.info_hash.clone().filter(|hash| !hash.is_empty());
                 if let Some(hash) =
                     hash.or_else(|| item.info_hash.clone().filter(|hash| !hash.is_empty()))
+                    && downloads::is_batch_download(dl)
                 {
-                    if downloads::is_batch_download(dl) {
-                        added.insert(item_id, (hash, *number));
-                    }
+                    added.insert(item_id, (hash, *number));
                 }
             }
             dl

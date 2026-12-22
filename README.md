@@ -35,7 +35,7 @@ That one file is the whole app. Put it in its own folder and run it. On Linux, r
 
 ### Or build it yourself
 
-You need [Rust](https://rustup.rs) 1.85 or newer.
+You need [Rust](https://rustup.rs) 1.90 or newer.
 
 ```bash
 git clone https://github.com/AzuredBlue/kisetsu.git

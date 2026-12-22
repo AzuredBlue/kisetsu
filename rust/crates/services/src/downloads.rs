@@ -258,10 +258,10 @@ pub fn failed_versions(ctx: &Context<'_>, episode: &Episode) -> Result<BTreeSet<
 
 /// The torrent qBittorrent holds for a download: by info hash, else by its operation tag.
 pub fn locate(ctx: &mut Context<'_>, dl: &mut Download) -> Result<Option<Torrent>> {
-    if let Some(hash) = dl.info_hash.as_deref().filter(|hash| !hash.is_empty()) {
-        if let Some(torrent) = torrent_of(ctx, hash)? {
-            return Ok(Some(torrent));
-        }
+    if let Some(hash) = dl.info_hash.as_deref().filter(|hash| !hash.is_empty())
+        && let Some(torrent) = torrent_of(ctx, hash)?
+    {
+        return Ok(Some(torrent));
     }
     let Some(tag) = dl.tag.clone() else {
         return Ok(None);
@@ -345,13 +345,14 @@ pub fn start_download(
         } else if item.version > old.version || options.switch_source {
             if old_present || old.state == DownloadState::Done {
                 supersedes = old.id;
-            } else if old.info_hash.is_none() && !old.title.is_empty() {
-                if let Some(named) = by_name(ctx, &old.title)? {
-                    supersedes = old.id;
-                    old_present = true;
-                    old.info_hash = Some(named.hash);
-                    save(ctx, old)?;
-                }
+            } else if old.info_hash.is_none()
+                && !old.title.is_empty()
+                && let Some(named) = by_name(ctx, &old.title)?
+            {
+                supersedes = old.id;
+                old_present = true;
+                old.info_hash = Some(named.hash);
+                save(ctx, old)?;
             }
         } else if old.state == DownloadState::Failed && old_present {
             // The errored torrent is still in qBittorrent: it goes the way of any replaced
@@ -770,10 +771,10 @@ fn existing(ctx: &mut Context<'_>, dl: &Download) -> Result<Option<Torrent>> {
     if ctx.qbit()?.sync(false).is_err() {
         return Ok(None);
     }
-    if let Some(hash) = dl.info_hash.as_deref().filter(|hash| !hash.is_empty()) {
-        if let Some(torrent) = torrent_of(ctx, hash)? {
-            return Ok(Some(torrent));
-        }
+    if let Some(hash) = dl.info_hash.as_deref().filter(|hash| !hash.is_empty())
+        && let Some(torrent) = torrent_of(ctx, hash)?
+    {
+        return Ok(Some(torrent));
     }
     by_name(ctx, &dl.title)
 }
@@ -845,17 +846,18 @@ fn exposed(
     release_tag(ctx, dl)?;
     if !dl.adopted {
         check_folder(ctx, show, torrent)?;
-        if dl.feed_id.is_some() && !show.feed_is_fixed() {
-            if let Some(feed) = feeds::feed_by_id(ctx, dl.feed_id)? {
-                feeds::lock(
-                    ctx,
-                    show,
-                    &feed,
-                    Evidence::Grab,
-                    learned_name(dl).as_deref(),
-                    dl.release_group.as_deref(),
-                )?;
-            }
+        if dl.feed_id.is_some()
+            && !show.feed_is_fixed()
+            && let Some(feed) = feeds::feed_by_id(ctx, dl.feed_id)?
+        {
+            feeds::lock(
+                ctx,
+                show,
+                &feed,
+                Evidence::Grab,
+                learned_name(dl).as_deref(),
+                dl.release_group.as_deref(),
+            )?;
         }
     }
     if dl.supersedes_id.is_some() {
@@ -879,14 +881,14 @@ fn exposed(
 }
 
 fn complete(ctx: &mut Context<'_>, dl: &mut Download, episode: &mut Episode) -> Result<()> {
-    if let Some(id) = dl.id.filter(|_| !dl.adopted) {
-        if naming::enabled(ctx)? {
-            set_state(
-                ctx.conn,
-                &format!("rename:{id}"),
-                &format_timestamp(dl.created_at),
-            )?;
-        }
+    if let Some(id) = dl.id.filter(|_| !dl.adopted)
+        && naming::enabled(ctx)?
+    {
+        set_state(
+            ctx.conn,
+            &format!("rename:{id}"),
+            &format_timestamp(dl.created_at),
+        )?;
     }
     dl.state = DownloadState::Done;
     dl.completed_at = dl.completed_at.or(Some(ctx.now));
@@ -1342,10 +1344,9 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
         if let Some(due) = dl
             .next_retry_at
             .filter(|due| *due >= ctx.now && ACTIVE_DOWNLOAD_STATES.contains(&dl.state))
+            && result.next_due.is_none_or(|next| due < next)
         {
-            if result.next_due.is_none_or(|next| due < next) {
-                result.next_due = Some(due);
-            }
+            result.next_due = Some(due);
         }
     }
     let mut stalled = HashSet::new();
@@ -1728,13 +1729,10 @@ fn advance_replacement(
                 if let Some(hash) = old_hash
                     .as_deref()
                     .filter(|hash| Some(*hash) != dl.info_hash.as_deref())
+                    && !torrent_shared(ctx, &old, hash)?
+                    && let Err(error) = delete_torrent(ctx, Some(hash), dl.info_hash.as_deref())
                 {
-                    if !torrent_shared(ctx, &old, hash)? {
-                        if let Err(error) = delete_torrent(ctx, Some(hash), dl.info_hash.as_deref())
-                        {
-                            return put_off(ctx, dl, qbit_error(error)?);
-                        }
-                    }
+                    return put_off(ctx, dl, qbit_error(error)?);
                 }
                 old.state = DownloadState::Superseded;
                 old.updated_at = ctx.now;

@@ -103,19 +103,19 @@ pub fn adoption_refusal(
     } else {
         None
     };
-    if let Some(reason) = reason {
-        if !ctx.caches.refused.contains(&torrent.hash) {
-            if ctx.caches.refused.len() > REFUSED_LIMIT {
-                ctx.caches.refused.clear();
-            }
-            ctx.caches.refused.insert(torrent.hash.clone());
-            debug!(
-                "Not adopting '{}' as Ep {} of '{}': {reason}.",
-                torrent.name,
-                episode.number,
-                show.title("english")
-            );
+    if let Some(reason) = reason
+        && !ctx.caches.refused.contains(&torrent.hash)
+    {
+        if ctx.caches.refused.len() > REFUSED_LIMIT {
+            ctx.caches.refused.clear();
         }
+        ctx.caches.refused.insert(torrent.hash.clone());
+        debug!(
+            "Not adopting '{}' as Ep {} of '{}': {reason}.",
+            torrent.name,
+            episode.number,
+            show.title("english")
+        );
     }
     reason
 }
@@ -433,10 +433,10 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
                 .is_some_and(|unnamed| unnamed.torrents.contains(&attempt));
             if chosen.is_none() && !tried {
                 chosen = named_show(&matchers, &parsed);
-                if chosen.is_none() {
-                    if let Some(unnamed) = ctx.caches.unnamed.as_mut() {
-                        unnamed.torrents.insert(attempt);
-                    }
+                if chosen.is_none()
+                    && let Some(unnamed) = ctx.caches.unnamed.as_mut()
+                {
+                    unnamed.torrents.insert(attempt);
                 }
             }
             chosen
@@ -623,11 +623,11 @@ fn adopt(
         completed_at: finished.then_some(ctx.now),
     };
     dl.id = Some(dl.insert(ctx.conn)?);
-    if let Some(id) = episode.current_download_id {
-        if let Some(mut previous) = Download::find(ctx.conn, "WHERE id = ?", [id])? {
-            previous.state = DownloadState::Superseded;
-            previous.update(ctx.conn)?;
-        }
+    if let Some(id) = episode.current_download_id
+        && let Some(mut previous) = Download::find(ctx.conn, "WHERE id = ?", [id])?
+    {
+        previous.state = DownloadState::Superseded;
+        previous.update(ctx.conn)?;
     }
     episode.current_download_id = dl.id;
     recompute_episode(ctx, episode)?;

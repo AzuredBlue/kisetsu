@@ -55,7 +55,7 @@ fn icon_images(ico: &[u8]) -> Vec<(u32, Vec<u8>)> {
         let rgba = pixels
             .chunks_exact(row)
             .rev()
-            .flat_map(|line| line.chunks_exact(4))
+            .flat_map(|line| line.as_chunks::<4>().0)
             .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
             .collect();
         Some((side, rgba))
@@ -340,7 +340,9 @@ mod imp {
             let icons = icon_images(ICON)
                 .into_iter()
                 .filter_map(|(side, mut data)| {
-                    data.chunks_exact_mut(4)
+                    data.as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
                         .for_each(|pixel| pixel.rotate_right(1));
                     let side = i32::try_from(side).ok()?;
                     Some(ksni::Icon {

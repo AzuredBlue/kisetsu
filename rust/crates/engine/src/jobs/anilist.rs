@@ -79,28 +79,29 @@ impl Jobs {
             let state = locked(&self.state);
             (state.sync_requested, state.schedule_retry.is_some())
         };
-        if !requested && (startup || retry) && !input.monitored_ids.is_empty() {
-            if let Some(ago) = input
+        if !requested
+            && (startup || retry)
+            && !input.monitored_ids.is_empty()
+            && let Some(ago) = input
                 .last_sync_ago
                 .filter(|ago| (0.0..interval.as_secs_f64()).contains(ago))
-            {
-                self.engine.call(cycle::rollover)?;
-                let wait = secs(interval.as_secs_f64() - ago).max(SYNC_RETRY_FLOOR);
-                if retry {
-                    if !self.online(true) {
-                        return Ok(NETWORK_RETRY);
-                    }
-                    self.set_anilist(None, None);
-                    let plan = self.engine.call(|ctx| cycle::schedule_plan(ctx, &[]))?;
-                    return self.sync_schedules(wait, plan);
+        {
+            self.engine.call(cycle::rollover)?;
+            let wait = secs(interval.as_secs_f64() - ago).max(SYNC_RETRY_FLOOR);
+            if retry {
+                if !self.online(true) {
+                    return Ok(NETWORK_RETRY);
                 }
-                info!(
-                    "AniList was synced {} min ago. Next list sync in {} min.",
-                    minutes(ago),
-                    minutes(wait.as_secs_f64())
-                );
-                return Ok(wait);
+                self.set_anilist(None, None);
+                let plan = self.engine.call(|ctx| cycle::schedule_plan(ctx, &[]))?;
+                return self.sync_schedules(wait, plan);
             }
+            info!(
+                "AniList was synced {} min ago. Next list sync in {} min.",
+                minutes(ago),
+                minutes(wait.as_secs_f64())
+            );
+            return Ok(wait);
         }
         // Offline, every request would fail and pause AniList for a while after the network is back.
         if !self.online(true) {

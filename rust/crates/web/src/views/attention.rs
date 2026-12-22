@@ -207,10 +207,10 @@ pub fn rows(ctx: &mut Context<'_>, include_dismissed: bool) -> Result<Vec<Row>> 
                     if !manual::alternatives(ctx, show, episode, stalled, candidates)?.is_empty() {
                         action = Some(json!({"type": "try_another"}));
                     }
-                } else if kind == Kind::Failed {
-                    if let Some(title) = manual::retry_release(ctx, show, episode, candidates)? {
-                        action = Some(json!({"type": "download", "title": title}));
-                    }
+                } else if kind == Kind::Failed
+                    && let Some(title) = manual::retry_release(ctx, show, episode, candidates)?
+                {
+                    action = Some(json!({"type": "download", "title": title}));
                 }
             }
             Kind::Retrying | Kind::Unfound => {}

@@ -137,10 +137,11 @@ pub(super) fn edit(call: &mut Call<'_, '_>) -> ApiResult {
     let changed_url = url.clone();
     call.runtime().engine.call(move |ctx| {
         let mut feed = feed_or_404(ctx, id)?;
-        if let Some(url) = &url {
-            if *url != feed.url && url_taken(ctx, url)? {
-                return Err(Error::Invalid(ALREADY_LISTED.to_owned()));
-            }
+        if let Some(url) = &url
+            && *url != feed.url
+            && url_taken(ctx, url)?
+        {
+            return Err(Error::Invalid(ALREADY_LISTED.to_owned()));
         }
         feeds::edit_feed(ctx, &mut feed, name.as_deref(), url.as_deref())
     })?;

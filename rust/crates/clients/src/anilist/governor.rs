@@ -120,10 +120,10 @@ impl RateGovernor {
         // A request larger than the whole budget still goes out, once the minute is empty.
         let cost = cost.clamp(1, budget);
         let over = (self.sent.len() + cost).saturating_sub(budget);
-        if over > 0 {
-            if let Some(&freed_at) = self.sent.get(over - 1) {
-                slot = slot.max(freed_at + 60.0);
-            }
+        if over > 0
+            && let Some(&freed_at) = self.sent.get(over - 1)
+        {
+            slot = slot.max(freed_at + 60.0);
         }
         let wait = slot - now;
         if wait > MAX_PACING_WAIT {

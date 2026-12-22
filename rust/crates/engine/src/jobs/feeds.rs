@@ -37,52 +37,52 @@ impl Jobs {
         let mut recovered = Vec::new();
         for (mut feed, mut result) in due.into_iter().zip(results) {
             let count = result.as_ref().map_or(0, Vec::len);
-            if let (Some(previous), Ok(items)) = (feed.previous, &mut result) {
-                if let Some(source) = Pages::for_url(&feed.url) {
-                    let cutoff = previous
-                        .saturating_sub(SignedDuration::from_mins(30))
-                        .unwrap_or(previous);
-                    let resume = feed
-                        .history_head
-                        .as_deref()
-                        .map(|head| (head, feed.history_page));
-                    let mut reached = feed.history_page;
-                    let mut refused = false;
-                    let result = source.extend(
-                        items,
-                        resume,
-                        |page| {
-                            reached = page;
-                            self.remote
-                                .listing_page(source, &feed.url, page)
-                                .inspect_err(|e| refused = !e.may_pass())
-                        },
-                        // The last listing is the oldest, whatever is pinned above it. Undated
-                        // ones cannot tell how far back they go.
-                        |new| {
-                            new.iter()
-                                .rev()
-                                .find_map(|a| a.published_at)
-                                .is_none_or(|t| t <= cutoff)
-                        },
+            if let (Some(previous), Ok(items)) = (feed.previous, &mut result)
+                && let Some(source) = Pages::for_url(&feed.url)
+            {
+                let cutoff = previous
+                    .saturating_sub(SignedDuration::from_mins(30))
+                    .unwrap_or(previous);
+                let resume = feed
+                    .history_head
+                    .as_deref()
+                    .map(|head| (head, feed.history_page));
+                let mut reached = feed.history_page;
+                let mut refused = false;
+                let result = source.extend(
+                    items,
+                    resume,
+                    |page| {
+                        reached = page;
+                        self.remote
+                            .listing_page(source, &feed.url, page)
+                            .inspect_err(|e| refused = !e.may_pass())
+                    },
+                    // The last listing is the oldest, whatever is pinned above it. Undated
+                    // ones cannot tell how far back they go.
+                    |new| {
+                        new.iter()
+                            .rev()
+                            .find_map(|a| a.published_at)
+                            .is_none_or(|t| t <= cutoff)
+                    },
+                );
+                match result {
+                    Err(reason) if refused => {
+                        tracing::warn!("No older listings for '{}': {reason}", feed.name);
+                    }
+                    Err(reason) => {
+                        feed.history_error = Some(reason);
+                        feed.history_page = reached;
+                    }
+                    Ok(()) => {}
+                }
+                if items.len() > count {
+                    tracing::info!(
+                        "Recovered {} older listings for '{}'",
+                        items.len() - count,
+                        feed.name
                     );
-                    match result {
-                        Err(reason) if refused => {
-                            tracing::warn!("No older listings for '{}': {reason}", feed.name);
-                        }
-                        Err(reason) => {
-                            feed.history_error = Some(reason);
-                            feed.history_page = reached;
-                        }
-                        Ok(()) => {}
-                    }
-                    if items.len() > count {
-                        tracing::info!(
-                            "Recovered {} older listings for '{}'",
-                            items.len() - count,
-                            feed.name
-                        );
-                    }
                 }
             }
             recovered.push((feed, result, count));

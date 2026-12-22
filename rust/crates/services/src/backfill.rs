@@ -518,10 +518,10 @@ pub fn search_completed(ctx: &mut Context<'_>, show_id: i64) -> Result<bool> {
 /// Whether a search of the feeds' sites for these episodes is still to run, so they may yet turn
 /// up.
 pub fn search_pending(ctx: &mut Context<'_>, show_id: i64, numbers: &[i64]) -> Result<bool> {
-    if let Some(last) = ctx.caches.searched.get(&show_id) {
-        if numbers.iter().all(|number| last.episodes.contains(number)) {
-            return Ok(false);
-        }
+    if let Some(last) = ctx.caches.searched.get(&show_id)
+        && numbers.iter().all(|number| last.episodes.contains(number))
+    {
+        return Ok(false);
     }
     let options = DueOptions {
         show_id: Some(show_id),
@@ -898,15 +898,14 @@ impl SiteSearch<'_> {
                     break;
                 }
             }
-            if checking && !stopped {
-                if let Some(grouping) = grouping {
-                    self.check_grouping(grouping, &host, feed, &grouped, &pages, &mut found);
-                }
+            if checking
+                && !stopped
+                && let Some(grouping) = grouping
+            {
+                self.check_grouping(grouping, &host, feed, &grouped, &pages, &mut found);
             }
-            if claimed {
-                if let Some(grouping) = grouping {
-                    grouping.release(&host);
-                }
+            if claimed && let Some(grouping) = grouping {
+                grouping.release(&host);
             }
             if found.stopped.is_some() {
                 return found;

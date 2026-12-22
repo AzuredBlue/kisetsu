@@ -108,14 +108,14 @@ pub fn search_terms<'a>(titles: impl IntoIterator<Item = Option<&'a str>>) -> Ve
     let mut chosen = if latin.is_empty() { terms } else { latin };
     // Preserve the preferred names, but leave room for a concise alias
     // when the remaining translations are all long descriptive titles.
-    if chosen.len() > MAX_TERMS && chosen[MAX_TERMS - 1].split_whitespace().count() > 5 {
-        if let Some(at) = chosen
+    if chosen.len() > MAX_TERMS
+        && chosen[MAX_TERMS - 1].split_whitespace().count() > 5
+        && let Some(at) = chosen
             .iter()
             .skip(MAX_TERMS)
             .position(|term| term.len() >= 6 && term.split_whitespace().count() <= 5)
-        {
-            chosen.swap(MAX_TERMS - 1, MAX_TERMS + at);
-        }
+    {
+        chosen.swap(MAX_TERMS - 1, MAX_TERMS + at);
     }
     chosen.truncate(MAX_TERMS);
     chosen

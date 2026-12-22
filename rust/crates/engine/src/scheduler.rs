@@ -340,11 +340,11 @@ fn drive(inner: &Arc<Inner>) {
     while !state.stopping {
         let now = inner.clock.now();
         if let Some(at) = state.ready(now) {
-            if let Some((name, run)) = state.begin(at) {
-                if let Err(error) = launch(inner, name.clone(), run) {
-                    let message = format!("the job could not start: {error}");
-                    state.finish(&name, Err(message), now);
-                }
+            if let Some((name, run)) = state.begin(at)
+                && let Err(error) = launch(inner, name.clone(), run)
+            {
+                let message = format!("the job could not start: {error}");
+                state.finish(&name, Err(message), now);
             }
             continue;
         }

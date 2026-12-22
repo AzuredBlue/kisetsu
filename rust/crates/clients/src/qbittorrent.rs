@@ -720,17 +720,17 @@ impl QbitClient {
             return Ok(cookie.clone());
         }
         let remaining = self.down_until - self.clock.now();
-        if remaining > 0.0 {
-            if let Some(error) = &self.down_error {
-                let note = format!(
-                    "{error} (not retrying for another {}s)",
-                    remaining as u64 + 1
-                );
-                return Err(match error {
-                    QbitError::Auth(_) => QbitError::Auth(note),
-                    _ => QbitError::Unavailable(note),
-                });
-            }
+        if remaining > 0.0
+            && let Some(error) = &self.down_error
+        {
+            let note = format!(
+                "{error} (not retrying for another {}s)",
+                remaining as u64 + 1
+            );
+            return Err(match error {
+                QbitError::Auth(_) => QbitError::Auth(note),
+                _ => QbitError::Unavailable(note),
+            });
         }
         let cookie = self.login()?;
         self.cookie = Some(cookie.clone());
@@ -1011,10 +1011,10 @@ impl Qbit for QbitClient {
     }
 
     fn default_save_path(&mut self) -> QbitResult<String> {
-        if let Some((asked_at, path)) = &self.default_path {
-            if self.clock.now() - asked_at <= DEFAULT_PATH_TTL_SECONDS {
-                return Ok(path.clone());
-            }
+        if let Some((asked_at, path)) = &self.default_path
+            && self.clock.now() - asked_at <= DEFAULT_PATH_TTL_SECONDS
+        {
+            return Ok(path.clone());
         }
         let path = self
             .send(false, &Request::get("app/defaultSavePath"))?

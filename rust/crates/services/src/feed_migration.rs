@@ -233,19 +233,18 @@ pub fn apply(ctx: &mut Context<'_>, request: Request) -> Result<String> {
             .iter()
             .filter(|s| s.feed_is_fixed() && s.feed_id == Some(rule.feed))
         {
-            if let Some(locked) = &show.learned_group {
-                if !rule.release_group.is_empty()
-                    && !rule
-                        .release_group
-                        .split(',')
-                        .any(|g| g.trim().eq_ignore_ascii_case(locked))
-                {
-                    return Err(Error::Invalid(format!(
-                        "Include '{}' for '{}' to preserve its lock.",
-                        locked,
-                        show.title(&ctx.settings.title_language)
-                    )));
-                }
+            if let Some(locked) = &show.learned_group
+                && !rule.release_group.is_empty()
+                && !rule
+                    .release_group
+                    .split(',')
+                    .any(|g| g.trim().eq_ignore_ascii_case(locked))
+            {
+                return Err(Error::Invalid(format!(
+                    "Include '{}' for '{}' to preserve its lock.",
+                    locked,
+                    show.title(&ctx.settings.title_language)
+                )));
             }
         }
         profile.rules.push(rule);

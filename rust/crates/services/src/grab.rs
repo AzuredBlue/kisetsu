@@ -1125,10 +1125,10 @@ fn grab_show(
             .collect();
         result.missed += mark_missed(ctx, show, &state, &covered)?;
     }
-    if let Some(chosen) = chosen.filter(|_| grabbed) {
-        if matches!(show.feed_state, FeedState::None | FeedState::Candidate) {
-            feeds::set_assigned(ctx, show, &chosen)?;
-        }
+    if let Some(chosen) = chosen.filter(|_| grabbed)
+        && matches!(show.feed_state, FeedState::None | FeedState::Candidate)
+    {
+        feeds::set_assigned(ctx, show, &chosen)?;
     }
     Ok(())
 }
@@ -1146,10 +1146,10 @@ fn choose_feed(
         .iter()
         .find(|feed| feed.id == show.feed_id)
         .filter(|_| show.feed_is_fixed() || show.feed_state == FeedState::Assigned);
-    if let Some(own) = own {
-        if feeds::locked_rule(ctx, show, own)?.is_some() {
-            return Ok(Some(own.clone()));
-        }
+    if let Some(own) = own
+        && feeds::locked_rule(ctx, show, own)?.is_some()
+    {
+        return Ok(Some(own.clone()));
     }
     // The best rule, then the release published first, then the feed's id.
     let best = candidates

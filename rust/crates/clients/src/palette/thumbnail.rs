@@ -102,7 +102,10 @@ impl Raster {
                 let mut sums = [0u32; 3];
                 for y in from_y..to_y {
                     let start = (y * self.width + from_x) * 3;
-                    for pixel in self.rgb[start..start + (to_x - from_x) * 3].chunks_exact(3) {
+                    for pixel in self.rgb[start..start + (to_x - from_x) * 3]
+                        .as_chunks::<3>()
+                        .0
+                    {
                         for (sum, &value) in sums.iter_mut().zip(pixel) {
                             *sum += u32::from(value);
                         }

@@ -491,13 +491,13 @@ pub fn show_view(ctx: &mut Context<'_>, show: &Show) -> Result<Value> {
     let show_id = show.id.unwrap_or_default();
     let profile = kisetsu_services::profiles::for_show(ctx, show.id)?;
     page.insert("profile_id".into(), json!(profile.id));
-    if let Some(feed) = kisetsu_services::feeds::feed_by_id(ctx, show.feed_id)? {
-        if let Some(rank) = kisetsu_services::feeds::locked_rule(ctx, show, &feed)? {
-            page.insert(
-                "release_rule".into(),
-                json!({"number":rank+1, "group":show.learned_group}),
-            );
-        }
+    if let Some(feed) = kisetsu_services::feeds::feed_by_id(ctx, show.feed_id)?
+        && let Some(rank) = kisetsu_services::feeds::locked_rule(ctx, show, &feed)?
+    {
+        page.insert(
+            "release_rule".into(),
+            json!({"number":rank+1, "group":show.learned_group}),
+        );
     }
     let feed_names: HashMap<i64, String> = Feed::select(ctx.conn, "", [])?
         .into_iter()

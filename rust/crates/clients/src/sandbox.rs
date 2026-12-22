@@ -153,22 +153,21 @@ fn hash_of(url: &str, known: Option<&str>) -> String {
     if let Some(known) = known.filter(|known| !known.is_empty()) {
         return known.to_lowercase();
     }
-    if url.starts_with("magnet:") {
-        if let Some(hashed) = magnet_parts(url)
+    if url.starts_with("magnet:")
+        && let Some(hashed) = magnet_parts(url)
             .0
             .and_then(|hash| normalize_info_hash(&hash))
-        {
-            return hashed;
-        }
+    {
+        return hashed;
     }
     Sha1::from(url).digest().to_string()
 }
 
 fn fallback_name(url: &str) -> String {
-    if url.starts_with("magnet:") {
-        if let Some(name) = magnet_parts(url).1 {
-            return name;
-        }
+    if url.starts_with("magnet:")
+        && let Some(name) = magnet_parts(url).1
+    {
+        return name;
     }
     match url.rsplit('/').next() {
         Some(last) if !last.is_empty() => last.to_owned(),

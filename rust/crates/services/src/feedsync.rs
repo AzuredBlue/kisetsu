@@ -87,11 +87,11 @@ fn planned(ctx: &Context<'_>, feed: &Feed) -> Result<FeedRef> {
         let saved =
             crate::context::get_state(ctx.conn, &format!("nyaa:history:{}", source.id), "")?;
         let mut parts = saved.splitn(3, ':');
-        if let (Some(stamp), Some(page), Some(head)) = (parts.next(), parts.next(), parts.next()) {
-            if stamp == previous.as_second().to_string() {
-                source.history_page = page.parse::<usize>().unwrap_or(2).max(2);
-                source.history_head = Some(head.to_owned());
-            }
+        if let (Some(stamp), Some(page), Some(head)) = (parts.next(), parts.next(), parts.next())
+            && stamp == previous.as_second().to_string()
+        {
+            source.history_page = page.parse::<usize>().unwrap_or(2).max(2);
+            source.history_head = Some(head.to_owned());
         }
     }
     Ok(source)
