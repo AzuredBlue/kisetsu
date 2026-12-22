@@ -10,6 +10,7 @@ use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::qbittorrent::Torrent;
+use kisetsu_db::rusqlite::Params;
 use kisetsu_db::schema::{
     ACTIVE_DOWNLOAD_STATES, Download, DownloadState, EndReason, Episode, EventKind, Show,
 };
@@ -103,10 +104,17 @@ pub fn skip_among<'a>(
 /// The first progress seen for a show is where it stands, not a watch. With deleting watched
 /// episodes off there is nothing to act on, so the progress counts as acted on at once. A lower
 /// one (a rewatch, a correction) lowers how far it was acted on too, so the episodes are acted
-/// on again when the progress passes them once more.
+/// on again when the progress passes them once more, and keeps their torrents until then.
 pub fn note_progress(ctx: &mut Context<'_>, show: &mut Show, progress: i64) -> Result<bool> {
     if show.watched == Some(progress) {
         return Ok(false);
+    }
+    if show.watched.is_some_and(|watched| progress < watched) {
+        keep_waiting(
+            ctx,
+            "AND episode_id IN (SELECT id FROM episodes WHERE show_id = ? AND number > ?)",
+            (show.id, progress),
+        )?;
     }
     let Some(applied) = show.watched.and(show.watched_applied) else {
         show.watched = Some(progress);
@@ -442,6 +450,20 @@ fn nest(a: &Torrent, b: &Torrent) -> bool {
         && (within(&a.content_path, &b.content_path) || within(&b.content_path, &a.content_path))
 }
 
+/// Keeps the torrents that were waiting to be deleted, among those `which` picks.
+fn keep_waiting(ctx: &Context<'_>, which: &str, params: impl Params) -> Result<()> {
+    let waiting = Download::select(
+        ctx.conn,
+        &format!("WHERE end_reason = 'WATCHED' AND info_hash IS NOT NULL {which} ORDER BY id"),
+        params,
+    )?;
+    for mut dl in waiting {
+        dl.end_reason = None;
+        dl.update(ctx.conn)?;
+    }
+    Ok(())
+}
+
 /// The setting was just turned on or off.
 ///
 /// On, the episodes already watched are not downloaded, and with `backlog` their torrents are
@@ -460,15 +482,7 @@ pub fn switched(ctx: &mut Context<'_>, backlog: bool) -> Result<()> {
         show.update(ctx.conn)?;
     }
     if !ctx.settings.delete_watched {
-        let waiting = Download::select(
-            ctx.conn,
-            "WHERE end_reason = 'WATCHED' AND info_hash IS NOT NULL ORDER BY id",
-            [],
-        )?;
-        for mut dl in waiting {
-            dl.end_reason = None;
-            dl.update(ctx.conn)?;
-        }
+        keep_waiting(ctx, "", [])?;
     }
     let mut topics = vec!["shows".to_owned(), "episodes".to_owned()];
     topics.extend(
