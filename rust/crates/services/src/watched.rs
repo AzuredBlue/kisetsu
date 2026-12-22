@@ -14,12 +14,14 @@ use kisetsu_db::schema::{
     ACTIVE_DOWNLOAD_STATES, Download, DownloadState, EndReason, Episode, EventKind, Show,
 };
 use kisetsu_domain::enums::EpisodeStatus;
+use kisetsu_domain::parsing::{parse_release_title, release_season};
 use tracing::info;
 
 use crate::context::Context;
 use crate::downloads::{self, state_list};
 use crate::error::Result;
 use crate::events::{self, Subject};
+use crate::library::is_video_file;
 use crate::paths::{normalized, within};
 
 /// Watched episodes in these states that hold no torrent are skipped.
@@ -229,6 +231,29 @@ fn still_seeding(torrent: &Torrent, held: &[(Download, Episode)], now: Timestamp
     finished.is_some_and(|finished| now.duration_since(finished) < SEED_MAX)
 }
 
+/// Whether the torrent's episodes belong to more than one season, by the names of its files and
+/// their folders. An episode that names none is of the first.
+fn holds_several_seasons(ctx: &mut Context<'_>, info_hash: &str) -> Result<bool> {
+    let seasons: BTreeSet<i64> = ctx
+        .qbit()?
+        .files(info_hash)?
+        .iter()
+        .filter(|path| is_video_file(path))
+        .filter_map(|path| {
+            // The torrent's own folder may name them all.
+            let inside = path
+                .split_once('/')
+                .map_or(path.as_str(), |(_, inside)| inside);
+            let name = inside.rsplit('/').next().unwrap_or(inside);
+            parse_release_title(name).episode?;
+            Some(inside.rsplit('/').find_map(release_season).unwrap_or(1))
+        })
+        // Specials.
+        .filter(|season| *season != 0)
+        .collect();
+    Ok(seasons.len() > 1)
+}
+
 /// Deletes the torrents every episode of which was watched, once a finished one is done seeding.
 fn sweep(ctx: &mut Context<'_>) -> Result<bool> {
     let marked: BTreeSet<String> = ctx
@@ -259,6 +284,16 @@ fn sweep(ctx: &mut Context<'_>) -> Result<bool> {
             continue;
         }
         if torrent.finished() && still_seeding(&torrent, &held, ctx.now) {
+            continue;
+        }
+        if held.iter().any(|(dl, _)| downloads::is_batch_download(dl))
+            && holds_several_seasons(ctx, &info_hash)?
+        {
+            // The other seasons were not watched, so the whole pack stays.
+            for (mut dl, _) in held {
+                dl.end_reason = None;
+                dl.update(ctx.conn)?;
+            }
             continue;
         }
         due.push((info_hash, held));
