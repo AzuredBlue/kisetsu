@@ -14,7 +14,6 @@ use kisetsu_db::rusqlite::Params;
 use kisetsu_db::schema::{
     ACTIVE_DOWNLOAD_STATES, Download, DownloadState, EndReason, Episode, EventKind, Show,
 };
-use kisetsu_db::storage::format_timestamp;
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::parsing::{parse_release_title, release_season};
 use tracing::info;
@@ -105,26 +104,29 @@ pub fn skip_among<'a>(
 /// The first progress seen for a show is where it stands, not a watch. With deleting watched
 /// episodes off there is nothing to act on, so the progress counts as acted on at once. A lower
 /// one (a rewatch, a correction) lowers how far it was acted on too, so the episodes are acted
-/// on again when the progress passes them once more, and keeps their torrents until then.
+/// on again when the progress passes them once more. Until then their torrents are kept, and
+/// those that were skipped are downloaded.
 pub fn note_progress(ctx: &mut Context<'_>, show: &mut Show, progress: i64) -> Result<bool> {
     if show.watched == Some(progress) {
         return Ok(false);
     }
-    if show.watched.is_some_and(|watched| progress < watched) {
+    if let Some(watched) = show.watched.filter(|watched| progress < *watched) {
         keep_waiting(
             ctx,
             "AND episode_id IN (SELECT id FROM episodes WHERE show_id = ? AND number > ?)",
             (show.id, progress),
         )?;
-        // One yet to air was not watched, so it is downloaded when it airs.
-        let unaired = Episode::select(
-            ctx.conn,
-            "WHERE show_id = ? AND number > ? AND status = 'SKIPPED' AND air_at > ? ORDER BY id",
-            (show.id, progress, format_timestamp(ctx.now)),
-        )?;
-        for mut episode in unaired {
-            episode.status = EpisodeStatus::Wanted;
-            episode.update(ctx.conn)?;
+        if ctx.settings.delete_watched {
+            // Skipped as watched, which they are not any more.
+            let skipped = Episode::select(
+                ctx.conn,
+                "WHERE show_id = ? AND number > ? AND number <= ? AND status = 'SKIPPED' ORDER BY id",
+                (show.id, progress, watched),
+            )?;
+            for mut episode in skipped {
+                episode.status = EpisodeStatus::Wanted;
+                episode.update(ctx.conn)?;
+            }
         }
     }
     let Some(applied) = show.watched.and(show.watched_applied) else {
