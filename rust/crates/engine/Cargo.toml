@@ -21,6 +21,9 @@ sha1_smol.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 kisetsu-services = { path = "../services", features = ["fakes"] }
 tempfile.workspace = true

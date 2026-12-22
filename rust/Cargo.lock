@@ -882,6 +882,7 @@ dependencies = [
  "kisetsu-db",
  "kisetsu-domain",
  "kisetsu-services",
+ "rustix",
  "sha1_smol",
  "tempfile",
  "thiserror",

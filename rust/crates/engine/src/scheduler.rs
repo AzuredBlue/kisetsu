@@ -29,12 +29,28 @@ pub trait Monotonic: Send + Sync {
     fn now(&self) -> Duration;
 }
 
+/// The operating system's monotonic clock. It goes on while the computer sleeps, which `Instant`
+/// does not do on Linux.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+pub struct SystemMonotonic;
+
+#[cfg(target_os = "linux")]
+impl Monotonic for SystemMonotonic {
+    fn now(&self) -> Duration {
+        use rustix::time::{ClockId, clock_gettime};
+        Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default()
+    }
+}
+
 /// The operating system's monotonic clock.
+#[cfg(not(target_os = "linux"))]
 #[derive(Debug)]
 pub struct SystemMonotonic {
     start: Instant,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Default for SystemMonotonic {
     fn default() -> Self {
         Self {
@@ -43,6 +59,7 @@ impl Default for SystemMonotonic {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Monotonic for SystemMonotonic {
     fn now(&self) -> Duration {
         self.start.elapsed()
