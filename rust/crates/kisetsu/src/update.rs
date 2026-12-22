@@ -29,13 +29,19 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 
 /// The new program is written beside the running one, so putting it in place is a rename.
-fn staging_path(program: &Path) -> PathBuf {
+pub fn staging_path(program: &Path) -> PathBuf {
     program.with_file_name(".kisetsu-update")
 }
 
 /// Where the running program is moved on Windows, which cannot replace a running program's file.
 fn previous_path(program: &Path) -> PathBuf {
     program.with_extension("old")
+}
+
+/// Removes what an earlier update left beside the program.
+pub fn clear_leftovers(program: &Path) {
+    let _ = fs::remove_file(previous_path(program));
+    let _ = fs::remove_file(staging_path(program));
 }
 
 pub struct Updater {
@@ -55,9 +61,7 @@ impl Updater {
         // The key's own line, also when the whole `.pub` file was given.
         let key = KEY?.lines().map(str::trim).rfind(|line| !line.is_empty())?;
         let program = env::current_exe().ok()?;
-        // What an earlier update left behind.
-        let _ = fs::remove_file(previous_path(&program));
-        let _ = fs::remove_file(staging_path(&program));
+        clear_leftovers(&program);
         Some(Arc::new(Self {
             key,
             program,
@@ -129,6 +133,7 @@ impl UpdateControl for Updater {
             latest: Some(release.version),
             page: Some(release.page),
             blocked,
+            ..UpdateStatus::default()
         }
     }
 
@@ -163,10 +168,9 @@ impl UpdateControl for Updater {
     }
 }
 
-/// Puts the checked program in place of the running one and starts it with this run's
+/// Puts the staged program in place of `program`, the running one, and starts it with this run's
 /// arguments. On Linux the new program takes over this process, so this returns only on failure.
-pub fn restart_into(staged: &Path) -> io::Result<()> {
-    let program = env::current_exe()?;
+pub fn restart_into(staged: &Path, program: &Path) -> io::Result<()> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(unix)]
     {
@@ -174,19 +178,19 @@ pub fn restart_into(staged: &Path) -> io::Result<()> {
         use std::os::unix::process::CommandExt;
 
         fs::set_permissions(staged, fs::Permissions::from_mode(0o755))?;
-        fs::rename(staged, &program)?;
-        Err(std::process::Command::new(&program).args(arguments).exec())
+        fs::rename(staged, program)?;
+        Err(std::process::Command::new(program).args(arguments).exec())
     }
     #[cfg(not(unix))]
     {
-        let previous = previous_path(&program);
+        let previous = previous_path(program);
         let _ = fs::remove_file(&previous);
-        fs::rename(&program, &previous)?;
-        if let Err(error) = fs::rename(staged, &program) {
-            let _ = fs::rename(&previous, &program);
+        fs::rename(program, &previous)?;
+        if let Err(error) = fs::rename(staged, program) {
+            let _ = fs::rename(&previous, program);
             return Err(error);
         }
-        std::process::Command::new(&program)
+        std::process::Command::new(program)
             .args(arguments)
             .spawn()?;
         Ok(())

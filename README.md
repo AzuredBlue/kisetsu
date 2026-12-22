@@ -123,7 +123,7 @@ The format needs `{episode}` or `{source}`. The rest is optional.
 
 Kisetsu looks for a new version once a day. When there is one, an **Update** button appears in **Settings**. If it can't update itself, for example because it can't write to its own folder, close it and replace the file with the new one.
 
-If you built it yourself, update it with:
+If you built it from a git clone, press **Update** under **Update from git** in **Settings**. It pulls the latest commits of your branch, builds them and restarts. Or do it yourself:
 
 ```bash
 git pull

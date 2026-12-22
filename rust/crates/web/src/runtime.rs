@@ -88,16 +88,23 @@ pub struct UpdateStatus {
     pub page: Option<String>,
     /// Why it cannot be installed from the app, when it cannot.
     pub blocked: Option<String>,
+    /// The commit this copy was built from, when it updates from its git checkout.
+    pub commit: Option<String>,
+    /// Whether newer commits are being pulled and built.
+    pub updating: bool,
+    /// Why the last update from the checkout failed.
+    pub error: Option<String>,
 }
 
 /// Finding and installing newer releases.
 pub trait UpdateControl: Send + Sync {
     fn status(&self) -> UpdateStatus;
-    /// Downloads and checks the newer release, then restarts into it; the message says why not.
+    /// Downloads and checks the newer release, or starts building the newest commits, then
+    /// restarts into it; the message says why not.
     fn install(&self) -> Result<(), String>;
 }
 
-/// The control of a run that does not update itself: a build of its own, or a sandbox.
+/// The control of a run that does not update itself: a build outside a checkout, or a sandbox.
 struct NoUpdates;
 
 impl UpdateControl for NoUpdates {

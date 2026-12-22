@@ -6,6 +6,7 @@
 
 mod app;
 mod autostart;
+mod checkout;
 mod cli;
 mod config;
 mod console;
@@ -60,15 +61,19 @@ fn main() -> ExitCode {
         }))
         .with(RingLayer(Arc::clone(&logs)))
         .init();
+    // Read before the run: Linux no longer knows the path once a build has replaced the file.
+    let program = std::env::current_exe();
     match app::run(&args, logs) {
         Ok(None) => ExitCode::SUCCESS,
-        Ok(Some(staged)) => match update::restart_into(&staged) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                error!("Could not start the new version: {error}");
-                ExitCode::FAILURE
+        Ok(Some(staged)) => {
+            match program.and_then(|program| update::restart_into(&staged, &program)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    error!("Could not start the new version: {error}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Err(error) => {
             error!("{error}");
             ExitCode::FAILURE

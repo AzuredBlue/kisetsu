@@ -25,6 +25,7 @@ use kisetsu_web::{
 use tracing::{info, warn};
 
 use crate::autostart;
+use crate::checkout::Checkout;
 use crate::cli::Args;
 use crate::config;
 use crate::tray::TrayHandle;
@@ -157,7 +158,10 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     let bus = engine.bus().clone();
     jobs.register();
     let updater = (!sandbox)
-        .then(|| Updater::for_this_build(update_stop, bus.clone()))
+        .then(|| Updater::for_this_build(update_stop.clone(), bus.clone()))
+        .flatten();
+    let checkout = (!sandbox && updater.is_none())
+        .then(|| Checkout::for_this_build(update_stop, bus.clone()))
         .flatten();
     if let Some(updater) = &updater {
         updater.schedule(&scheduler);
@@ -192,6 +196,8 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     }
     if let Some(updater) = &updater {
         runtime.updates = Arc::clone(updater) as Arc<dyn UpdateControl>;
+    } else if let Some(checkout) = &checkout {
+        runtime.updates = Arc::new(checkout.clone());
     }
     // A choice that cannot be read leaves the icon on, as it is by default.
     let tray_wanted = runtime.tray_wanted().unwrap_or(true);
@@ -221,5 +227,7 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     scheduler.clear();
     engine.close();
     drop(lock);
-    Ok(updater.and_then(|updater| updater.staged()))
+    Ok(updater
+        .and_then(|updater| updater.staged())
+        .or_else(|| checkout?.staged()))
 }

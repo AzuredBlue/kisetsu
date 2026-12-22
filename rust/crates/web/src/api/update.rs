@@ -13,10 +13,14 @@ pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
         "latest": status.latest,
         "page": status.page,
         "blocked": status.blocked,
+        "commit": status.commit,
+        "updating": status.updating,
+        "error": status.error,
     }))
 }
 
-/// Answers once the new version is downloaded and checked; the app then restarts into it.
+/// Answers once a release is downloaded and checked, or a build of the newest commits has started;
+/// the app then restarts into it.
 pub(super) fn install(call: &mut Call<'_, '_>) -> ApiResult {
     call.runtime()
         .updates

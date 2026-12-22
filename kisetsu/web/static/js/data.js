@@ -14,7 +14,7 @@ export const settings = resource('/api/settings', ['settings']);
 export const tray = resource('/api/tray', ['tray']);
 // Whether Kisetsu starts with Windows, and whether this run can change that.
 export const autostart = resource('/api/autostart', ['autostart']);
-// This version, and a newer release when there is one.
+// This version, and a newer release when there is one. A copy built from source has its commit and how its update goes.
 export const update = resource('/api/update', ['update']);
 // The downloads under way, which qBittorrent does not announce, so it is asked again while there are any: when the next
 // percent or the end is due, every other second where the speed is shown, and less often while nothing moves or another

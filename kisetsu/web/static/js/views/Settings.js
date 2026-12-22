@@ -43,14 +43,20 @@ function deleteWatchedDialog(preview) {
     </div>`, { wide: some });
 }
 
-// Polls until a different version answers, then reloads the page into it.
-async function reloadWhenRestarted(oldVersion) {
-  const deadline = Date.now() + 120000;
+// Polls until a different build answers, then reloads the page into it. An update from git is built first, which can take
+// minutes, and can end without a new build.
+async function reloadWhenRestarted(before) {
+  let deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1500));
     try {
-      const response = await fetch('/api/update');
-      if (response.ok && (await response.json()).version !== oldVersion) { location.reload(); return; }
+      const now = await apiFetch('/api/update', { quiet: true });
+      if (now.version !== before.version || now.commit !== before.commit) { location.reload(); return; }
+      if (now.updating) deadline = Date.now() + 120000;
+      else if (now.commit) {
+        toast(now.error || 'Already on the latest commit.', now.error ? 'error' : 'info');
+        return;
+      }
     } catch (err) { /* still restarting */ }
   }
   toast('Kisetsu did not come back after the update. Start it again.', 'error');
@@ -294,7 +300,15 @@ export function Settings() {
       if (err.status) { setUpdating(false); return; }
     }
     toast('Restarting into the new version…', 'info');
-    reloadWhenRestarted(updateState.version);
+    reloadWhenRestarted(updateState);
+  };
+  const updateFromGit = async () => {
+    setUpdating(true);
+    try {
+      await apiFetch('/api/update', { method: 'POST' });
+      await reloadWhenRestarted(updateState);
+    } catch (err) { /* shown by apiFetch */ }
+    setUpdating(false);
   };
 
   const accent = currentAccent();
@@ -333,6 +347,11 @@ export function Settings() {
           ${updateState.latest ? html`<div class="card card-divided form-grid">
             <${SetRow} name=${`Version ${updateState.latest} is available`} hint=${updateState.blocked || html`<a href=${updateState.page} target="_blank" rel="noopener noreferrer">What's new</a>`}>
               ${updateState.blocked ? html`<a class="btn sm" href=${updateState.page} target="_blank" rel="noopener noreferrer">Download</a>` : html`<button type="button" class="btn sm primary" onClick=${runUpdate} disabled=${updating}>${updating ? 'Updating…' : 'Update'}</button>`}
+            <//>
+          </div>` : null}
+          ${updateState.commit ? html`<div class="card card-divided form-grid">
+            <${SetRow} name="Update from git" hint=${updateState.updating ? 'Building the latest commits. This can take a few minutes.' : updateState.error || `Gets the latest commits, builds them and restarts. Now on ${updateState.commit.slice(0, 7)}.`}>
+              <button type="button" class="btn sm" onClick=${updateFromGit} disabled=${updating || updateState.updating}>${updating || updateState.updating ? 'Updating…' : 'Update'}</button>
             <//>
           </div>` : null}
         </section>` : null}

@@ -1,13 +1,40 @@
-//! Builds the program's icon and manifest into the Windows executable. The icon is the UI's
-//! `favicon.ico`, so the program, the tray and the browser tab share one file.
+//! Names the commit the program is built from, and builds the program's icon and manifest into the
+//! Windows executable. The icon is the UI's `favicon.ico`, so the program, the tray and the browser
+//! tab share one file.
 
 #![expect(clippy::panic, reason = "a build that cannot embed the icon must stop")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::{env, fs};
+
+/// Tells the program its commit, when it is built in a git checkout of its own.
+fn name_commit(manifest_dir: &Path) {
+    if !manifest_dir.join("../../../.git").exists() {
+        return;
+    }
+    // The log of HEAD changes with every commit, pull and checkout.
+    let Ok(output) = Command::new("git")
+        .current_dir(manifest_dir)
+        .args(["rev-parse", "HEAD", "--git-path", "logs/HEAD"])
+        .output()
+    else {
+        return;
+    };
+    let answer = String::from_utf8_lossy(&output.stdout);
+    let mut lines = answer.lines();
+    if let (true, Some(commit), Some(log)) = (output.status.success(), lines.next(), lines.next()) {
+        println!("cargo:rustc-env=KISETSU_COMMIT={commit}");
+        println!(
+            "cargo:rerun-if-changed={}",
+            manifest_dir.join(log).display()
+        );
+    }
+}
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
+    name_commit(&manifest_dir);
     let icon = manifest_dir.join("../../../kisetsu/web/static/favicon.ico");
     let manifest = manifest_dir.join("kisetsu.manifest");
     println!("cargo:rerun-if-changed={}", icon.display());
