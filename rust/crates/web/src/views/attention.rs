@@ -330,7 +330,7 @@ fn unfound(
             episodes: list.into_iter().map(|(_, number)| number).collect(),
             kind: Kind::Unfound,
             keys: vec![key],
-            reason: "No feed carries this show, so its next episode won't be found either. Check its names or pick its feed on the show page.".to_owned(),
+            reason: "No feed carries this show, so its next episode won't be found either. Check its names or its profile on the show page.".to_owned(),
             retry_after: None,
             action: None,
         });
