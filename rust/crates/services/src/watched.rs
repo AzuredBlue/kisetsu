@@ -14,6 +14,7 @@ use kisetsu_db::rusqlite::Params;
 use kisetsu_db::schema::{
     ACTIVE_DOWNLOAD_STATES, Download, DownloadState, EndReason, Episode, EventKind, Show,
 };
+use kisetsu_db::storage::format_timestamp;
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::parsing::{parse_release_title, release_season};
 use tracing::info;
@@ -115,6 +116,16 @@ pub fn note_progress(ctx: &mut Context<'_>, show: &mut Show, progress: i64) -> R
             "AND episode_id IN (SELECT id FROM episodes WHERE show_id = ? AND number > ?)",
             (show.id, progress),
         )?;
+        // One yet to air was not watched, so it is downloaded when it airs.
+        let unaired = Episode::select(
+            ctx.conn,
+            "WHERE show_id = ? AND number > ? AND status = 'SKIPPED' AND air_at > ? ORDER BY id",
+            (show.id, progress, format_timestamp(ctx.now)),
+        )?;
+        for mut episode in unaired {
+            episode.status = EpisodeStatus::Wanted;
+            episode.update(ctx.conn)?;
+        }
     }
     let Some(applied) = show.watched.and(show.watched_applied) else {
         show.watched = Some(progress);
