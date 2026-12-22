@@ -1390,7 +1390,7 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
     if !observe_only {
         older_files::settle(ctx)?;
         result.busy |= naming::verify(ctx)?;
-        naming::pending(ctx)?;
+        result.busy |= naming::pending(ctx)?;
         if naming::undo::run(ctx)? {
             result.busy = true;
         }

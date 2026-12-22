@@ -8,6 +8,9 @@ use kisetsu_domain::parsing::{
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT: &str = "{name} {season} - {episode}";
+/// How long a replacement waits for its name: qBittorrent deletes the previous release's files in
+/// the background, and until then the name is taken.
+const NAME_WAIT: SignedDuration = SignedDuration::from_mins(1);
 pub fn enabled(ctx: &Context<'_>) -> Result<bool> {
     Ok(get_state(ctx.conn, "rename_files", "0")? == "1")
 }
@@ -782,7 +785,8 @@ pub(super) fn verify(ctx: &mut Context<'_>) -> Result<bool> {
     Ok(busy)
 }
 
-pub(super) fn pending(ctx: &mut Context<'_>) -> Result<()> {
+/// Renames what has finished; returns whether a replacement still waits for its name.
+pub(super) fn pending(ctx: &mut Context<'_>) -> Result<bool> {
     let rows = ctx
         .conn
         .prepare_cached(
@@ -794,14 +798,23 @@ pub(super) fn pending(ctx: &mut Context<'_>) -> Result<()> {
         // A replacement may have just removed the previous torrent at the target.
         ctx.qbit()?.sync(false)?;
     }
+    let mut waiting = false;
     for (id, stamp) in rows {
         if enabled(ctx)?
-            && download_of(ctx, Some(id))?
-                .is_some_and(|dl| format_timestamp(dl.created_at) == stamp)
+            && let Some(dl) =
+                download_of(ctx, Some(id))?.filter(|dl| format_timestamp(dl.created_at) == stamp)
         {
+            let may_wait = dl.supersedes_id.is_some()
+                && dl
+                    .completed_at
+                    .is_some_and(|at| ctx.now.duration_since(at) < NAME_WAIT);
             match plan(ctx, id).and_then(|p| p.map_or(Ok(()), |p| execute(ctx, &p).map(|_| ()))) {
                 Err(Error::Qbit(QbitError::Unavailable(_) | QbitError::Auth(_))) => continue,
                 Err(e @ Error::Database(_)) => return Err(e),
+                Err(Error::Invalid(_)) if may_wait => {
+                    waiting = true;
+                    continue;
+                }
                 Err(e) => warn!("Skipped rename for download {id}: {e}"),
                 Ok(()) => {}
             }
@@ -811,7 +824,7 @@ pub(super) fn pending(ctx: &mut Context<'_>) -> Result<()> {
             [format!("rename:{id}")],
         )?;
     }
-    Ok(())
+    Ok(waiting)
 }
 
 #[cfg(test)]
