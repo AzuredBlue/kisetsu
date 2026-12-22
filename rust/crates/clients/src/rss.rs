@@ -631,7 +631,7 @@ impl<K: Hash + Eq> Backoff<K> {
     {
         let count = self.failures.entry(key.to_owned()).or_default();
         *count += 1;
-        let doublings = (*count - 1).min(32);
+        let doublings = (*count - 1).min(30);
         let delay = self
             .base
             .checked_mul(1 << doublings)
