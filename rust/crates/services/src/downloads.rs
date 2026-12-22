@@ -1200,7 +1200,12 @@ pub fn cancel_episode(
         if dl.supersedes_id.is_some() && dl.state == DownloadState::Downloading {
             continue;
         }
-        if keep_added && locate(ctx, &mut dl)?.is_some() {
+        // One already followed was added, even while qBittorrent is away and shows nothing.
+        let followed = matches!(
+            dl.state,
+            DownloadState::Verifying | DownloadState::Downloading
+        );
+        if keep_added && (followed || locate(ctx, &mut dl)?.is_some()) {
             continue;
         }
         let cleanup = if leave_torrents {
