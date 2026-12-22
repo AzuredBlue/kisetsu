@@ -547,6 +547,11 @@ mod tests {
         ];
         for (title, ids) in [
             ("[G] Blue Box S02E03v2 [1080p]", vec![2]),
+            ("[G] Grand Blue S02E03 [1080p]", vec![]),
+            (
+                "Grand Blue S02 [2025] COMPLETE 1080p BDRip x265 FLAC 2.0 Kira [SEV]",
+                vec![],
+            ),
             ("[G] Blue Box - ０３ [720p]", vec![1]),
             ("[G] Blue Lock - 03 [1080p]", vec![3]),
             ("[G] Blue Box - 01 [480p]", vec![]),

@@ -321,6 +321,18 @@ pub fn meaningful_words(normalized: &str) -> HashSet<&str> {
     words
 }
 
+/// A normalized title without season words and the numbers after them.
+fn without_season_words(normalized: &str) -> String {
+    let mut previous = "";
+    let words = normalized.split_whitespace().filter(|word| {
+        let of_the_season =
+            SEASON_WORDS.contains(word) || (is_number(word) && SEASON_WORDS.contains(&previous));
+        previous = word;
+        !of_the_season
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// A title in the form names are compared in: lowercase, without bracketed tags, roman numerals
 /// and ordinal seasons as numbers ("2nd Season" and "S2" as "season 2"), and only words.
 pub fn normalize_title(title: &str) -> String {
@@ -620,6 +632,8 @@ pub fn calculate_match_score(
 /// A release's normalized name, ready to be scored against the names of many shows.
 pub(crate) struct ReleaseName {
     normalized: String,
+    /// It `without_season_words`.
+    unseasoned: String,
     /// Its `meaningful_words`.
     named: Vec<String>,
     /// Whether it has a word that is no stopword.
@@ -642,6 +656,7 @@ impl ReleaseName {
                 .collect(),
             says_something: !tokens.is_empty(),
             short: matches!(tokens.as_slice(), [only] if only.chars().count() < 5),
+            unseasoned: without_season_words(&normalized),
             normalized,
         }
     }
@@ -666,6 +681,16 @@ impl ReleaseName {
                 fuzz::token_sort_ratio(&self.normalized, norm_alias)
             } else {
                 fuzz::token_set_ratio(&self.normalized, norm_alias)
+            };
+            // The season two shows share must not make up for their names: "Grand Blue S2" is no
+            // "Blue Box Season 2".
+            let score = if score > best.0 {
+                score.min(fuzz::token_set_ratio(
+                    &self.unseasoned,
+                    &without_season_words(norm_alias),
+                ))
+            } else {
+                score
             };
             if score > best.0 {
                 best = (score, Some(alias));
