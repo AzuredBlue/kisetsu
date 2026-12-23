@@ -871,7 +871,17 @@ pub fn names_something_else(parsed: &ParsedRelease, aliases: &[impl AsRef<str>])
         .collect();
     let known: Vec<HashSet<&str>> = known_names.iter().map(|name| name_words(name)).collect();
     // One of the show's names whole, going on with words none of its names has, is another show's
-    // name, unless the words only differ in how one of the names is spelled.
+    // name, unless the words only differ in how one of the names is spelled. Groups often leave
+    // out a subtitle.
+    let spelled_differently = || {
+        let without_subtitle: Vec<String> = aliases
+            .iter()
+            .filter_map(|alias| alias.as_ref().split_once(": "))
+            .map(|(name, _)| normalize_alias(name))
+            .collect();
+        spelled_like_a_name(&normalized, &known_names)
+            || spelled_like_a_name(&normalized, &without_subtitle)
+    };
     let has_other_words = named
         .iter()
         .any(|word| known.iter().all(|words| !words.contains(word)));
@@ -879,7 +889,7 @@ pub fn names_something_else(parsed: &ParsedRelease, aliases: &[impl AsRef<str>])
         && known
             .iter()
             .any(|words| !words.is_empty() && words.is_subset(&named))
-        && !spelled_like_a_name(&normalized, &known_names)
+        && !spelled_differently()
     {
         return true;
     }
