@@ -574,11 +574,16 @@ impl Due {
     /// count as found. Without the show's schedule the numbers are taken as they are.
     fn covered(&self, releases: &[Release], now: Timestamp) -> Covered {
         let newest_raw = releases.iter().map(|release| release.raw).max();
+        let numbers: Vec<_> = releases
+            .iter()
+            .map(|release| (release.raw, release.published_at))
+            .collect();
         let facts = self.target_count.map(|target_count| SeasonFacts {
             offset: None,
             latest_aired: self.latest_aired,
             target_count,
             air_times: &self.air_times,
+            releases: &numbers,
             tolerance_hours: self.tolerance_hours,
             now,
         });

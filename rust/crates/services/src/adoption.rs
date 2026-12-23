@@ -282,6 +282,7 @@ fn fitting_offsets(ctx: &Context<'_>, state: &ShowState, claim: &Claim<'_>) -> B
                 latest_aired: state.newest_aired,
                 target_count: state.target_count,
                 air_times: &state.air_times,
+                releases: &[],
                 tolerance_hours: tolerance,
                 now: ctx.now,
             };

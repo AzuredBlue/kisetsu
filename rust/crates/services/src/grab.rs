@@ -356,6 +356,7 @@ pub fn resolve(
         && show.anilist_status.as_deref() == Some("FINISHED")
         && !names.iter().any(|name| release_season(name).is_some());
     let mut newest_raw = None;
+    let mut releases = Vec::new();
     let parsed: Vec<_> = items
         .iter()
         .map(|(item, _)| {
@@ -372,6 +373,16 @@ pub fn resolve(
             // Absolute numbering requires a title match that belongs to this show.
             if matched == DatedMatch::Title && !other_title && !parsed.raw_title.is_empty() {
                 newest_raw = newest_raw.max(parsed.episode.filter(|&raw| raw > 0));
+            }
+            if matched != DatedMatch::Rejected && !other_title {
+                let second = parsed.pair.map(|(_, second)| second);
+                releases.extend(
+                    parsed
+                        .episode
+                        .into_iter()
+                        .chain(second)
+                        .map(|raw| (raw, item.published_at)),
+                );
             }
             (parsed, matched, other_title)
         })
@@ -412,6 +423,7 @@ pub fn resolve(
             latest_aired: state.newest_aired,
             target_count: state.target_count,
             air_times: &state.air_times,
+            releases: &releases,
             tolerance_hours: tolerance,
             now: ctx.now,
         }

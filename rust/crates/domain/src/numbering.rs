@@ -7,10 +7,15 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::schedule::{PUBLISHED_BEFORE_AIR_SLACK, date_mapped_episode, is_dated};
+use crate::schedule::{
+    PUBLISHED_BEFORE_AIR_SLACK, date_mapped_episode, is_dated, published_before_air,
+};
 
 /// A season that ended this long ago cannot take a new item as its latest episode.
 pub const SEASON_ENDED_AFTER: SignedDuration = SignedDuration::from_hours(14 * 24);
+
+/// Episodes that aired this close together cannot be told apart by a release's date.
+const AIRED_TOGETHER: SignedDuration = SignedDuration::from_hours(12);
 
 /// A show's episode numbering as far as it is known.
 #[derive(Debug, Clone, Copy)]
@@ -20,6 +25,8 @@ pub struct SeasonFacts<'a> {
     pub target_count: i64,
     /// The stored air times by local number.
     pub air_times: &'a [(i64, Timestamp)],
+    /// The raw numbers and publish dates of the releases being mapped together.
+    pub releases: &'a [(i64, Option<Timestamp>)],
     pub tolerance_hours: i64,
     pub now: Timestamp,
 }
@@ -48,6 +55,41 @@ impl SeasonFacts<'_> {
             .iter()
             .find(|&&(known, _)| known == number)
             .map(|&(_, air_at)| air_at)
+    }
+
+    /// How many episodes before this one aired together with it.
+    fn aired_with(&self, last: i64) -> i64 {
+        let Some(aired) = self.air_time(last) else {
+            return 0;
+        };
+        let first = self
+            .air_times
+            .iter()
+            .filter(|&&(number, air_at)| {
+                number < last && air_at.duration_since(aired).abs() <= AIRED_TOGETHER
+            })
+            .map(|&(number, _)| number)
+            .min();
+        first.map_or(0, |first| last - first)
+    }
+
+    /// The number of the last episode's release when several episodes aired together: the end of
+    /// the unbroken run `raw` is in. None until the run has a number for each of the episodes.
+    fn drop_end(
+        &self,
+        raw: i64,
+        others: i64,
+        of_drop: impl Fn(Option<Timestamp>) -> bool,
+    ) -> Option<i64> {
+        let out = |number: i64| {
+            self.releases
+                .iter()
+                .any(|&(raw, published_at)| raw == number && of_drop(published_at))
+        };
+        let end = (raw..=raw.saturating_add(others))
+            .take_while(|&number| out(number))
+            .last()?;
+        (end.saturating_sub(others)..raw).all(out).then_some(end)
     }
 
     /// Maps a feed's raw episode number to the show's local one, or None when it is ambiguous.
@@ -92,14 +134,23 @@ impl SeasonFacts<'_> {
             return Mapped::new(Some(raw));
         }
 
-        if let Some(by_date) = date_mapped_episode(
-            self.air_times,
-            published,
-            self.target_count,
-            self.tolerance_hours,
-        ) {
+        let date_mapped = |published| {
+            date_mapped_episode(
+                self.air_times,
+                published,
+                self.target_count,
+                self.tolerance_hours,
+            )
+        };
+        if let Some(by_date) = date_mapped(published) {
+            let end = match self.aired_with(by_date) {
+                0 => Some(raw),
+                others => self.drop_end(raw, others, |published_at| {
+                    published_at.and_then(date_mapped) == Some(by_date)
+                }),
+            };
             return Mapped {
-                local: Some(by_date),
+                local: end.map(|end| by_date - (end - raw)),
                 by_date: true,
             };
         }
@@ -123,6 +174,13 @@ impl SeasonFacts<'_> {
             let Some(newest_raw) = newest_raw else {
                 return Mapped::new(Some(latest));
             };
+            let others = self.aired_with(latest);
+            let since_air = |published_at| {
+                !published_before_air(published_at, self.air_time(latest), self.tolerance_hours)
+            };
+            if others > 0 && self.drop_end(newest_raw, others, since_air).is_none() {
+                return Mapped::new(None);
+            }
             let local = newest_raw
                 .checked_sub(latest)
                 .and_then(|gap| raw.checked_sub(gap));
