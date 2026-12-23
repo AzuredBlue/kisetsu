@@ -450,7 +450,7 @@ pub fn unwind_unproven(
 
 /// Whether the show's saved files point to this one feed, the evidence a saved-files lock rests on.
 fn saved_files_prove(ctx: &Context<'_>, show: &Show, feed_id: i64) -> Result<bool> {
-    let names = library::saved_release_names(show, &ctx.settings);
+    let names = library::saved_release_names(ctx, show);
     if names.is_empty() {
         return Ok(false);
     }

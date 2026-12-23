@@ -346,7 +346,11 @@ fn join_shown(root: &str, name: &str) -> String {
 
 /// A folder in the download folder named after one of the show's titles, with the show's video
 /// files in it.
-pub fn existing_folder(ctx: &Context<'_>, entry: &ListEntry) -> Option<ExistingFolder> {
+pub fn existing_folder(
+    ctx: &Context<'_>,
+    entry: &ListEntry,
+    min_resolution: i64,
+) -> Option<ExistingFolder> {
     let root = library::base_root(&ctx.settings.base_dir);
     if root.is_empty() || !fs::metadata(&root).is_ok_and(|meta| meta.is_dir()) {
         return None;
@@ -355,7 +359,7 @@ pub fn existing_folder(ctx: &Context<'_>, entry: &ListEntry) -> Option<ExistingF
         .into_iter()
         .map(|title| sanitize_folder_name(title).to_lowercase())
         .collect();
-    let matcher = matcher_for(entry, ctx.settings.min_resolution);
+    let matcher = matcher_for(entry, min_resolution);
     let mut folders: Vec<String> = Vec::new();
     match fs::read_dir(&root) {
         Ok(entries) => {
@@ -785,7 +789,8 @@ pub fn preview(
     }
     // Stored only for this dry run: the releases are kept for real when the user adds the show.
     store_found(ctx, found)?;
-    let folder = existing_folder(ctx, entry);
+    let minimum = crate::profiles::selected(ctx, profile_id)?.minimum(ctx.settings.min_resolution);
+    let folder = existing_folder(ctx, entry, minimum);
     let mut show = draft(ctx, entry, folder.as_ref(), profile_id)?;
     let mut on_disk_feed: Option<Feed> = None;
     let mut note = None;
@@ -942,7 +947,8 @@ pub fn confirm(
             return Err(Refusal::ReleasesUnknown.into());
         }
     }
-    let folder = existing_folder(ctx, entry);
+    let minimum = crate::profiles::selected(ctx, profile_id)?.minimum(ctx.settings.min_resolution);
+    let folder = existing_folder(ctx, entry, minimum);
     let paused_all = shows::all_paused(ctx)?;
     let mut show = shows::show_from_entry(entry, paused_all);
     show.save_folder = save_folder(ctx, &show, folder.as_ref());
@@ -1235,7 +1241,7 @@ mod tests {
         ctx.settings.base_dir = format!("{root}/{{name}}");
         let entry = crate::fakes::anilist_show(1, "Grand Blue Season 3");
 
-        let found = existing_folder(&ctx, &entry).unwrap();
+        let found = existing_folder(&ctx, &entry, 1080).unwrap();
 
         assert_eq!(found.path, format!("{root}/Grand Blue Season 3"));
         assert_eq!(found.files.len(), 1);

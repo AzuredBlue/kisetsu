@@ -15,7 +15,7 @@ use kisetsu_clients::qbittorrent::Torrent;
 use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{ACTIVE_DOWNLOAD_STATES, DownloadState, Settings, Show};
 use kisetsu_db::storage::Column;
-use kisetsu_domain::matcher::{build_matcher, decide};
+use kisetsu_domain::matcher::decide;
 use kisetsu_domain::parsing::parse_release_title;
 use kisetsu_domain::patterns::resolve_save_path;
 use kisetsu_domain::schedule::PUBLISHED_BEFORE_AIR_SLACK;
@@ -23,7 +23,7 @@ use tracing::debug;
 
 use crate::context::Context;
 use crate::error::Result;
-use crate::{paths, tags};
+use crate::{grab, paths, tags};
 
 const VIDEO_EXTENSIONS: [&str; 3] = [".mkv", ".mp4", ".avi"];
 
@@ -51,7 +51,8 @@ pub fn save_path(settings: &Settings, show: &Show, language: &str) -> String {
 
 /// Names of the show's video files in its save folder, top level and one folder down, that are
 /// releases of the show.
-pub fn saved_release_names(show: &Show, settings: &Settings) -> Vec<String> {
+pub fn saved_release_names(ctx: &Context<'_>, show: &Show) -> Vec<String> {
+    let settings = &ctx.settings;
     let path = save_path(settings, show, &settings.title_language);
     if path.is_empty() || !fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();
@@ -67,11 +68,7 @@ pub fn saved_release_names(show: &Show, settings: &Settings) -> Vec<String> {
         }
     };
     names.sort();
-    let matcher = build_matcher(
-        &show.effective_aliases(),
-        show.learned_name.as_deref(),
-        settings.min_resolution,
-    );
+    let matcher = grab::show_matcher(ctx, show);
     names
         .into_iter()
         .filter(|name| is_video_file(name) && decide(&matcher, &parse_release_title(name), false).0)
@@ -215,11 +212,7 @@ pub fn show_torrent_preview(ctx: &mut Context<'_>, show: &Show) -> Result<Vec<Pr
             let first_air = first_air(ctx, show)?;
             let slack =
                 PUBLISHED_BEFORE_AIR_SLACK.max(SignedDuration::from_hours(ctx.tolerance_hours()));
-            let matcher = build_matcher(
-                &show.effective_aliases(),
-                show.learned_name.as_deref(),
-                settings.min_resolution,
-            );
+            let matcher = grab::show_matcher(ctx, show);
             for torrent in view.values() {
                 if listed.contains(&torrent.hash) || torrent.category != settings.default_category {
                     continue;

@@ -692,7 +692,7 @@ fn saved_file_candidates(ctx: &Context<'_>) -> Result<Vec<(Show, Vec<String>)>> 
     Ok(shows
         .into_iter()
         .filter_map(|show| {
-            let names = library::saved_release_names(&show, &ctx.settings);
+            let names = library::saved_release_names(ctx, &show);
             (!names.is_empty()).then_some((show, names))
         })
         .collect())
