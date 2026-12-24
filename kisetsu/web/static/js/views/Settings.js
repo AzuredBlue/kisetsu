@@ -2,16 +2,17 @@ import { html, useEffect, useMemo, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { go, onLeave } from '../router.js';
-import { autostart as autostartData, settings as settingsData, tray as trayData, update as updateData } from '../data.js';
+import { autostart as autostartData, settings as settingsData, status as statusResource, tray as trayData, update as updateData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
 import { exportBackup, restoreBackup } from '../components/Backup.js';
-import { SendTo } from '../components/SendTo.js';
+import { SERVICES, SendTo } from '../components/SendTo.js';
 import { Seg, SaveBar, SetRow, Swatches } from '../components/Controls.js';
+import { Icon } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
 import { confirmDialog, confirmDiscard, showModal } from '../components/Modal.js';
 import { episodeLabel, fileSize, localDateTime, plural } from '../format.js';
 import { toast } from '../components/Toast.js';
-import { FilenameChange, FilenameEditor, renameHistory, trackRestoration } from '../components/Filenames.js';
+import { FilenameChange, FilenameEditor, renameHistory, useFilenameSample, trackRestoration } from '../components/Filenames.js';
 import { useDraft } from '../components/useDraft.js';
 
 const NUMBER_FIELDS = ['default_seed_ratio', 'anilist_sync_minutes', 'feed_refresh_minutes', 'hunt_interval_minutes', 'early_air_tolerance_hours'];
@@ -147,9 +148,43 @@ function RenameProgress({ label, done, total }) {
   </span>`;
 }
 
-function backupHint({ backup_error: error, backup_last: last }) {
-  const state = error ? `The last try failed: ${error}` : last ? `Last one: ${localDateTime(last)}.` : '';
-  return `One a day, and the last 7 are kept. Use a folder on another disk to survive a disk failure. ${state}`;
+// A setting typed into a field at the end of its row, like the switches. A path takes the whole width on a phone.
+function FieldRow({ id, name, hint, size, edited, children }) {
+  return html`<div class=${`set-row field-end ${size}`}>
+    <div class="set-text">
+      <div><label class="set-name" for=${id}>${name}</label>${edited ? html`<span class="edited">Edited</span>` : null}</div>
+      ${hint ? html`<p class="field-hint">${hint}</p>` : null}
+    </div>
+    <div class="set-ctl">${children}</div>
+  </div>`;
+}
+
+// A form too big for a row: it says what is saved, and opens in place.
+function Fold({ name, value, bad = false, edited = false, children }) {
+  const [open, setOpen] = useState(false);
+  // The form is built the first time it opens and then kept, so closing can be animated too.
+  const [built, setBuilt] = useState(false);
+  if (open && !built) setBuilt(true);
+  // A problem opens its row, and its end leaves the row as it is.
+  useEffect(() => { if (bad) setOpen(true); }, [bad]);
+  return html`<div class="set-fold">
+    <h3><button type="button" class="fold-head" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>
+      <span class="set-name">${name}${edited ? html`<span class="edited">Edited</span>` : null}</span>
+      <span class=${`fold-value${bad ? ' bad' : ''}`}>${value}</span>
+      <${Icon} name="down" />
+    </button></h3>
+    ${open || built ? html`<div class="fold-clip" inert=${!open}><div><div class="fold-body">${children}</div></div></div>` : null}
+  </div>`;
+}
+
+// What is running, and how an update of it goes.
+function Version({ state }) {
+  const commit = state.commit ? `, commit ${state.commit.slice(0, 7)}` : '';
+  let note = null;
+  if (state.updating) note = 'Building the latest commits. This can take a few minutes.';
+  else if (state.error) note = state.error;
+  else if (state.latest) note = html`${state.blocked ? `${state.blocked} ` : ''}<a href=${state.page} target="_blank" rel="noopener noreferrer">What's new in ${state.latest}</a>`;
+  return html`<p class="set-version"><span class="tabular">Kisetsu ${state.version}${commit}</span>${note ? html`<span class=${state.error && !state.updating ? 'test-bad' : ''}>${note}</span>` : null}</p>`;
 }
 
 export function Settings() {
@@ -157,6 +192,7 @@ export function Settings() {
   const { data: trayState, reload: reloadTray } = useResource(trayData);
   const { data: autostartState, reload: reloadAutostart } = useResource(autostartData);
   const { data: updateState } = useResource(updateData);
+  const { data: statusData } = useResource(statusResource);
   const [updating, setUpdating] = useState(false);
   const theme = useTheme();
   const initial = useMemo(() => (data ? initialForm(data) : {}), [data]);
@@ -166,6 +202,8 @@ export function Settings() {
   const [test, setTest] = useState({ state: '', text: '', login: '' });
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const sampleName = data?.title_language === 'romaji' ? 'Ao no Hako Season 2' : 'Blue Box Season 2';
+  const example = useFilenameSample(data?.rename_template, sampleName);
   useEffect(() => onLeave(async (target) => {
     if (form.dirty && target !== 'settings' && !(await confirmDiscard())) return false;
     return go(target);
@@ -319,101 +357,104 @@ export function Settings() {
   };
 
   const accent = currentAccent();
+  const changed = form.changed();
+  const edited = (...keys) => keys.some(key => key in changed);
+  const host = data.qbit_host.replace(/^https?:\/\//, '');
+  const unreachable = !!statusData?.qbit_error;
+  const pushFailed = !!data.push_last?.error;
+  const pushTo = data.push_service === 'off' ? 'Off' : SERVICES.find(([key]) => key === data.push_service)[1];
+  const building = updating || !!updateState?.updating;
+  const canUpdate = !!(updateState?.commit || updateState?.latest);
+  const number = (id, name, hint, key, min, max) => html`<${FieldRow} id=${id} name=${name} hint=${hint} size="num" edited=${edited(key)}><input id=${id} type="number" min=${min} max=${max} class="field num" ...${bind(key)} /><//>`;
   return html`<div class="page wide settings">
+    ${canUpdate ? html`<div class="set-top">
+      <${Version} state=${updateState} />
+      ${updateState.commit ? html`<button type="button" class="btn sm" onClick=${updateFromGit} disabled=${building}>${building ? 'Updating…' : 'Update from git'}</button>`
+        : updateState.blocked ? html`<a class="btn sm primary" href=${updateState.page} target="_blank" rel="noopener noreferrer">Download ${updateState.latest}</a>`
+        : html`<button type="button" class="btn sm primary" onClick=${runUpdate} disabled=${updating}>${updating ? 'Updating…' : `Update to ${updateState.latest}`}</button>`}
+    </div>` : null}
+
     <div class="settings-cols">
       <div class="settings-col">
-        <section class="sec-downloads">
+        <section>
           <h2 class="section-title section-gap">Downloads</h2>
-          <div class="card card-divided form-grid">
-            <${SetRow} name="Save to" htmlFor="set-base-dir" hint="{name} becomes the show name. Blank uses qBittorrent's default." size="wide"><input id="set-base-dir" class="field mono" placeholder="~/Anime/{name}" title="A folder as qBittorrent sees it (with Docker, the path inside the container)" ...${bind('base_dir')} /><//>
-            <${SetRow} name="Category" htmlFor="set-category" size="mid"><input id="set-category" class="field" placeholder="(none)" ...${bind('default_category')} /><//>
-            <${SetRow} name="Seed ratio" htmlFor="set-ratio" hint="Stop seeding at this ratio. Shows can set their own." size="num"><input id="set-ratio" type="number" step="0.1" min="0" class="field num" ...${bind('default_seed_ratio')} /><//>
+          <div class="card card-divided">
+            <${SetRow} name="Preferred quality" hint="Or the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
+            <${SetRow} name="Quality upgrades" hint="Replace unwatched episodes when the feed gets a better one."><${Seg} label="Quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
             <${SetRow} name="Delete watched" hint="Delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
-            <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
-            <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution."><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
+            <${FieldRow} id="set-ratio" name="Seed ratio" hint="Stop seeding at this ratio. Shows can set their own." size="num" edited=${edited('default_seed_ratio')}><input id="set-ratio" type="number" step="0.1" min="0" class="field num" ...${bind('default_seed_ratio')} /><//>
+            <${FieldRow} id="set-category" name="Category" hint="In qBittorrent." size="mid" edited=${edited('default_category')}><input id="set-category" class="field" placeholder="None" ...${bind('default_category')} /><//>
           </div>
         </section>
-        <section class="sec-downloads">
-          <h2 class="section-title section-gap">Filenames</h2>
-          <div class="card card-divided form-grid">
-            <${SetRow} name="Rename files" hint=${renaming?.total ? html`<${RenameProgress} ...${renaming} />` : renaming || "Review existing series before turning this on. Turning it off restores original names for managed torrents."}><${Seg} label="Rename files" value=${data.rename_files} onChange=${setRenamingEnabled} options=${[[true, 'On'], [false, 'Off']]} /><//>
-            <${SetRow} name="Filename format" htmlFor="set-rename" size="wide" hint="The example updates as you type. Shows can override this format."><${FilenameEditor} id="set-rename" name=${data.title_language === 'romaji' ? 'Ao no Hako Season 2' : 'Blue Box Season 2'} value=${form.value('rename_template')} onChange=${v => form.set('rename_template',v)} /><//>
-            <${SetRow} name="Rename history" hint="Review results or restore individual downloads."><button type="button" class="btn sm" disabled=${!!renaming} onClick=${() => renameHistory(setRenaming)}>History and undo</button><//>
-          </div>
-        </section>
-        <section class="sec-backup">
-          <h2 class="section-title section-gap">Backup</h2>
-          <div class="card card-divided form-grid">
-            <${SetRow} name="Automatic backups" htmlFor="set-backup-dir" size="wide" hint=${backupHint(data)}><input id="set-backup-dir" class="field mono" placeholder="Next to the database" ...${bind('backup_dir')} /><//>
-            <${SetRow} name="Export" hint="Settings, shows, feeds and history."><button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export backup'}</button><//>
-            <${SetRow} name="Restore" hint="Replaces your settings, shows, feeds and history after a preview."><button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Choose file…'}</button><//>
-          </div>
-        </section>
-        ${updateState ? html`<section class="sec-version">
-          <h2 class="section-title section-gap">Kisetsu <span class="version-tag muted tabular">v${updateState.version}</span></h2>
-          ${updateState.latest ? html`<div class="card card-divided form-grid">
-            <${SetRow} name=${`Version ${updateState.latest} is available`} hint=${updateState.blocked || html`<a href=${updateState.page} target="_blank" rel="noopener noreferrer">What's new</a>`}>
-              ${updateState.blocked ? html`<a class="btn sm" href=${updateState.page} target="_blank" rel="noopener noreferrer">Download</a>` : html`<button type="button" class="btn sm primary" onClick=${runUpdate} disabled=${updating}>${updating ? 'Updating…' : 'Update'}</button>`}
-            <//>
-          </div>` : null}
-          ${updateState.commit ? html`<div class="card card-divided form-grid">
-            <${SetRow} name="Update from git" hint=${updateState.updating ? 'Building the latest commits. This can take a few minutes.' : updateState.error || `Gets the latest commits, builds them and restarts. Now on ${updateState.commit.slice(0, 7)}.`}>
-              <button type="button" class="btn sm" onClick=${updateFromGit} disabled=${updating || updateState.updating}>${updating || updateState.updating ? 'Updating…' : 'Update'}</button>
-            <//>
-          </div>` : null}
-        </section>` : null}
-      </div>
-      <div class="settings-col">
-        <section class="sec-connections">
+        <section>
           <h2 class="section-title section-gap">Connections</h2>
-          <div class="card card-divided form-grid">
-            <${SetRow} name="qBittorrent" size="wide">
+          <div class="card card-divided">
+            <${Fold} name="qBittorrent" value=${unreachable ? `Unreachable at ${host}` : host} bad=${unreachable} edited=${edited('qbit_host', 'qbit_username', 'qbit_password')}>
               <div class="set-stack">
                 <div><label class="field-label" for="set-qbit-host">Address</label><input id="set-qbit-host" class="field" placeholder="http://localhost:8080" ...${bind('qbit_host')} /></div>
                 <div class="set-pair">
                   <div><label class="field-label" for="set-qbit-user">Username</label><input id="set-qbit-user" class="field" placeholder=" " ...${bind('qbit_username')} /></div>
-                  <div><label class="field-label" for="set-qbit-pass">Password</label><input id="set-qbit-pass" class="field" placeholder=" " type="password" autocomplete="new-password" ...${bind('qbit_password')} /></div>
+                  <div><label class="field-label" for="set-qbit-pass">Password</label><input id="set-qbit-pass" class="field" placeholder=${data.qbit_password_set ? 'Saved' : ' '} type="password" autocomplete="new-password" ...${bind('qbit_password')} /></div>
                 </div>
-                <p class="field-hint">Leave the password blank to keep the saved one.</p>
-                <div class="row"><button type="button" class="btn sm" onClick=${testConnection}>Test connection</button>${test.login === login ? html`<span class=${`test-${test.state}`}>${test.text}</span>` : null}</div>
+                <div class="row wrap"><button type="button" class="btn sm" onClick=${testConnection}>Test connection</button>${test.login === login ? html`<span class=${`test-${test.state}`}>${test.text}</span>` : null}</div>
               </div>
             <//>
-            <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Follows your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" placeholder=" " ...${bind('anilist_username')} /><//>
+            <${FieldRow} id="set-anilist" name="AniList username" hint="Follows your Watching and Planning lists." size="mid" edited=${edited('anilist_username')}><input id="set-anilist" class="field" placeholder="None" ...${bind('anilist_username')} /><//>
           </div>
         </section>
-        <section class="sec-notifications">
+        <section>
           <h2 class="section-title section-gap">Notifications</h2>
-          <div class="card card-divided form-grid">
-            <${SetRow} name="Desktop" hint="On the computer Kisetsu runs on: finished downloads, and episodes, feeds or backups with a problem."><${Seg} label="Desktop notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
-            <${SendTo} form=${form} data=${data} />
+          <div class="card card-divided">
+            <${SetRow} name="Desktop" hint="For finished downloads and problems."><${Seg} label="Desktop notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${Fold} name="Phone" value=${pushFailed ? `${pushTo}, last one not sent` : pushTo} bad=${pushFailed} edited=${edited('push_service', 'push_address', 'push_token', 'push_chat')}><${SendTo} form=${form} data=${data} /><//>
           </div>
         </section>
-        <section class="sec-appearance">
+      </div>
+      <div class="settings-col">
+        <section>
+          <h2 class="section-title section-gap">Files</h2>
+          <div class="card card-divided">
+            <${FieldRow} id="set-base-dir" name="Save to" hint="{name} is the show's name." size="path" edited=${edited('base_dir')}><input id="set-base-dir" class="field mono" placeholder="qBittorrent's default" title="A folder as qBittorrent sees it (with Docker, the path inside the container)" ...${bind('base_dir')} /><//>
+            <${SetRow} name="Rename files" hint=${renaming?.total ? html`<${RenameProgress} ...${renaming} />` : renaming || 'Turning it off restores the original names.'}><${Seg} label="Rename files" value=${data.rename_files} onChange=${setRenamingEnabled} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${Fold} name="Filename format" value=${example} edited=${edited('rename_template')}>
+              <div><label class="sr-only" for="set-rename">Filename format</label><${FilenameEditor} id="set-rename" name=${sampleName} value=${form.value('rename_template')} onChange=${v => form.set('rename_template',v)} /></div>
+              <p class="field-hint">Shows can override this format.</p>
+            <//>
+            <${SetRow} name="Rename history" hint="Undo renames, one by one or all."><button type="button" class="btn sm" disabled=${!!renaming} onClick=${() => renameHistory(setRenaming)}>Open</button><//>
+          </div>
+        </section>
+        <section>
           <h2 class="section-title section-gap">Appearance</h2>
-          <div class="card card-divided form-grid">
+          <div class="card card-divided">
             <${SetRow} name="Theme"><${Seg} label="Theme" value=${themeMode()} onChange=${setThemeMode} options=${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]} /><//>
             <${SetRow} name="Anime names"><${Seg} label="Anime names" value=${data.title_language} onChange=${setLanguage} options=${[['english', 'English'], ['romaji', 'Romaji']]} /><//>
             <${SetRow} name="Colour"><${Swatches} value=${accent.color} onPick=${(color) => setAccent(color.toLowerCase(), accent.tint)} onPreview=${(color) => applyUserAccent(color.toLowerCase(), accent.tint, { persist: false })} /><//>
             <${SetRow} name="Colour tint"><${Seg} label="Colour tint" value=${accent.tint} onChange=${(tint) => setAccent(accent.color, tint)} options=${[['off', 'Off'], ['subtle', 'Subtle'], ['full', 'Full']]} /><//>
-            ${trayState ? html`<${SetRow} name="Tray icon"><div inert=${!trayState.available} style=${trayState.available ? undefined : 'opacity:.55'}><${Seg} label="Tray icon" value=${trayState.visible} onChange=${setTray} options=${[[true, 'On'], [false, 'Off']]} /></div><//>` : null}
-            ${autostartState && autostartState.available ? html`<${SetRow} name="Start with Windows" hint="Adds Kisetsu, with the options it was started with, to the Startup apps in Task Manager."><${Seg} label="Start with Windows" value=${autostartState.enabled} onChange=${setAutostart} options=${[[true, 'On'], [false, 'Off']]} /><//>` : null}
+            ${trayState?.available ? html`<${SetRow} name="Tray icon"><${Seg} label="Tray icon" value=${trayState.visible} onChange=${setTray} options=${[[true, 'On'], [false, 'Off']]} /><//>` : null}
+            ${autostartState?.available ? html`<${SetRow} name="Start with Windows" hint="Adds Kisetsu, with the options it was started with, to the Startup apps in Task Manager."><${Seg} label="Start with Windows" value=${autostartState.enabled} onChange=${setAutostart} options=${[[true, 'On'], [false, 'Off']]} /><//>` : null}
+          </div>
+        </section>
+        <section>
+          <h2 class="section-title section-gap">Backups</h2>
+          <div class="card card-divided">
+            <${FieldRow} id="set-backup-dir" name="Daily backup" hint=${data.backup_error ? html`<span class="test-bad">The last one failed: ${data.backup_error}</span>` : data.backup_last ? `Last one ${localDateTime(data.backup_last)}. Keeps 7.` : 'Keeps the last 7.'} size="path" edited=${edited('backup_dir')}><input id="set-backup-dir" class="field mono" placeholder="Next to the database" title="A folder on another disk survives a disk failure" ...${bind('backup_dir')} /><//>
+            <${SetRow} name="Backup file" hint="Settings, shows, feeds and history."><div class="row">
+              <button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Restore…'}</button>
+              <button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export'}</button>
+            </div><//>
           </div>
         </section>
       </div>
+      <div class="card card-divided settings-more">
+        <${Fold} name="Advanced" value=${canUpdate || !updateState ? '' : `Kisetsu ${updateState.version}`} edited=${edited('anilist_sync_minutes', 'feed_refresh_minutes', 'hunt_interval_minutes', 'early_air_tolerance_hours')}>
+          ${number('set-sync', 'AniList sync (min)', 'How often your AniList list is read.', 'anilist_sync_minutes', 1, 10080)}
+          ${number('set-feeds', 'Feed check (min)', 'Routine checks for missing episodes slow to hourly after a day. A shared Nyaa, Torznab, Tokyo Toshokan or Anime Tosho feed also checks hourly between airings.', 'feed_refresh_minutes', 5, 240)}
+          ${number('set-hunt', 'Check after airing (min)', 'How often to hunt for a missing release during the first day after airing.', 'hunt_interval_minutes', 2, 60)}
+          ${number('set-early', 'Look early for new shows (h)', "For a show's first episodes only: start looking this long before AniList's air time. 0 waits for the stated time.", 'early_air_tolerance_hours', 0, 168)}
+          <div class="danger-zone"><${SetRow} name="Clear all shows" hint="Removes every show and the history. Downloads are kept."><button type="button" class="btn danger sm" onClick=${clearAll}>Clear all</button><//></div>
+        <//>
+      </div>
     </div>
-
-    <details class="adv">
-      <summary class="section-title">Advanced</summary>
-      <div class="card card-divided form-grid">
-        <${SetRow} name="AniList sync (min)" htmlFor="set-sync" hint="How often your AniList list is read." size="num"><input id="set-sync" type="number" min="1" max="10080" class="field num" ...${bind('anilist_sync_minutes')} /><//>
-        <${SetRow} name="Feed check (min)" htmlFor="set-feeds" hint="Routine checks for missing episodes slow to hourly after a day. A shared Nyaa, Torznab, Tokyo Toshokan or Anime Tosho feed also checks hourly between airings." size="num"><input id="set-feeds" type="number" min="5" max="240" class="field num" ...${bind('feed_refresh_minutes')} /><//>
-        <${SetRow} name="Check after airing (min)" htmlFor="set-hunt" hint="How often to hunt for a missing release during the first day after airing." size="num"><input id="set-hunt" type="number" min="2" max="60" class="field num" ...${bind('hunt_interval_minutes')} /><//>
-        <${SetRow} name="Look early for new shows (h)" htmlFor="set-early" hint="For a show's first episodes only: start looking this long before AniList's air time. 0 waits for the stated time." size="num"><input id="set-early" type="number" min="0" max="168" class="field num" ...${bind('early_air_tolerance_hours')} /><//>
-      </div>
-      <div class="card form-grid danger-zone">
-        <${SetRow} name="Clear all shows" hint="Removes every show and the history. Downloads are kept."><button type="button" class="btn danger sm" onClick=${clearAll}>Clear all</button><//>
-      </div>
-    </details>
 
     <${SaveBar} open=${form.dirty} saving=${saving} onDiscard=${form.reset} onSave=${save} />
   </div>`;

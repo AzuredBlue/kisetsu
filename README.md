@@ -122,7 +122,7 @@ The format needs `{episode}` or `{source}`. The rest is optional.
 
 ## Notifications on your phone
 
-In **Settings**, under **Notifications**, choose a service in **Send to** and press **Send test**:
+In **Settings**, under **Notifications**, open **Phone**, choose a service in **Send to** and press **Send test**:
 
 - **ntfy**: install the [ntfy](https://ntfy.sh) app and subscribe to a topic with a name nobody can guess, as anyone who knows it can read it. Enter its address, such as `https://ntfy.sh/my-secret-topic`.
 - **Telegram**: create a bot with [@BotFather](https://t.me/BotFather) and enter its token. Send your bot any message, then press **Find my chat**.
@@ -133,9 +133,9 @@ These addresses and tokens are not in backups.
 
 ## Updating
 
-Kisetsu looks for a new version once a day. When there is one, an **Update** button appears in **Settings**. If it can't update itself, for example because it can't write to its own folder, close it and replace the file with the new one.
+Kisetsu looks for a new version once a day. When there is one, an **Update** button appears at the top of **Settings**. If it can't update itself, for example because it can't write to its own folder, close it and replace the file with the new one.
 
-If you built it from a git clone, press **Update** under **Update from git** in **Settings**. It pulls the latest commits of your branch, builds them and restarts. Or do it yourself:
+If you built it from a git clone, press **Update from git** in **Settings**. It pulls the latest commits of your branch, builds them and restarts. Or do it yourself:
 
 ```bash
 git pull

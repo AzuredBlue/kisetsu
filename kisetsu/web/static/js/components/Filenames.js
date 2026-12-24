@@ -10,21 +10,34 @@ const formats = {
   Anime: '[{group}] {name} {season} - {episode} [{resolution}]',
 };
 
-export function FilenameEditor({ id, value, onChange, fallback = '', name = '', season = '', offset = '' }) {
-  const pattern = value || fallback;
-  const [sample, setSample] = useState('');
+// The examples already made, so an editor that opens has its own at once.
+const samples = new Map();
+
+// An example name in the format, or what is wrong with the format.
+export function useFilenameSample(pattern, name = '', season = '', offset = '') {
+  const key = JSON.stringify([pattern, name, season, offset]);
+  const [sample, setSample] = useState(() => samples.get(key) || '');
   useEffect(() => {
+    if (!pattern) return undefined;
+    if (samples.has(key)) { setSample(samples.get(key)); return undefined; }
     let current = true;
     const timer = setTimeout(async () => {
       try {
         const result = await apiFetch('/api/settings/filename-sample', {
           method: 'POST', quiet: true, json: { pattern, name, season, offset },
         });
+        samples.set(key, result.sample);
         if (current) setSample(result.sample);
       } catch (e) { if (current) setSample(e.message); }
     }, 140);
     return () => { current = false; clearTimeout(timer); };
-  }, [pattern, name, season, offset]);
+  }, [key]);
+  return sample;
+}
+
+export function FilenameEditor({ id, value, onChange, fallback = '', name = '', season = '', offset = '' }) {
+  const pattern = value || fallback;
+  const sample = useFilenameSample(pattern, name, season, offset);
   const number = pattern.includes('{source') && !pattern.includes('{episode') ? 'source' : 'episode';
   const padded = size => onChange(pattern.replace(/\{(episode|source)(?::0?[123])?\}/g, (match, key) => key === number ? size : match));
   return html`<div class="filename-editor">

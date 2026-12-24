@@ -171,7 +171,6 @@ input[type="radio"] { border-radius: 50%; &::after { width: .625rem; height: .62
   .set-row.field-row.mid > div { width: min(100%, 18rem); }
   /* A number is short, so its hint sits beside it. */
   .set-row.field-row.num { flex-direction: row; align-items: center; gap: 1rem; & > div { flex: none; width: 10.5rem; } & > .field-hint { flex: 1; padding: 0; } }
-  .adv .set-row.field-row.num > div { width: 17rem; }
 }
 
 /* What folds away. */
