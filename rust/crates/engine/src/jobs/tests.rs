@@ -2245,3 +2245,40 @@ fn a_completed_show_reopened_while_all_are_paused_waits_with_them() {
     env.engine.call(shows::resume_all).unwrap();
     assert!(!env.show(1).paused);
 }
+
+#[test]
+fn a_resumed_show_is_searched_for_what_left_the_feeds_while_it_was_paused() {
+    use kisetsu_db::schema::PausedBy;
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    let first = airing(&env, 3);
+    env.add_feed("Nyaa", NYAA);
+    full_sync(&env);
+    env.jobs.sync_anilist(false).unwrap();
+    env.jobs.ready.store(true, Ordering::Release);
+    // Nothing is out yet, so the same search is not due again for a while.
+    env.feeds().searchable.insert(NYAA.to_owned(), Vec::new());
+    env.jobs.backfill().unwrap();
+    let mut show = env.show(1);
+    env.engine
+        .call(move |ctx| shows::pause(ctx, &mut show, PausedBy::User))
+        .unwrap();
+    env.advance(SignedDuration::from_hours(5));
+    let lost = article(&title(2), Some(at(first, DAY * 7)), None, None, None);
+    env.feeds().searchable.insert(NYAA.to_owned(), vec![lost]);
+
+    let mut show = env.show(1);
+    let id = show.id.unwrap();
+    env.engine
+        .call(move |ctx| shows::resume(ctx, &mut show))
+        .unwrap();
+    env.forget_pokes();
+    env.jobs.catch_up(&[id]);
+    for name in ["grab", "refresh_feeds", "backfill"] {
+        assert_eq!(env.due_in(name), Some(Duration::ZERO), "{name}");
+    }
+    env.jobs.backfill().unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&2], "DOWNLOADING");
+}

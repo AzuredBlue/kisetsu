@@ -58,8 +58,8 @@ pub(super) fn pause_all(call: &mut Call<'_, '_>) -> ApiResult {
 
 pub(super) fn resume_all(call: &mut Call<'_, '_>) -> ApiResult {
     let resumed = call.runtime().engine.call(shows::resume_all)?;
-    poke(call, "grab");
-    ok(&json!({"resumed": resumed}))
+    call.runtime().jobs.catch_up(&resumed);
+    ok(&json!({"resumed": resumed.len()}))
 }
 
 pub(super) fn auto_discover_all(call: &mut Call<'_, '_>) -> ApiResult {
@@ -218,7 +218,7 @@ pub(super) fn resume(call: &mut Call<'_, '_>) -> ApiResult {
         let mut show = show_or_404(ctx, id)?;
         shows::resume(ctx, &mut show)
     })?;
-    poke(call, "grab");
+    call.runtime().jobs.catch_up(&[id]);
     ok(&json!({"status": "resumed"}))
 }
 

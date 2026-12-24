@@ -768,19 +768,20 @@ pub fn pause_all(ctx: &mut Context<'_>) -> Result<usize> {
     Ok(count)
 }
 
-/// Resumes only the shows `pause_all` paused; shows the user paused by hand stay paused.
-pub fn resume_all(ctx: &mut Context<'_>) -> Result<usize> {
+/// Resumes only the shows `pause_all` paused; shows the user paused by hand stay paused. Returns
+/// the ids of the resumed ones.
+pub fn resume_all(ctx: &mut Context<'_>) -> Result<Vec<i64>> {
     let shows = Show::select(
         ctx.conn,
         "WHERE paused_by = ? ORDER BY id",
         [PausedBy::All.name()],
     )?;
-    let count = shows.len();
+    let ids = shows.iter().filter_map(|show| show.id).collect();
     for mut show in shows {
         resume(ctx, &mut show)?;
     }
     set_state(ctx.conn, ALL_PAUSED_KEY, "0")?;
-    Ok(count)
+    Ok(ids)
 }
 
 /// Returns every hand-pinned show to automatic discovery; shows with a proven feed keep it.

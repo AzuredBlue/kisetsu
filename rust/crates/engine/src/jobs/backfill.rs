@@ -57,6 +57,13 @@ impl Jobs {
         self.poke_now(&["backfill"]);
     }
 
+    /// Catches up shows that were just resumed: takes what is stored, reads the feeds, and
+    /// searches for what left them meanwhile.
+    pub fn catch_up(&self, show_ids: &[i64]) {
+        self.poke_now(&["grab", "refresh_feeds"]);
+        self.request_backfill(Some(show_ids));
+    }
+
     /// Searches the feeds' sites for episodes no stored item supplies.
     pub(super) fn backfill(&self) -> JobResult {
         if !self.online(false) {
