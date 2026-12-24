@@ -1632,6 +1632,23 @@ fn a_service_is_sent_the_same_with_the_desktop_off() {
             push::set_target(ctx.conn, change.apply(None)?.as_ref())
         })
         .unwrap();
+    {
+        let mut qbit = env.qbit();
+        let torrent = qbit.truth.get_mut(&hash).unwrap();
+        torrent.state = "stalledDL".to_owned();
+        torrent.last_activity = Some(START);
+    }
+    for _ in 0..2 {
+        env.advance(SignedDuration::from_hours(8));
+        env.jobs.settle().unwrap();
+    }
+    assert_eq!(
+        env.notices.take_pushed(),
+        [(
+            "Sousou no Frieren - Episode 1".to_owned(),
+            "Download stalled. Nothing received for hours.".to_owned()
+        )]
+    );
     env.qbit().finish(&hash);
     env.jobs.settle().unwrap();
     assert!(notified(&env).is_empty());
