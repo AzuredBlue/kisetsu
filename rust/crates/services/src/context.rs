@@ -110,6 +110,10 @@ pub struct Caches {
     pub misplaced: HashSet<i64>,
     /// Batch torrents whose finish the desktop notification already told of.
     pub announced_batches: HashSet<String>,
+    /// The releases whose failure was announced in this settle pass, by title.
+    pub announced_failures: HashSet<String>,
+    /// By info hash: since when settle passes have found the torrent stalled.
+    pub stalled_since: HashMap<String, Timestamp>,
     /// By show: the last search of its missing episodes.
     pub searched: HashMap<i64, SearchRecord>,
     /// By feed: the oldest release date its last successful read listed, and when that read was.

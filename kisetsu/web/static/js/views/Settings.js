@@ -324,7 +324,7 @@ export function Settings() {
             <${SetRow} name="Delete watched" hint="Delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
             <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
             <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution."><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
-            <${SetRow} name="Notifications"><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${SetRow} name="Notifications" hint="On this computer's desktop: finished downloads, and episodes or feeds with a problem."><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
           </div>
         </section>
         <section class="sec-downloads">

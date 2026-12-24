@@ -15,7 +15,7 @@ use kisetsu_clients::qbittorrent::{
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
 use kisetsu_db::schema::{Episode, Settings, Show};
 use kisetsu_db::storage::StoredEnum;
-use kisetsu_services::context::{AniListSource, FeedSource, SETUP_KEY, set_state};
+use kisetsu_services::context::{AniListSource, FeedSource, Notify, SETUP_KEY, set_state};
 use kisetsu_services::fakes::{FakeAniList, FakeClock, FakeFeeds, FakeQbit};
 use kisetsu_services::feeds;
 
@@ -350,6 +350,23 @@ impl Remote for FakeRemote {
     }
 }
 
+/// The desktop notifications sent, as title and body.
+#[derive(Default)]
+pub struct FakeNotices(Mutex<Vec<(String, String)>>);
+
+impl FakeNotices {
+    /// Those sent since the last call.
+    pub fn take(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut locked(&self.0))
+    }
+}
+
+impl Notify for FakeNotices {
+    fn notify(&self, title: &str, body: &str, _cover_url: Option<&str>) {
+        locked(&self.0).push((title.to_owned(), body.to_owned()));
+    }
+}
+
 /// A real engine on a database file, with the fakes behind every edge, and the jobs on a
 /// scheduler that is never started: the tests run the jobs themselves and look at what they asked
 /// the scheduler for.
@@ -361,6 +378,7 @@ pub struct Env {
     pub ticks: Arc<ManualMonotonic>,
     pub scheduler: Scheduler,
     pub jobs: Arc<Jobs>,
+    pub notices: Arc<FakeNotices>,
     _folder: tempfile::TempDir,
 }
 
@@ -374,6 +392,8 @@ impl Env {
         let mut parts = Parts::new(Box::new(move |_| Box::new(SharedQbit::new(&shared))));
         parts.clock = Arc::new(clock.clone());
         parts.bus = ChangeBus::new(Duration::ZERO);
+        let notices = Arc::new(FakeNotices::default());
+        parts.notifier = Some(notices.clone());
         let engine = Arc::new(Engine::start(&folder.path().join("kisetsu.db"), parts).unwrap());
         let remote = Arc::new(FakeRemote::new(clock.clone()));
         let ticks = Arc::new(ManualMonotonic::default());
@@ -388,6 +408,7 @@ impl Env {
             ticks,
             scheduler,
             jobs,
+            notices,
             _folder: folder,
         };
         env.change_settings(|settings| {

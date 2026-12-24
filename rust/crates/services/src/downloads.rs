@@ -27,6 +27,7 @@ use crate::error::{Error, Result};
 use crate::events::{self, Subject};
 use crate::feeds::{self, Evidence};
 use crate::library::{self, same_dir};
+use crate::notices;
 use crate::older_files;
 use crate::profiles::Listing;
 use crate::tags;
@@ -976,6 +977,11 @@ fn fail(
             title: &dl.title,
         },
     )?;
+    // A torrent the user keeps removing is no news to them, and a failed replacement leaves the
+    // episode with the release it had.
+    if episode.status == EpisodeStatus::Failed && end_reason != Some(EndReason::Removed) {
+        notices::failed(ctx, dl, episode)?;
+    }
     Ok(())
 }
 
@@ -1285,6 +1291,7 @@ fn tracked_ids(ctx: &mut Context<'_>) -> Result<(Vec<i64>, usize)> {
 /// looked at what exists.
 pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
     let mut result = Settled::default();
+    ctx.caches.announced_failures.clear();
     ctx.qbit()?.sync(false)?;
     let listed = ctx.qbit()?.torrents().len();
     if ctx.caches.listed != Some(listed) {
@@ -1375,6 +1382,7 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
             stalled.insert(*id);
         }
     }
+    notices::stalled(ctx, &stalled)?;
     if stalled != ctx.caches.stalled {
         for id in stalled.symmetric_difference(&ctx.caches.stalled) {
             let shows = ctx
@@ -1523,10 +1531,14 @@ fn advance(
         Progress::Errored => {
             let error = format!("qBittorrent torrent state: {}", torrent.state);
             if dl.state != DownloadState::Failed || dl.last_error.as_deref() != Some(&error) {
+                let news = dl.state != DownloadState::Failed;
                 dl.state = DownloadState::Failed;
                 dl.last_error = Some(error);
                 save(ctx, dl)?;
                 recompute_episode(ctx, episode)?;
+                if news {
+                    notices::failed(ctx, dl, episode)?;
+                }
             }
         }
         Progress::Revived => {

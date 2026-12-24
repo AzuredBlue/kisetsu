@@ -35,6 +35,7 @@ use crate::facts::facts_for;
 use crate::feeds::{self, Carrier};
 use crate::ingest::{self, followed_shows};
 use crate::library;
+use crate::notices;
 use crate::profiles::{self, Profile};
 use crate::shows;
 use crate::watched;
@@ -1449,6 +1450,7 @@ fn mark_missed(
     if numbers.is_empty() || backfill::search_pending(ctx, show.id.unwrap_or_default(), &numbers)? {
         return Ok(0);
     }
+    let mut missed = Vec::new();
     for number in &numbers {
         let Some(mut episode) = Episode::find(
             ctx.conn,
@@ -1470,7 +1472,9 @@ fn mark_missed(
                 ..Subject::default()
             },
         )?;
+        missed.push(episode);
     }
+    notices::missed(ctx, show, &missed);
     ctx.emit(&[&format!("show:{}", show.id.unwrap_or_default())]);
     Ok(numbers.len())
 }

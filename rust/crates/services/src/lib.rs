@@ -24,6 +24,7 @@ pub mod ingest;
 pub mod legacy;
 pub mod library;
 pub mod manual;
+pub mod notices;
 pub mod older_files;
 pub mod paths;
 pub mod profiles;

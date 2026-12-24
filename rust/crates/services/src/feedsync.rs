@@ -14,6 +14,7 @@ use crate::error::Result;
 use crate::facts::facts_for;
 use crate::feeds::feed_id;
 use crate::ingest;
+use crate::notices;
 
 /// A feed no show needs is still read this often, for v2s, batches and releases ahead of their
 /// air time (only the feeds of locked and pinned shows while every followed show has one: see
@@ -322,6 +323,7 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
                 feed.failing_since = feed.failing_since.or(Some(ctx.now));
                 outcome.failed.insert(*id, failure.message.clone());
                 feed.update(ctx.conn)?;
+                notices::feed_failing(ctx, &feed)?;
                 ctx.emit(&["feeds"]);
                 continue;
             }

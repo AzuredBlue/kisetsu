@@ -20,6 +20,7 @@ It's a small program written in Rust that runs in the background on Windows or L
 - Swaps a release for its v2 when one comes out.
 - Renames the files, if you want.
 - Shows a calendar of what airs when.
+- Notifies you on the desktop when an episode is downloaded, or when something goes wrong.
 - Backs up your settings, shows, feeds and history to one file, so you can move to another PC.
 
 ## Installation

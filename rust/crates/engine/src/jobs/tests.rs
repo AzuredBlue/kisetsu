@@ -1443,6 +1443,163 @@ fn requests_for_a_search_are_taken_up_by_the_next_backfill_run() {
     assert!(!locked(&env.jobs.state).backfill_all);
 }
 
+// -- notifications --
+
+fn notified(env: &Env) -> Vec<String> {
+    env.notices
+        .take()
+        .into_iter()
+        .map(|(title, _)| title)
+        .collect()
+}
+
+/// An episode that is downloading, with notifications on; returns its torrent's hash.
+fn downloading(env: &Env) -> String {
+    env.change_settings(|settings| settings.desktop_notifications = true);
+    airing(env, 1);
+    env.add_feed("Top", TOP);
+    post(env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+    assert!(notified(env).is_empty());
+    env.qbit().truth.keys().next().unwrap().clone()
+}
+
+#[test]
+fn a_torrent_that_errors_is_announced_once_and_again_only_after_it_recovered() {
+    let env = Env::new();
+    let hash = downloading(&env);
+    let state = |state: &str| {
+        let mut qbit = env.qbit();
+        let torrent = qbit.truth.get_mut(&hash).unwrap();
+        torrent.state = state.to_owned();
+        torrent.progress = 0.5;
+    };
+    state("error");
+    env.jobs.settle().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(notified(&env), ["Sousou no Frieren - Episode 1"]);
+    state("missingFiles");
+    env.jobs.settle().unwrap();
+    assert!(notified(&env).is_empty());
+    state("downloading");
+    env.jobs.settle().unwrap();
+    state("error");
+    env.jobs.settle().unwrap();
+    assert_eq!(notified(&env).len(), 1);
+}
+
+#[test]
+fn a_problem_is_not_announced_with_notifications_off_or_for_a_paused_show() {
+    let env = Env::new();
+    let hash = downloading(&env);
+    let set = |state: &str| {
+        let mut qbit = env.qbit();
+        let torrent = qbit.truth.get_mut(&hash).unwrap();
+        torrent.state = state.to_owned();
+        torrent.progress = 0.5;
+    };
+    env.change_settings(|settings| settings.desktop_notifications = false);
+    set("error");
+    env.jobs.settle().unwrap();
+    set("downloading");
+    env.jobs.settle().unwrap();
+    env.change_settings(|settings| settings.desktop_notifications = true);
+    let mut show = env.show(1);
+    show.paused = true;
+    env.engine
+        .call(move |ctx| {
+            show.update(ctx.conn)?;
+            Ok(())
+        })
+        .unwrap();
+    set("error");
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "FAILED");
+    assert!(notified(&env).is_empty());
+}
+
+#[test]
+fn a_stalled_torrent_is_announced_once_and_only_if_it_stays_stalled() {
+    let env = Env::new();
+    let hash = downloading(&env);
+    let moved_at = |at: Timestamp| {
+        let mut qbit = env.qbit();
+        let torrent = qbit.truth.get_mut(&hash).unwrap();
+        torrent.state = "stalledDL".to_owned();
+        torrent.last_activity = Some(at);
+    };
+    // The computer slept: the torrent looks stalled until it gets going again.
+    moved_at(START);
+    env.advance(SignedDuration::from_hours(8));
+    env.jobs.settle().unwrap();
+    moved_at(at(START, SignedDuration::from_hours(8)));
+    env.advance(SignedDuration::from_mins(61));
+    env.jobs.settle().unwrap();
+    assert!(notified(&env).is_empty());
+
+    env.advance(SignedDuration::from_hours(6));
+    env.jobs.settle().unwrap();
+    assert!(notified(&env).is_empty());
+    env.advance(SignedDuration::from_mins(61));
+    env.jobs.settle().unwrap();
+    assert_eq!(notified(&env), ["Sousou no Frieren - Episode 1"]);
+
+    // A restart forgets since when it was stalled, not that it was announced.
+    env.engine
+        .call(|ctx| {
+            ctx.caches.stalled_since.clear();
+            Ok(())
+        })
+        .unwrap();
+    env.jobs.settle().unwrap();
+    env.advance(SignedDuration::from_mins(61));
+    env.jobs.settle().unwrap();
+    assert!(notified(&env).is_empty());
+}
+
+#[test]
+fn a_feed_is_announced_once_after_failing_for_an_hour() {
+    let env = Env::new();
+    env.change_settings(|settings| settings.desktop_notifications = true);
+    airing(&env, 1);
+    env.add_feed("Bad", TOP);
+    env.feeds().fail(TOP, "no answer");
+    full_sync(&env);
+    env.jobs.sync_anilist(false).unwrap();
+    env.jobs.refresh_feeds(true).unwrap();
+    assert!(notified(&env).is_empty());
+    env.advance(SignedDuration::from_hours(2));
+    env.jobs.refresh_feeds(true).unwrap();
+    assert_eq!(notified(&env), ["Feed Bad"]);
+    env.advance(SignedDuration::from_hours(2));
+    env.jobs.refresh_feeds(true).unwrap();
+    assert!(notified(&env).is_empty());
+}
+
+#[test]
+fn only_recently_aired_missed_episodes_are_announced() {
+    let env = Env::new();
+    env.change_settings(|settings| settings.desktop_notifications = true);
+    airing(&env, 4);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, "[Grp] Another Show - 01 (1080p).mkv", START);
+    env.jobs.startup().unwrap();
+    env.advance(SignedDuration::from_hours(25));
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.backfill().unwrap();
+    env.jobs.grab().unwrap();
+    assert!(
+        env.statuses(1)
+            .iter()
+            .filter(|(number, _)| **number <= 4)
+            .all(|(_, status)| *status == "MISSED")
+    );
+    assert_eq!(notified(&env), ["Sousou no Frieren - Episode 4"]);
+}
+
 // -- upkeep --
 
 #[test]
