@@ -468,6 +468,10 @@ pub trait Qbit {
     fn torrents(&self) -> &BTreeMap<String, Torrent>;
     /// Whether a sync has completed.
     fn synced(&self) -> bool;
+    /// Whether changes are only pretended, as in a sandbox: files on disk must stay too.
+    fn pretends(&self) -> bool {
+        false
+    }
     fn find_by_tag(&self, tag: &str) -> Option<&Torrent> {
         self.torrents()
             .values()

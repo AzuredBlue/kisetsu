@@ -147,7 +147,11 @@ pub fn settle(ctx: &mut Context<'_>) -> Result<()> {
             Some(wait) => match outcome(ctx, &wait.downloads)? {
                 Outcome::Finished => match held_by_torrents(ctx, &wait.files) {
                     Ok(held) => {
-                        delete(wait, &held);
+                        if ctx.qbit()?.pretends() {
+                            info!("[sandbox] Would delete the older files of '{}'.", wait.show);
+                        } else {
+                            delete(wait, &held);
+                        }
                         true
                     }
                     Err(error) => {
@@ -302,6 +306,22 @@ mod tests {
         assert_eq!(run(&conn), "gone");
         assert!(!fs::exists(&old).unwrap());
         assert!(fs::exists(&shared).unwrap());
+    }
+
+    #[test]
+    fn a_sandbox_leaves_the_older_files_on_disk() {
+        use kisetsu_clients::sandbox::{SandboxQbit, SandboxState};
+
+        let conn = store::open_in_memory().unwrap();
+        let (_dir, old, _) = setup(&conn, DownloadState::Done);
+        let fake = FakeQbit::new(FakeClock::default());
+        let mut qbit = SandboxQbit::new(fake, SandboxState::new().shared());
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, Timestamp::UNIX_EPOCH, &mut caches)
+            .unwrap()
+            .with_qbit(&mut qbit);
+        settle(&mut ctx).unwrap();
+        assert!(fs::exists(&old).unwrap());
     }
 
     #[test]

@@ -276,6 +276,10 @@ impl<Q: Qbit> Qbit for SandboxQbit<Q> {
         self.inner.versions()
     }
 
+    fn pretends(&self) -> bool {
+        true
+    }
+
     fn sync(&mut self, full: bool) -> QbitResult<SyncResult> {
         let real = self.inner.sync(full)?;
         let mut state = locked(&self.state);
