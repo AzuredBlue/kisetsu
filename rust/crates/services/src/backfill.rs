@@ -1190,7 +1190,7 @@ pub fn apply(ctx: &mut Context<'_>, item: &Due, found: &Searched) -> Result<usiz
     }
     if added > 0 && show.completed && !outstanding(ctx, &show, false)?.is_empty() {
         // A finished show is not followed, so an episode it never fetched would not be grabbed.
-        show.completed = false;
+        crate::shows::reopen(ctx, &mut show)?;
     }
     if !found.failed && found.stopped.is_none() {
         // Only a search that ran to the end counts as done; one a site cut short is tried again.

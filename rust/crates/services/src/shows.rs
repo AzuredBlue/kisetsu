@@ -84,6 +84,16 @@ pub fn all_paused(ctx: &Context<'_>) -> Result<bool> {
     Ok(get_state(ctx.conn, ALL_PAUSED_KEY, "")? == "1")
 }
 
+/// Takes a completed show back to downloading; while every show is paused it is too.
+pub fn reopen(ctx: &Context<'_>, show: &mut Show) -> Result<()> {
+    show.completed = false;
+    if !show.paused && all_paused(ctx)? {
+        show.paused = true;
+        show.paused_by = Some(PausedBy::All);
+    }
+    Ok(())
+}
+
 /// The show's episode rows, creating the ones from 1 up to the known season length.
 pub fn ensure_episodes(ctx: &Context<'_>, show: &Show) -> Result<Vec<Episode>> {
     let mut rows = Episode::select(ctx.conn, "WHERE show_id = ? ORDER BY id", [show.id])?;
@@ -305,7 +315,7 @@ fn update_existing(
 
     // A show completed on download evidence is reopened if that evidence was wrong.
     if show.completed && !final_episode_accounted(ctx, show)? {
-        show.completed = false;
+        reopen(ctx, show)?;
         show.schedule_synced_at = None;
         updated = true;
     }
@@ -509,7 +519,7 @@ pub fn want_episode(
     episode.status = EpisodeStatus::Wanted;
     episode.update(ctx.conn)?;
     if show.completed {
-        show.completed = false;
+        reopen(ctx, show)?;
         show.update(ctx.conn)?;
     }
     ctx.emit(&["shows", &format!("show:{}", show.id.unwrap_or_default())]);

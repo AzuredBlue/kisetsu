@@ -36,6 +36,7 @@ use crate::feeds::{self, Carrier};
 use crate::ingest::{self, followed_shows};
 use crate::library;
 use crate::profiles::{self, Profile};
+use crate::shows;
 use crate::watched;
 
 /// An episode older than this is not taken from an item whose publish date says nothing.
@@ -801,10 +802,13 @@ pub fn grab_pass(
     if all_feeds.is_empty() {
         return Ok(result);
     }
+    // Pause All leaves completed shows as they are, but their corrected releases wait too.
+    let all_paused = shows::all_paused(ctx)?;
     let shows: Vec<Show> = followed_shows(ctx)?
         .into_iter()
         .filter(|show| {
-            !show.paused && only.is_none_or(|only| show.id.is_some_and(|id| only.contains(&id)))
+            !(show.paused || show.completed && all_paused)
+                && only.is_none_or(|only| show.id.is_some_and(|id| only.contains(&id)))
         })
         .collect();
     if shows.is_empty() {

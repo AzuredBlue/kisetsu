@@ -1465,7 +1465,7 @@ fn advance(
             }
             return exposed(ctx, show, episode, dl, &torrent);
         }
-        if show.paused || observe_only {
+        if show.paused || observe_only || show.completed && crate::shows::all_paused(ctx)? {
             return Ok(());
         }
         if dl.state == DownloadState::Adding {

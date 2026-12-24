@@ -2179,3 +2179,69 @@ fn deleting_a_show_keeps_files_a_torrent_that_stays_also_has() {
     assert!(env.qbit().truth.contains_key(&single.hash));
     assert!(env.qbit().deleted_with_files.is_empty());
 }
+
+#[test]
+fn pause_all_also_stops_a_corrected_release_for_a_completed_show() {
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    env.anilist().shows.push(ListEntry {
+        total_episodes: Some(1),
+        status: kisetsu_clients::anilist::MediaStatus::Finished,
+        ..anilist_show(1, "Sousou no Frieren")
+    });
+    env.anilist().set_schedule(1, START, 1, DAY * 7);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    let hash = env.qbit().truth.keys().next().unwrap().clone();
+    env.qbit().finish(&hash);
+    env.jobs.settle().unwrap();
+    env.jobs.sync_anilist(false).unwrap();
+    assert!(env.show(1).completed);
+
+    env.engine.call(shows::pause_all).unwrap();
+    post(&env, TOP, &title(1).replace("01", "01v2"), START);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.qbit().truth.len(), 1);
+
+    // An add already waiting for its retry waits for Resume All as well.
+    env.engine.call(shows::resume_all).unwrap();
+    env.qbit().reject_adds = Some(QbitError::Unavailable("offline".to_owned()));
+    env.jobs.grab().unwrap();
+    env.engine.call(shows::pause_all).unwrap();
+    env.qbit().reject_adds = None;
+    env.advance(SignedDuration::from_mins(2));
+    env.jobs.settle().unwrap();
+    assert_eq!(env.qbit().truth.len(), 1);
+
+    env.engine.call(shows::resume_all).unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(env.qbit().truth.len(), 2);
+}
+
+#[test]
+fn a_completed_show_reopened_while_all_are_paused_waits_with_them() {
+    use kisetsu_db::schema::PausedBy;
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    airing(&env, 1);
+    env.jobs.sync_anilist(false).unwrap();
+    let mut show = env.show(1);
+    show.completed = true;
+    env.engine
+        .call(move |ctx| {
+            show.update(ctx.conn)?;
+            shows::pause_all(ctx)
+        })
+        .unwrap();
+    env.jobs.sync_anilist(false).unwrap();
+    let show = env.show(1);
+    assert!(!show.completed);
+    assert_eq!((show.paused, show.paused_by), (true, Some(PausedBy::All)));
+    env.engine.call(shows::resume_all).unwrap();
+    assert!(!env.show(1).paused);
+}
