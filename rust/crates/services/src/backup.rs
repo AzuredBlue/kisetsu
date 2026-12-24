@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use jiff::civil::DateTime;
+use jiff::civil::{Date, DateTime};
 use kisetsu_db::migrations::{LATEST_VERSION, migrate};
 use kisetsu_db::rusqlite::types::Value as Sql;
 use kisetsu_db::rusqlite::{Connection, params_from_iter};
@@ -30,9 +30,19 @@ use tracing::{info, warn};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::context::{Caches, Context, iso_utc, setup_completed};
-use crate::error::Result;
+use crate::context::{Caches, Context, get_state, iso_utc, set_state, setup_completed};
+use crate::error::{Error, Result};
+use crate::{notices, paths};
 
+/// Where automatic backups go, as the user wrote it; blank is a folder beside the database.
+const FOLDER_KEY: &str = "backup_dir";
+/// When the last automatic backup was written.
+const LAST_KEY: &str = "backup_last";
+/// Why the last try at an automatic backup failed; blank when it did not.
+const ERROR_KEY: &str = "backup_error";
+const AUTOMATIC_PREFIX: &str = "kisetsu-auto-";
+/// One is written a day, and this many are kept.
+const AUTOMATIC_KEEP: usize = 7;
 const FORMAT: i64 = 1;
 const DB_FILE: &str = "kisetsu.db";
 const MANIFEST_FILE: &str = "manifest.json";
@@ -434,6 +444,131 @@ pub(crate) fn safety_copy(
     Ok(Some(target))
 }
 
+/// How the automatic backups stand, for the Settings page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Automatic {
+    pub folder: String,
+    pub last: String,
+    pub error: String,
+}
+
+pub fn automatic_status(ctx: &Context<'_>) -> Result<Automatic> {
+    Ok(Automatic {
+        folder: get_state(ctx.conn, FOLDER_KEY, "")?,
+        last: get_state(ctx.conn, LAST_KEY, "")?,
+        error: get_state(ctx.conn, ERROR_KEY, "")?,
+    })
+}
+
+/// The user's folder must exist: made here, it would stand in for a disk that is not mounted.
+fn chosen_folder(raw: &str) -> std::result::Result<PathBuf, String> {
+    let folder = PathBuf::from(paths::expand_home(raw));
+    if !folder.is_absolute() {
+        return Err("The backup folder must be a full path.".to_owned());
+    }
+    if !folder.is_dir() {
+        return Err(format!("The backup folder {raw} does not exist."));
+    }
+    Ok(folder)
+}
+
+/// Sets where automatic backups go.
+pub fn set_automatic_folder(ctx: &Context<'_>, raw: &str) -> Result<()> {
+    let raw = raw.trim();
+    if !raw.is_empty() {
+        chosen_folder(raw).map_err(Error::Invalid)?;
+    }
+    set_state(ctx.conn, FOLDER_KEY, raw)
+}
+
+/// Writes today's automatic backup, if there is none yet, and removes the oldest ones. A failure
+/// is kept for the Settings page and announced once.
+pub fn automatic(ctx: &mut Context<'_>) -> Result<()> {
+    // A sandbox can run on a copy of the real database, which names the real folder.
+    if ctx.qbit.as_deref().is_some_and(|qbit| qbit.pretends()) {
+        return Ok(());
+    }
+    let Some(database) = ctx.conn.path().filter(|path| !path.is_empty()) else {
+        return Ok(());
+    };
+    let database = PathBuf::from(database);
+    let before = automatic_status(ctx)?;
+    let error = match write_automatic(ctx, &before.folder, &database) {
+        Ok(written) => {
+            if written {
+                set_state(ctx.conn, LAST_KEY, &iso_utc(ctx.now))?;
+            }
+            String::new()
+        }
+        Err(error) => error,
+    };
+    if !error.is_empty() && before.error.is_empty() {
+        warn!("Automatic backup failed: {error}");
+        notices::backup_failed(ctx, &error);
+    }
+    if error != before.error {
+        set_state(ctx.conn, ERROR_KEY, &error)?;
+    }
+    ctx.emit(&["settings"]);
+    Ok(())
+}
+
+/// Returns whether a backup was written.
+fn write_automatic(
+    ctx: &Context<'_>,
+    folder: &str,
+    database: &Path,
+) -> std::result::Result<bool, String> {
+    let folder = if folder.is_empty() {
+        let folder = database.with_file_name("backups");
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        folder
+    } else {
+        chosen_folder(folder)?
+    };
+    let day = ctx.now.strftime("%Y-%m-%d");
+    let target = folder.join(format!("{AUTOMATIC_PREFIX}{day}.zip"));
+    if target.exists() {
+        return Ok(false);
+    }
+    // Written under another name first, so a half-written file never counts as a backup. Only the
+    // user can read it: feed addresses can hold keys.
+    let partial = tempfile::Builder::new()
+        .prefix(".kisetsu-auto-")
+        .tempfile_in(&folder)
+        .map_err(|error| error.to_string())?
+        .into_temp_path();
+    write_backup(ctx, &partial, None).map_err(|error| error.to_string())?;
+    partial
+        .persist(&target)
+        .map_err(|error| error.to_string())?;
+    prune_automatic(&folder);
+    Ok(true)
+}
+
+/// Removes all but the newest automatic backups. Files with any other name are left alone.
+fn prune_automatic(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut backups: Vec<PathBuf> = entries
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix(AUTOMATIC_PREFIX)?.strip_suffix(".zip"))
+                .is_some_and(|day| day.parse::<Date>().is_ok())
+        })
+        .collect();
+    backups.sort();
+    let excess = backups.len().saturating_sub(AUTOMATIC_KEEP);
+    for path in &backups[..excess] {
+        if let Err(error) = std::fs::remove_file(path) {
+            warn!("Could not remove an old backup: {error}");
+        }
+    }
+}
+
 /// Replaces everything with the backup. An error anywhere rolls back to what was there.
 pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result<Restored> {
     let keep = if keeps_password(ctx, &staged.summary.qbit_host)? {
@@ -619,6 +754,58 @@ mod tests {
             Err(BackupError::NotABackup)
         ));
     }
+
+    #[test]
+    fn automatic_backups_are_daily_and_keep_the_last_seven() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("k.db")).unwrap();
+        let folder = dir.path().join("backups");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("kisetsu-auto-mine.zip"), b"").unwrap();
+        let mut caches = Caches::default();
+        for hours in (0..10 * 24).step_by(12) {
+            let now = START + jiff::SignedDuration::from_hours(hours);
+            automatic(&mut Context::new(&conn, now, &mut caches).unwrap()).unwrap();
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names.pop().as_deref(), Some("kisetsu-auto-mine.zip"));
+        assert_eq!(names.len(), AUTOMATIC_KEEP);
+        let scratch = dir.path().join("scratch");
+        std::fs::create_dir(&scratch).unwrap();
+        unpack(&folder.join(&names[6]), &scratch).unwrap();
+    }
+
+    #[test]
+    fn a_missing_backup_folder_is_reported_and_never_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("k.db")).unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let disk = dir.path().join("disk");
+        let raw = disk.to_str().unwrap();
+        assert!(set_automatic_folder(&ctx, raw).is_err());
+        assert!(set_automatic_folder(&ctx, "relative").is_err());
+        std::fs::create_dir(&disk).unwrap();
+        set_automatic_folder(&ctx, raw).unwrap();
+        std::fs::remove_dir(&disk).unwrap();
+        automatic(&mut ctx).unwrap();
+        assert!(!disk.exists());
+        assert!(
+            automatic_status(&ctx)
+                .unwrap()
+                .error
+                .contains("does not exist")
+        );
+        std::fs::create_dir(&disk).unwrap();
+        automatic(&mut ctx).unwrap();
+        let status = automatic_status(&ctx).unwrap();
+        assert_eq!((status.error.as_str(), status.last), ("", iso_utc(START)));
+    }
+
     /// A backup file whose manifest is `manifest`, around a database made here.
     fn archive_with(dir: &Path, manifest: &str, with_db: bool) -> PathBuf {
         let db_path = dir.join("inner.db");

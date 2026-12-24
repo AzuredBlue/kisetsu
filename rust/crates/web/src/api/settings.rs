@@ -4,7 +4,7 @@ use kisetsu_db::schema::Show;
 use kisetsu_domain::patterns::compress_home_path;
 use kisetsu_services::downloads::naming;
 use kisetsu_services::shows::{self, Delete};
-use kisetsu_services::watched;
+use kisetsu_services::{backup, watched};
 use serde_json::{Value, json};
 
 use super::{checked, ok, poke};
@@ -30,6 +30,7 @@ const GRAB_FIELDS: [&str; 7] = [
 const HUNT_FIELDS: [&str; 2] = ["hunt_interval_minutes", "early_air_tolerance_hours"];
 const FEED_FIELDS: [&str; 1] = ["feed_refresh_minutes"];
 const CONNECTION_FIELDS: [&str; 3] = ["qbit_host", "qbit_username", "qbit_password"];
+const BACKUP_FIELDS: [&str; 1] = ["backup_dir"];
 const WATCHED_FIELDS: [&str; 2] = ["delete_watched", "rename_files"];
 
 pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
@@ -39,6 +40,10 @@ pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
             json!(kisetsu_services::context::get_state(ctx.conn, "quality_upgrades", "0")? == "1");
         view["rename_files"] = json!(naming::enabled(ctx)?);
         view["rename_template"] = json!(naming::template(ctx)?);
+        let backups = backup::automatic_status(ctx)?;
+        view["backup_dir"] = json!(backups.folder);
+        view["backup_last"] = json!(backups.last);
+        view["backup_error"] = json!(backups.error);
         Ok(view)
     })?)
 }
@@ -66,6 +71,8 @@ pub(super) fn update(call: &mut Call<'_, '_>) -> ApiResult {
         (&FEED_FIELDS[..], "refresh_feeds"),
         // Settle deletes what was already watched, when the user chose that.
         (&WATCHED_FIELDS[..], "settle"),
+        // It writes a first backup to the new folder.
+        (&BACKUP_FIELDS[..], "housekeeping"),
     ] {
         if touched(fields) {
             poke(call, job);

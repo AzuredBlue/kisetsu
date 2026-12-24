@@ -1,6 +1,6 @@
 //! Colours and housekeeping.
 
-use kisetsu_services::cycle;
+use kisetsu_services::{backup, cycle};
 use tracing::debug;
 
 use super::*;
@@ -33,6 +33,7 @@ impl Jobs {
         if !self.configured()? {
             return Ok(None);
         }
+        self.engine.call(backup::automatic)?;
         if let Err(error) = self.engine.call(cycle::housekeeping) {
             match qbit_error(&error) {
                 Some(failure) => debug!("Housekeeping could not reach qBittorrent: {failure}"),

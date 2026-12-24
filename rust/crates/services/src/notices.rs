@@ -164,3 +164,7 @@ pub fn feed_failing(ctx: &Context<'_>, feed: &Feed) -> Result<()> {
     }
     Ok(())
 }
+
+pub fn backup_failed(ctx: &Context<'_>, error: &str) {
+    send(ctx, "Automatic backup failed", error, None);
+}

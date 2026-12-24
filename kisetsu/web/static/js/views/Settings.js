@@ -8,7 +8,7 @@ import { exportBackup, restoreBackup } from '../components/Backup.js';
 import { Seg, SaveBar, SetRow, Swatches } from '../components/Controls.js';
 import { LoadError } from '../components/LoadError.js';
 import { confirmDialog, confirmDiscard, showModal } from '../components/Modal.js';
-import { episodeLabel, fileSize, plural } from '../format.js';
+import { episodeLabel, fileSize, localDateTime, plural } from '../format.js';
 import { toast } from '../components/Toast.js';
 import { FilenameChange, FilenameEditor, renameHistory, trackRestoration } from '../components/Filenames.js';
 import { useDraft } from '../components/useDraft.js';
@@ -17,7 +17,7 @@ const NUMBER_FIELDS = ['default_seed_ratio', 'anilist_sync_minutes', 'feed_refre
 
 function initialForm(s) {
   return {
-    rename_template: s.rename_template,
+    rename_template: s.rename_template, backup_dir: s.backup_dir,
     qbit_host: s.qbit_host, qbit_username: s.qbit_username, qbit_password: '', base_dir: s.base_dir, default_category: s.default_category,
     default_seed_ratio: s.default_seed_ratio, anilist_username: s.anilist_username, anilist_sync_minutes: s.anilist_sync_minutes,
     feed_refresh_minutes: s.feed_refresh_minutes, hunt_interval_minutes: s.hunt_interval_minutes, early_air_tolerance_hours: s.early_air_tolerance_hours,
@@ -143,6 +143,11 @@ function RenameProgress({ label, done, total }) {
     <span class="tabular">${label}, ${done} of ${total}</span>
     <span class="rename-track" style=${`--complete:${percent}%`}><span /></span>
   </span>`;
+}
+
+function backupHint({ backup_error: error, backup_last: last }) {
+  const state = error ? `The last try failed: ${error}` : last ? `Last one: ${localDateTime(last)}.` : '';
+  return `One a day, and the last 7 are kept. Use a folder on another disk to survive a disk failure. ${state}`;
 }
 
 export function Settings() {
@@ -324,7 +329,7 @@ export function Settings() {
             <${SetRow} name="Delete watched" hint="Delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
             <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
             <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution."><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
-            <${SetRow} name="Notifications" hint="On this computer's desktop: finished downloads, and episodes or feeds with a problem."><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${SetRow} name="Notifications" hint="On this computer's desktop: finished downloads, and episodes, feeds or backups with a problem."><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
           </div>
         </section>
         <section class="sec-downloads">
@@ -338,6 +343,7 @@ export function Settings() {
         <section class="sec-backup">
           <h2 class="section-title section-gap">Backup</h2>
           <div class="card card-divided form-grid">
+            <${SetRow} name="Automatic backups" htmlFor="set-backup-dir" size="wide" hint=${backupHint(data)}><input id="set-backup-dir" class="field mono" placeholder="Next to the database" ...${bind('backup_dir')} /><//>
             <${SetRow} name="Export" hint="Settings, shows, feeds and history."><button type="button" class="btn sm" onClick=${runExport} disabled=${exporting}>${exporting ? 'Exporting…' : 'Export backup'}</button><//>
             <${SetRow} name="Restore" hint="Replaces your settings, shows, feeds and history after a preview."><button type="button" class="btn sm" onClick=${() => restoreBackup(setRestoring)} disabled=${restoring}>${restoring ? 'Working…' : 'Choose file…'}</button><//>
           </div>

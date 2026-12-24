@@ -21,7 +21,7 @@ It's a small program written in Rust that runs in the background on Windows or L
 - Renames the files, if you want.
 - Shows a calendar of what airs when.
 - Notifies you on the desktop when an episode is downloaded, or when something goes wrong.
-- Backs up your settings, shows, feeds and history to one file, so you can move to another PC.
+- Backs up your settings, shows, feeds and history every day, or to one file so you can move to another PC.
 
 ## Installation
 
@@ -133,7 +133,7 @@ cd rust && cargo build --release
 
 Your data is kept. If an update changes the database, Kisetsu first saves a copy next to it. Older versions can't open a database that a newer one has changed.
 
-The database is in `%APPDATA%\kisetsu` on Windows and `~/.config/kisetsu` on Linux.
+The database is in `%APPDATA%\kisetsu` on Windows and `~/.config/kisetsu` on Linux. Automatic backups go to the `backups` folder next to it, unless you choose another one in **Settings**. The qBittorrent password is never in a backup.
 
 ## Command line
 
