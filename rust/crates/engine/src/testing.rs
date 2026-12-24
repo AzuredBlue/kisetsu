@@ -9,6 +9,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::anilist::{AniListError, ListEntry, Schedules};
 use kisetsu_clients::palette::{Hues, ImageError};
+use kisetsu_clients::push::{Message, Target};
 use kisetsu_clients::qbittorrent::{
     AddTorrent, Qbit, QbitResult, RssStoreFeed, SyncResult, Torrent, Versions,
 };
@@ -350,20 +351,32 @@ impl Remote for FakeRemote {
     }
 }
 
-/// The desktop notifications sent, as title and body.
+/// The notifications sent, as title and body.
 #[derive(Default)]
-pub struct FakeNotices(Mutex<Vec<(String, String)>>);
+pub struct FakeNotices {
+    desktop: Mutex<Vec<(String, String)>>,
+    pushed: Mutex<Vec<(String, String)>>,
+}
 
 impl FakeNotices {
-    /// Those sent since the last call.
+    /// Those shown on the desktop since the last call.
     pub fn take(&self) -> Vec<(String, String)> {
-        std::mem::take(&mut locked(&self.0))
+        std::mem::take(&mut locked(&self.desktop))
+    }
+
+    /// Those sent to a service since the last call.
+    pub fn take_pushed(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut locked(&self.pushed))
     }
 }
 
 impl Notify for FakeNotices {
     fn notify(&self, title: &str, body: &str, _cover_url: Option<&str>) {
-        locked(&self.0).push((title.to_owned(), body.to_owned()));
+        locked(&self.desktop).push((title.to_owned(), body.to_owned()));
+    }
+
+    fn push(&self, _target: Target, message: Message) {
+        locked(&self.pushed).push((message.heading(), message.text()));
     }
 }
 

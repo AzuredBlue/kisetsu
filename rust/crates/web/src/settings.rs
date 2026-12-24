@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use kisetsu_db::schema::{Settings, Show};
 use kisetsu_domain::patterns::compress_home_path;
 use kisetsu_services::context::{Context, set_state, setup_completed};
-use kisetsu_services::{Error, Result, backup, library, tags, watched};
+use kisetsu_services::{Error, Result, backup, library, push, tags, watched};
 use serde_json::{Value, json};
 
 use crate::check::Reader;
@@ -57,13 +57,18 @@ pub struct SettingsPatch {
     pub rename_files: Option<bool>,
     pub rename_template: Option<String>,
     pub backup_dir: Option<String>,
+    /// The service notifications are also sent to.
+    pub push: push::Change,
     pub delete_watched: Option<bool>,
     /// With `delete_watched` turned on: also delete the torrents of the episodes already
     /// watched.
     pub delete_watched_now: Option<bool>,
 }
 
-const PATCH_FIELDS: [&str; 23] = [
+/// The fields of [`push::Change`].
+pub const PUSH_FIELDS: [&str; 4] = ["push_service", "push_address", "push_token", "push_chat"];
+
+const PATCH_FIELDS: [&str; 27] = [
     "qbit_host",
     "qbit_username",
     "qbit_password",
@@ -87,6 +92,10 @@ const PATCH_FIELDS: [&str; 23] = [
     "rename_files",
     "rename_template",
     "backup_dir",
+    "push_service",
+    "push_address",
+    "push_token",
+    "push_chat",
 ];
 
 fn in_range(
@@ -105,6 +114,17 @@ fn in_range(
         return None;
     }
     Some(value)
+}
+
+pub fn read_push(reader: &mut Reader<'_>, body: &Value) -> push::Change {
+    let [service, address, token, chat] =
+        PUSH_FIELDS.map(|field| reader.optional_string(body, field));
+    push::Change {
+        service,
+        address,
+        token,
+        chat,
+    }
 }
 
 /// An accent is a `#rrggbb` colour or `kisetsu`, the app's own palette.
@@ -131,6 +151,7 @@ impl SettingsPatch {
             rename_files: reader.optional_flag(body, "rename_files"),
             rename_template: reader.optional_string(body, "rename_template"),
             backup_dir: reader.optional_string(body, "backup_dir"),
+            push: read_push(reader, body),
             delete_watched: reader.optional_flag(body, "delete_watched"),
             delete_watched_now: reader.optional_flag(body, "delete_watched_now"),
             ..Self::default()
@@ -223,6 +244,7 @@ impl SettingsPatch {
             ("rename_files", self.rename_files.is_some()),
             ("rename_template", self.rename_template.is_some()),
             ("backup_dir", self.backup_dir.is_some()),
+            ("push", !self.push.is_empty()),
             ("delete_watched", self.delete_watched.is_some()),
             ("delete_watched_now", self.delete_watched_now.is_some()),
         ];
@@ -436,6 +458,10 @@ pub fn apply_settings(ctx: &mut Context<'_>, patch: &SettingsPatch) -> Result<Ve
     }
     if let Some(folder) = &patch.backup_dir {
         backup::set_automatic_folder(ctx, folder)?;
+    }
+    if !patch.push.is_empty() {
+        let target = patch.push.apply(push::target(ctx.conn)?)?;
+        push::set_target(ctx.conn, target.as_ref())?;
     }
     if let Some(on) = patch.quality_upgrades {
         set_state(ctx.conn, "quality_upgrades", if on { "1" } else { "0" })?;

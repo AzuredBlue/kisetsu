@@ -922,31 +922,9 @@ fn complete(ctx: &mut Context<'_>, dl: &mut Download, episode: &mut Episode) -> 
             show.title(&ctx.settings.title_language),
             episode.number
         );
-        notify_done(ctx, &show, dl, episode);
+        notices::done(ctx, &show, dl, episode, None)?;
     }
     Ok(())
-}
-
-fn notify_done(ctx: &mut Context<'_>, show: &Show, dl: &Download, episode: &Episode) {
-    let Some(notifier) = ctx.notifier.filter(|_| ctx.settings.desktop_notifications) else {
-        return;
-    };
-    let name = show.title(&ctx.settings.title_language);
-    let cover = show.cover_image.as_deref();
-    if !dl.batch {
-        notifier.notify(
-            &format!("{name} - Episode {}", episode.number),
-            "Download finished",
-            cover,
-        );
-    } else if ctx
-        .caches
-        .announced_batches
-        .insert(dl.info_hash.clone().unwrap_or_default())
-    {
-        // One torrent is one notification, however many episodes finish with it.
-        notifier.notify(&format!("{name} - Batch"), "Download finished", cover);
-    }
 }
 
 /// Fails a download for good. Its hash is cleared: nothing is left to follow, and a kept hash
@@ -977,10 +955,12 @@ fn fail(
             title: &dl.title,
         },
     )?;
-    // A torrent the user keeps removing is no news to them, and a failed replacement leaves the
-    // episode with the release it had.
+    // A torrent the user removes is no news to them, and a failed replacement leaves the episode
+    // with the release it had.
     if episode.status == EpisodeStatus::Failed && end_reason != Some(EndReason::Removed) {
         notices::failed(ctx, dl, episode)?;
+    } else if dl.supersedes_id.is_some() && end_reason.is_some() {
+        notices::replacement_failed(ctx, dl, episode)?;
     }
     Ok(())
 }
@@ -1738,9 +1718,14 @@ fn advance_replacement(
             )?;
         }
         ReplacementStep::Errored => {
-            dl.last_error = Some(format!("Replacement torrent state: {}", torrent.state));
+            let error = format!("Replacement torrent state: {}", torrent.state);
+            let news = dl.last_error.as_deref() != Some(&error);
+            dl.last_error = Some(error);
             dl.next_retry_at = Some(ctx.after(ERROR_RETRY));
             save(ctx, dl)?;
+            if news {
+                notices::replacement_failed(ctx, dl, episode)?;
+            }
         }
         // It stays Verifying until it is seen running, so one the user stops later stays stopped.
         ReplacementStep::Stopped => ctx.qbit()?.resume(std::slice::from_ref(&torrent.hash))?,
@@ -1756,6 +1741,8 @@ fn advance_replacement(
             }
         }
         ReplacementStep::Finish => {
+            // One that never finished was never announced either.
+            let replaced = old.clone().filter(|old| old.state == DownloadState::Done);
             if let Some(mut old) = old {
                 if let Some(hash) = old_hash
                     .as_deref()
@@ -1781,6 +1768,9 @@ fn advance_replacement(
                     title: &dl.title,
                 },
             )?;
+            if let Some(show) = show_of(ctx, episode.show_id)? {
+                notices::done(ctx, &show, dl, episode, replaced.as_ref())?;
+            }
         }
     }
     Ok(())

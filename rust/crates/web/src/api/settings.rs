@@ -1,19 +1,21 @@
 //! The Settings page.
 
+use kisetsu_clients::push::{Kind, Message, PushError};
 use kisetsu_db::schema::Show;
 use kisetsu_domain::patterns::compress_home_path;
+use kisetsu_services::context::iso_utc;
 use kisetsu_services::downloads::naming;
 use kisetsu_services::shows::{self, Delete};
-use kisetsu_services::{backup, watched};
+use kisetsu_services::{backup, push, watched};
 use serde_json::{Value, json};
 
-use super::{checked, ok, poke};
+use super::{checked, ok, poke, success};
 use crate::app::Call;
 use crate::check::{Problems, Reader};
 use crate::error::{ApiError, ApiResult};
 use crate::settings::{
-    LANGUAGES, SettingsPatch, apply_settings, check_password_travels_with_host, move_plan,
-    settings_view,
+    LANGUAGES, PUSH_FIELDS, SettingsPatch, apply_settings, check_password_travels_with_host,
+    move_plan, read_push, settings_view,
 };
 
 /// What a change to these settings should set going again.
@@ -31,9 +33,15 @@ const HUNT_FIELDS: [&str; 2] = ["hunt_interval_minutes", "early_air_tolerance_ho
 const FEED_FIELDS: [&str; 1] = ["feed_refresh_minutes"];
 const CONNECTION_FIELDS: [&str; 3] = ["qbit_host", "qbit_username", "qbit_password"];
 const BACKUP_FIELDS: [&str; 1] = ["backup_dir"];
+/// The poster in a test notification, which looks like a real one.
+const TEST_COVER: &str =
+    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg";
+const TEST_BANNER: &str =
+    "https://s4.anilist.co/file/anilistcdn/media/anime/banner/154587-ivXNJ23SM1xB.jpg";
 const WATCHED_FIELDS: [&str; 2] = ["delete_watched", "rename_files"];
 
 pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
+    let last = call.runtime().push.last();
     ok(&call.runtime().engine.read(|ctx| {
         let mut view = settings_view(&ctx.settings);
         view["quality_upgrades"] =
@@ -44,6 +52,13 @@ pub(super) fn get(call: &mut Call<'_, '_>) -> ApiResult {
         view["backup_dir"] = json!(backups.folder);
         view["backup_last"] = json!(backups.last);
         view["backup_error"] = json!(backups.error);
+        // The address and the token are never sent, only that they are set.
+        let target = push::target(ctx.conn)?;
+        view["push_service"] = json!(target.as_ref().map_or("off", |t| t.service.name()));
+        view["push_chat"] = json!(target.as_ref().map_or("", |t| &t.chat));
+        view["push_token_set"] = json!(target.as_ref().is_some_and(|t| !t.token.is_empty()));
+        view["push_last"] =
+            json!(last.map(|last| json!({"at": iso_utc(last.at), "error": last.error})));
         Ok(view)
     })?)
 }
@@ -62,6 +77,9 @@ pub(super) fn update(call: &mut Call<'_, '_>) -> ApiResult {
             .engine
             .call(move |ctx| apply_settings(ctx, &patch))?
     };
+    if !patch.push.is_empty() {
+        call.runtime().push.forget();
+    }
     let touched = |fields: &[&str]| fields.iter().any(|field| changed.contains(field));
     for (fields, job) in [
         (&CONNECTION_FIELDS[..], "settle"),
@@ -177,6 +195,72 @@ pub(super) fn test_qbit(call: &mut Call<'_, '_>) -> ApiResult {
         }
         Err(error) => Err(ApiError::Invalid(format!("Connection failed: {error}"))),
     }
+}
+
+fn not_sent(error: PushError) -> ApiError {
+    ApiError::Upstream(error.to_string())
+}
+
+/// Reads the service the page is about to use, before it is saved. A sandbox contacts none.
+fn push_change(call: &mut Call<'_, '_>) -> std::result::Result<push::Change, ApiError> {
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems);
+    let change = body.map(|body| {
+        let mut reader = Reader::new(&mut problems, "body");
+        let change = read_push(&mut reader, &body);
+        reader.forbid_others(&body, &PUSH_FIELDS);
+        change
+    });
+    checked(problems)?;
+    if call.runtime().sandbox {
+        return Err(ApiError::Invalid(
+            "Not available in the sandbox.".to_owned(),
+        ));
+    }
+    Ok(change.unwrap_or_default())
+}
+
+pub(super) fn test_push(call: &mut Call<'_, '_>) -> ApiResult {
+    let change = push_change(call)?;
+    let runtime = call.runtime();
+    let target = runtime
+        .engine
+        .read(move |ctx| change.apply(push::target(ctx.conn)?))?
+        .ok_or_else(|| ApiError::Invalid("Choose a service first.".to_owned()))?;
+    let message = Message {
+        kind: Kind::Done,
+        title: "Frieren: Beyond Journey’s End".to_owned(),
+        episode: Some("Episode 1".to_owned()),
+        status: "Download finished".to_owned(),
+        note: Some("This is a test from Kisetsu.".to_owned()),
+        release: Some("[SubsPlease] Sousou no Frieren - 01 (1080p) [ABCD1234].mkv".to_owned()),
+        image: Some(TEST_COVER.to_owned()),
+        banner: Some(TEST_BANNER.to_owned()),
+    };
+    runtime.push.send(&target, &message).map_err(not_sent)?;
+    success()
+}
+
+/// The Telegram chat the bot was last written to from.
+pub(super) fn find_chat(call: &mut Call<'_, '_>) -> ApiResult {
+    let change = push_change(call)?;
+    let runtime = call.runtime();
+    let typed = change.token.unwrap_or_default().trim().to_owned();
+    let token = if typed.is_empty() {
+        runtime
+            .engine
+            .read(|ctx| Ok(push::target(ctx.conn)?.map_or_else(String::new, |t| t.token)))?
+    } else {
+        typed
+    };
+    let chat = runtime
+        .push
+        .find_chat(&token)
+        .map_err(not_sent)?
+        .ok_or_else(|| {
+            ApiError::Invalid("Send your bot any message in Telegram, then try again.".to_owned())
+        })?;
+    ok(&json!({"id": chat.id, "name": chat.name}))
 }
 
 pub(super) fn sync_anilist(call: &mut Call<'_, '_>) -> ApiResult {

@@ -1491,6 +1491,100 @@ fn a_torrent_that_errors_is_announced_once_and_again_only_after_it_recovered() {
     assert_eq!(notified(&env).len(), 1);
 }
 
+/// `downloading`, then finished, with its v2 downloading; returns the v2's hash.
+fn replacing(env: &Env) -> String {
+    let old = downloading(env);
+    env.qbit().finish(&old);
+    env.jobs.settle().unwrap();
+    assert_eq!(notified(env).len(), 1);
+    post(env, TOP, &title(1).replace("01", "01v2"), START);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.grab().unwrap();
+    env.jobs.settle().unwrap();
+    assert!(notified(env).is_empty());
+    let qbit = env.qbit();
+    qbit.truth
+        .keys()
+        .find(|hash| **hash != old)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_finished_replacement_is_announced_with_the_release_it_replaced() {
+    let env = Env::new();
+    let new = replacing(&env);
+    env.qbit().finish(&new);
+    env.jobs.settle().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(
+        env.notices.take(),
+        [(
+            "Sousou no Frieren - Episode 1".to_owned(),
+            format!("Release replaced. Previous release: {}", title(1))
+        )]
+    );
+}
+
+#[test]
+fn a_replacement_that_errors_is_announced_once_and_the_episode_keeps_its_release() {
+    let env = Env::new();
+    let new = replacing(&env);
+    {
+        let mut qbit = env.qbit();
+        let torrent = qbit.truth.get_mut(&new).unwrap();
+        torrent.state = "error".to_owned();
+        torrent.progress = 0.5;
+    }
+    for _ in 0..3 {
+        env.jobs.settle().unwrap();
+        env.advance(SignedDuration::from_hours(2));
+    }
+    assert_eq!(env.statuses(1)[&1], "COMPLETED");
+    let told = env.notices.take();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0]
+            .1
+            .starts_with("Replacement failed. The previous release was kept.")
+    );
+}
+
+#[test]
+fn a_replacement_that_uses_up_its_tries_is_announced_and_one_the_user_removes_is_not() {
+    let env = Env::new();
+    replacing(&env);
+    // Four tries of 48 hours, with waits of 2, 6 and 12 hours between them.
+    for _ in 0..(10 * 24) {
+        env.advance(SignedDuration::from_hours(1));
+        env.jobs.settle().unwrap();
+        env.jobs.grab().unwrap();
+    }
+    let told = env.notices.take();
+    let failed = |body: &str| body.starts_with("Replacement failed");
+    assert_eq!(
+        told.iter().filter(|(_, body)| failed(body)).count(),
+        1,
+        "{told:?}"
+    );
+    assert_eq!(env.statuses(1)[&1], "COMPLETED");
+
+    let env = Env::new();
+    let new = replacing(&env);
+    env.qbit().remove(&new);
+    for _ in 0..4 {
+        env.advance(SignedDuration::from_mins(5));
+        env.jobs.settle().unwrap();
+    }
+    assert!(
+        env.engine
+            .read(|ctx| Ok(Download::find(ctx.conn, "WHERE state = 'FAILED'", [])?))
+            .unwrap()
+            .is_some()
+    );
+    assert!(notified(&env).is_empty());
+}
+
 #[test]
 fn a_problem_is_not_announced_with_notifications_off_or_for_a_paused_show() {
     let env = Env::new();
@@ -1519,6 +1613,35 @@ fn a_problem_is_not_announced_with_notifications_off_or_for_a_paused_show() {
     env.jobs.settle().unwrap();
     assert_eq!(env.statuses(1)[&1], "FAILED");
     assert!(notified(&env).is_empty());
+}
+
+#[test]
+fn a_service_is_sent_the_same_with_the_desktop_off() {
+    use kisetsu_services::push;
+
+    let env = Env::new();
+    let hash = downloading(&env);
+    env.change_settings(|settings| settings.desktop_notifications = false);
+    env.engine
+        .call(|ctx| {
+            let change = push::Change {
+                service: Some("webhook".to_owned()),
+                address: Some("https://nas/hook".to_owned()),
+                ..push::Change::default()
+            };
+            push::set_target(ctx.conn, change.apply(None)?.as_ref())
+        })
+        .unwrap();
+    env.qbit().finish(&hash);
+    env.jobs.settle().unwrap();
+    assert!(notified(&env).is_empty());
+    assert_eq!(
+        env.notices.take_pushed(),
+        [(
+            "Sousou no Frieren - Episode 1".to_owned(),
+            "Download finished".to_owned()
+        )]
+    );
 }
 
 #[test]

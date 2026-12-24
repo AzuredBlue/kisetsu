@@ -28,6 +28,7 @@ pub mod notices;
 pub mod older_files;
 pub mod paths;
 pub mod profiles;
+pub mod push;
 pub mod shows;
 pub mod tags;
 pub mod watched;

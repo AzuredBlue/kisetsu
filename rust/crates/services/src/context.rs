@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::anilist::{AniListError, ListEntry, Schedules};
+use kisetsu_clients::push::{Message, Target};
 use kisetsu_clients::qbittorrent::Qbit;
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
 use kisetsu_db::rusqlite::{Connection, OptionalExtension};
@@ -29,9 +30,13 @@ impl Clock for SystemClock {
     }
 }
 
-/// Where desktop notifications go: a title, a body and the address of a cover image.
+/// Where notifications go: a title, a body and the address of a cover image.
 pub trait Notify {
+    /// Shows one on the desktop.
     fn notify(&self, title: &str, body: &str, cover_url: Option<&str>);
+
+    /// Sends one to a service, from a background thread.
+    fn push(&self, target: Target, message: Message);
 }
 
 /// The tags that mark a torrent while its hash is not known yet. Each is used once.

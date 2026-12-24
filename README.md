@@ -20,7 +20,7 @@ It's a small program written in Rust that runs in the background on Windows or L
 - Swaps a release for its v2 when one comes out.
 - Renames the files, if you want.
 - Shows a calendar of what airs when.
-- Notifies you on the desktop when an episode is downloaded, or when something goes wrong.
+- Notifies you when an episode is downloaded, or when something goes wrong: on the desktop, and on your phone through ntfy, Telegram or Discord.
 - Backs up your settings, shows, feeds and history every day, or to one file so you can move to another PC.
 
 ## Installation
@@ -119,6 +119,17 @@ The format needs `{episode}` or `{source}`. The rest is optional.
 | `{anilist}` | The show's AniList ID |
 
 </details>
+
+## Notifications on your phone
+
+In **Settings**, under **Notifications**, choose a service in **Send to** and press **Send test**:
+
+- **ntfy**: install the [ntfy](https://ntfy.sh) app and subscribe to a topic with a name nobody can guess, as anyone who knows it can read it. Enter its address, such as `https://ntfy.sh/my-secret-topic`.
+- **Telegram**: create a bot with [@BotFather](https://t.me/BotFather) and enter its token. Send your bot any message, then press **Find my chat**.
+- **Discord**: in the channel's settings, under **Integrations**, create a webhook and enter its URL.
+- **Webhook**: any address that takes a JSON `POST`, such as Home Assistant or n8n. It gets `title`, `message` and `image` (the show's cover, or `null`).
+
+These addresses and tokens are not in backups.
 
 ## Updating
 

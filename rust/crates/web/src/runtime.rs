@@ -5,6 +5,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
+use kisetsu_clients::push::Pusher;
 use kisetsu_clients::qbittorrent::{Qbit, QbitClient, QbitError};
 use kisetsu_clients::traffic;
 use kisetsu_engine::jobs::Jobs;
@@ -126,6 +127,8 @@ pub struct Runtime {
     pub logs: Arc<LogRing>,
     pub sandbox: bool,
     pub probe: Probe,
+    /// Sends notifications to the service the user chose.
+    pub push: Arc<Pusher>,
     pub tray: Arc<dyn TrayControl>,
     pub autostart: Arc<dyn AutostartControl>,
     pub updates: Arc<dyn UpdateControl>,
@@ -170,6 +173,7 @@ impl Runtime {
             logs,
             sandbox,
             probe: Box::new(probe_qbit),
+            push: Arc::new(Pusher::new(Box::new(|| {}))),
             tray: Arc::new(NoTray),
             autostart: Arc::new(NoAutostart),
             updates: Arc::new(NoUpdates),

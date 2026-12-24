@@ -7,7 +7,8 @@
 //! restore that fails changes nothing.
 //!
 //! The qBittorrent password is never in a backup: a stored password only goes to the host it was
-//! saved for, and a file that held it would undo that for anyone who can open the UI. The covers
+//! saved for, and a file that held it would undo that for anyone who can open the UI. Nor is the
+//! service notifications are sent to: a restore keeps the one set here. The covers
 //! and the saved AniList list are caches, and refill by themselves.
 
 use std::fs::File;
@@ -32,7 +33,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::context::{Caches, Context, get_state, iso_utc, set_state, setup_completed};
 use crate::error::{Error, Result};
-use crate::{notices, paths};
+use crate::{notices, paths, push};
 
 /// Where automatic backups go, as the user wrote it; blank is a folder beside the database.
 const FOLDER_KEY: &str = "backup_dir";
@@ -203,6 +204,9 @@ fn copy_tables(source: &Connection, target: &Connection) -> kisetsu_db::rusqlite
                 && let Some(at) = names.iter().position(|name| name == "qbit_password")
             {
                 values[at] = Sql::Text(String::new());
+            }
+            if table == "app_state" && values.contains(&Sql::Text(push::TARGET_KEY.to_owned())) {
+                continue;
             }
             insert.execute(params_from_iter(values))?;
         }
@@ -504,7 +508,7 @@ pub fn automatic(ctx: &mut Context<'_>) -> Result<()> {
     };
     if !error.is_empty() && before.error.is_empty() {
         warn!("Automatic backup failed: {error}");
-        notices::backup_failed(ctx, &error);
+        notices::backup_failed(ctx, &error)?;
     }
     if error != before.error {
         set_state(ctx.conn, ERROR_KEY, &error)?;
@@ -577,6 +581,7 @@ pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result
         String::new()
     };
     let source = store::connect(&staged.db_path).map_err(restore_failed)?;
+    let service = push::target(ctx.conn)?;
     let saved = safety_copy(ctx, "restore").map_err(restore_failed)?;
     ctx.conn
         .execute_batch("SAVEPOINT restore")
@@ -595,6 +600,9 @@ pub fn restore(ctx: &mut Context<'_>, staged: &Staged, password: &str) -> Result
             .conn
             .execute_batch("ROLLBACK TO restore; RELEASE restore");
         return Err(restore_failed(error).into());
+    }
+    if service.is_some() {
+        push::set_target(ctx.conn, service.as_ref())?;
     }
     ctx.checkpoint().map_err(restore_failed)?;
     *ctx.caches = Caches::default();
@@ -638,6 +646,16 @@ mod tests {
         }
     }
 
+    fn webhook(address: &str) -> Option<kisetsu_clients::push::Target> {
+        push::Change {
+            service: Some("webhook".to_owned()),
+            address: Some(address.to_owned()),
+            ..push::Change::default()
+        }
+        .apply(None)
+        .unwrap()
+    }
+
     #[test]
     fn every_table_is_copied() {
         let conn = open_in_memory().unwrap();
@@ -667,6 +685,7 @@ mod tests {
             ctx.settings.qbit_password = "secret".to_owned();
             ctx.settings.update(&source).unwrap();
             feed("one").insert(&source).unwrap();
+            push::set_target(&source, webhook("https://source/hook").as_ref()).unwrap();
         }
         let archive = dir.path().join("backup.zip");
         let ctx = Context::new(&source, START, &mut caches).unwrap();
@@ -683,6 +702,10 @@ mod tests {
         let mut other = Caches::default();
         let mut ctx = Context::new(&target, START, &mut other).unwrap();
         assert!(preview(&ctx, &staged).unwrap().password_needed);
+        let unpacked = store::connect(&staged.db_path).unwrap();
+        assert!(push::target(&unpacked).unwrap().is_none());
+        drop(unpacked);
+        push::set_target(&target, webhook("https://here/hook").as_ref()).unwrap();
         let restored = restore(&mut ctx, &staged, "typed").unwrap();
         assert_eq!(restored.theme.as_deref(), Some("dark"));
         assert!(restored.saved_as.is_some());
@@ -692,6 +715,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(settings.qbit_password, "typed");
+        assert!(push::target(&target).unwrap() == webhook("https://here/hook"));
         assert_eq!(settings.qbit_host, "http://nas:8080");
     }
 

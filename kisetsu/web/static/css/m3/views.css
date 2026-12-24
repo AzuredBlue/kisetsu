@@ -361,13 +361,13 @@ span.history-show { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-ori
 .form-grid { container-type: inline-size; }
 .settings-cols { display: grid; gap: 2rem; align-items: start; }
 .settings-col { display: contents; }
-.sec-downloads { order: 1; } .sec-connections { order: 2; } .sec-appearance { order: 3; } .sec-backup { order: 4; } .sec-version { order: 5; }
+.sec-downloads { order: 1; } .sec-connections { order: 2; } .sec-notifications { order: 3; } .sec-appearance { order: 4; } .sec-backup { order: 5; } .sec-version { order: 6; }
 /* The sections side by side when there is room; on one column they keep their natural order. */
 @container (min-width: 56rem) {
   .settings-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; }
   .settings-col { display: grid; gap: 2rem; align-content: start; min-width: 0; }
 }
-.set-row:has(.set-stack) { flex-direction: column; align-items: stretch; & .set-text { flex: none; } & .field-hint { padding: 0 1rem; } & .row { flex-wrap: wrap; gap: .75rem; } }
+.set-row:has(.set-stack) { flex-direction: column; align-items: stretch; & .set-text { flex: none; } & .set-stack .field-hint { padding: 0 1rem; } & .row { flex-wrap: wrap; gap: .75rem; } }
 .adv > .card + .danger-zone { margin-top: 1rem; background: none; & .set-row { border-radius: var(--large); } }
 .danger-zone .btn.danger { --box: var(--error-container); --on: var(--on-error-container); }
 .test-ok { color: var(--ok); font: var(--label-large); }

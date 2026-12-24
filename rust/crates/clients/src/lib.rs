@@ -15,6 +15,7 @@ pub mod listing_pages;
 pub mod notify;
 pub mod nyaa;
 pub mod palette;
+pub mod push;
 pub mod qbittorrent;
 pub mod rss;
 pub mod sandbox;

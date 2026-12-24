@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use kisetsu_clients::notify::Notifier;
 use kisetsu_clients::palette::WebImages;
+use kisetsu_clients::push::{Message, Pusher, Target};
 use kisetsu_clients::qbittorrent::QbitClient;
 use kisetsu_clients::sandbox::{DOWNLOAD_SECONDS, SandboxQbit, SandboxState};
 use kisetsu_clients::toast;
@@ -91,26 +92,32 @@ fn qbit_factory(sandbox: bool, database: &Path) -> QbitFactory {
     })
 }
 
-/// Announces finished downloads on the desktop, from a background thread.
-struct DesktopNotices(Arc<Notifier>);
+/// Sends notifications to the desktop and to the user's service, from background threads.
+struct Notices {
+    desktop: Arc<Notifier>,
+    service: Arc<Pusher>,
+}
 
-impl Notify for DesktopNotices {
+impl Notify for Notices {
     fn notify(&self, title: &str, body: &str, cover_url: Option<&str>) {
-        self.0.notify(title, body, cover_url);
+        self.desktop.notify(title, body, cover_url);
+    }
+
+    fn push(&self, target: Target, message: Message) {
+        self.service.push(target, message);
     }
 }
 
 /// The desktop notifier, keeping covers in the config folder (else beside the database).
-fn desktop_notices(database: &Path) -> Arc<dyn Notify + Send + Sync> {
+fn desktop_notifier(database: &Path) -> Notifier {
     let folder = store::config_dir()
         .or_else(|| database.parent().map(Path::to_path_buf))
         .unwrap_or_default();
-    let notifier = Notifier::new(
+    Notifier::new(
         Arc::new(WebImages::default()),
         folder.join("covers"),
         toast::system_backend(),
-    );
-    Arc::new(DesktopNotices(Arc::new(notifier)))
+    )
 }
 
 /// Runs Kisetsu until Ctrl+C (or the platform's stop signal).
@@ -143,7 +150,15 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     let mut list_cache = database.clone().into_os_string();
     list_cache.push(".userlist.json");
     let mut parts = Parts::new(qbit_factory(sandbox, &database));
-    parts.notifier = Some(desktop_notices(&database));
+    let changes = parts.bus.clone();
+    // The Settings page shows how the last message went.
+    let push = Arc::new(Pusher::new(Box::new(move || {
+        changes.publish(["settings"]);
+    })));
+    parts.notifier = Some(Arc::new(Notices {
+        desktop: Arc::new(desktop_notifier(&database)),
+        service: Arc::clone(&push),
+    }));
     let engine = Arc::new(Engine::start(&database, parts)?);
     if let Err(error) = engine.call(profiles::ensure_default) {
         warn!("Could not set up the default profile: {error}");
@@ -190,6 +205,7 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
         logs,
         sandbox,
     );
+    runtime.push = push;
     runtime.tray = Arc::clone(&tray) as Arc<dyn TrayControl>;
     if let Some(autostart) = autostart {
         runtime.autostart = autostart;

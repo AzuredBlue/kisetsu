@@ -1474,7 +1474,7 @@ fn mark_missed(
         )?;
         missed.push(episode);
     }
-    notices::missed(ctx, show, &missed);
+    notices::missed(ctx, show, &missed)?;
     ctx.emit(&[&format!("show:{}", show.id.unwrap_or_default())]);
     Ok(numbers.len())
 }

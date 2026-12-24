@@ -126,6 +126,8 @@ pub(crate) const ROUTES: &[Route] = &[
         settings::watched_preview,
     ),
     route("POST", "/api/settings/test-qbit", settings::test_qbit),
+    route("POST", "/api/settings/test-push", settings::test_push),
+    route("POST", "/api/settings/find-chat", settings::find_chat),
     route("POST", "/api/settings/sync-anilist", settings::sync_anilist),
     route("POST", "/api/settings/clear-all", settings::clear_all),
     route("GET", "/api/setup/status", setup::status),

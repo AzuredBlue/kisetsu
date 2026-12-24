@@ -5,6 +5,7 @@ import { go, onLeave } from '../router.js';
 import { autostart as autostartData, settings as settingsData, tray as trayData, update as updateData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
 import { exportBackup, restoreBackup } from '../components/Backup.js';
+import { SendTo } from '../components/SendTo.js';
 import { Seg, SaveBar, SetRow, Swatches } from '../components/Controls.js';
 import { LoadError } from '../components/LoadError.js';
 import { confirmDialog, confirmDiscard, showModal } from '../components/Modal.js';
@@ -18,6 +19,7 @@ const NUMBER_FIELDS = ['default_seed_ratio', 'anilist_sync_minutes', 'feed_refre
 function initialForm(s) {
   return {
     rename_template: s.rename_template, backup_dir: s.backup_dir,
+    push_service: s.push_service, push_address: '', push_token: '', push_chat: s.push_chat,
     qbit_host: s.qbit_host, qbit_username: s.qbit_username, qbit_password: '', base_dir: s.base_dir, default_category: s.default_category,
     default_seed_ratio: s.default_seed_ratio, anilist_username: s.anilist_username, anilist_sync_minutes: s.anilist_sync_minutes,
     feed_refresh_minutes: s.feed_refresh_minutes, hunt_interval_minutes: s.hunt_interval_minutes, early_air_tolerance_hours: s.early_air_tolerance_hours,
@@ -329,7 +331,6 @@ export function Settings() {
             <${SetRow} name="Delete watched" hint="Delete each download with its files after you watch it."><${Seg} label="Delete watched" value=${data.delete_watched} onChange=${setDeleteWatched} options=${[[true, 'On'], [false, 'Off']]} /><//>
             <${SetRow} name="Preferred quality" hint="If a feed lacks this quality, Kisetsu takes the next higher one."><${Seg} label="Preferred quality" value=${data.min_resolution} onChange=${setMinResolution} options=${[[480, '480p'], [720, '720p'], [1080, '1080p']]} /><//>
             <${SetRow} name="Automatic quality upgrades" hint="Upgrade unwatched episodes when the same feed offers a higher resolution."><${Seg} label="Automatic quality upgrades" value=${data.quality_upgrades} onChange=${async on => { if (await applyNow({ quality_upgrades: on })) reload(); }} options=${[[true,'On'],[false,'Off']]} /><//>
-            <${SetRow} name="Notifications" hint="On this computer's desktop: finished downloads, and episodes, feeds or backups with a problem."><${Seg} label="Notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
           </div>
         </section>
         <section class="sec-downloads">
@@ -378,6 +379,13 @@ export function Settings() {
               </div>
             <//>
             <${SetRow} name="AniList username" htmlFor="set-anilist" hint="Follows your Watching and Planning lists." size="mid"><input id="set-anilist" class="field" placeholder=" " ...${bind('anilist_username')} /><//>
+          </div>
+        </section>
+        <section class="sec-notifications">
+          <h2 class="section-title section-gap">Notifications</h2>
+          <div class="card card-divided form-grid">
+            <${SetRow} name="Desktop" hint="On the computer Kisetsu runs on: finished downloads, and episodes, feeds or backups with a problem."><${Seg} label="Desktop notifications" value=${data.desktop_notifications} onChange=${setNotifications} options=${[[true, 'On'], [false, 'Off']]} /><//>
+            <${SendTo} form=${form} data=${data} />
           </div>
         </section>
         <section class="sec-appearance">
