@@ -663,6 +663,41 @@ pub fn apply_schedules(
     Ok((updated, missing))
 }
 
+/// Whether the last episode has aired and nothing is left to download, for a show whose next air
+/// time AniList has already cleared.
+///
+/// A missed episode leaves the show to the list sync: a search that finds a release for one
+/// reopens the show, which must stay open until it is grabbed.
+fn season_over(ctx: &Context<'_>, show: &Show) -> Result<bool> {
+    let last_aired = Episode::find(
+        ctx.conn,
+        "WHERE show_id = ? AND number = ?",
+        (show.id, show.total_episodes),
+    )?
+    .and_then(|episode| episode.air_at)
+    .is_some_and(|air_at| air_at <= ctx.now);
+    let missed = Episode::find(
+        ctx.conn,
+        "WHERE show_id = ? AND status = 'MISSED'",
+        [show.id],
+    )?
+    .is_some();
+    Ok(last_aired && !missed && final_episode_accounted(ctx, show)?)
+}
+
+/// Marks the show completed; returns the line to log.
+fn finish(ctx: &Context<'_>, show: &mut Show) -> Result<String> {
+    show.next_airing_episode = None;
+    show.next_airing_at = None;
+    show.completed = true;
+    show.update(ctx.conn)?;
+    let total = show.total_episodes.unwrap_or_default();
+    Ok(format!(
+        "'{}' finished ({total}/{total} episodes).",
+        show.title(&ctx.settings.title_language)
+    ))
+}
+
 /// Deals with shows whose AniList air time has passed.
 ///
 /// The schedule is never invented: an overdue episode is recorded as aired against its real air
@@ -671,6 +706,10 @@ pub fn apply_schedules(
 pub fn rollover(ctx: &mut Context<'_>) -> Result<Vec<String>> {
     let mut logs = Vec::new();
     for mut show in Show::select(ctx.conn, "WHERE completed = 0 ORDER BY id", [])? {
+        if show.next_airing_at.is_none() && !show.paused && season_over(ctx, &show)? {
+            logs.push(finish(ctx, &mut show)?);
+            continue;
+        }
         let Some(next_at) = show
             .next_airing_at
             .filter(|at| !show.paused && *at <= ctx.now)
@@ -685,14 +724,7 @@ pub fn rollover(ctx: &mut Context<'_>) -> Result<Vec<String>> {
             && current >= total
         {
             if final_episode_accounted(ctx, &show)? {
-                show.next_airing_episode = None;
-                show.next_airing_at = None;
-                show.completed = true;
-                show.update(ctx.conn)?;
-                logs.push(format!(
-                    "'{}' finished ({total}/{total} episodes).",
-                    show.title(&ctx.settings.title_language)
-                ));
+                logs.push(finish(ctx, &mut show)?);
             }
             continue;
         }
@@ -1008,6 +1040,58 @@ mod tests {
 
         ctx.now = moved;
         assert_eq!(schedules_due(&ctx).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_finale_downloaded_after_the_list_cleared_its_air_time_completes_the_show() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let mut entry = ListEntry {
+            status: kisetsu_clients::anilist::MediaStatus::Releasing,
+            total_episodes: Some(2),
+            next_airing_episode: Some(2),
+            next_airing_at: Some(START),
+            ..anilist_show(1, "Synthetic")
+        };
+        let added = apply_anilist(&mut ctx, std::slice::from_ref(&entry)).unwrap();
+        let show_id = added.added[0].id;
+        // The finale aired, but AniList does not call the show finished yet.
+        entry.next_airing_episode = None;
+        entry.next_airing_at = None;
+        apply_anilist(&mut ctx, &[entry]).unwrap();
+        let set = |number: i64, status: EpisodeStatus, air_at: Timestamp| {
+            let mut row =
+                Episode::find(&conn, "WHERE show_id = ? AND number = ?", (show_id, number))
+                    .unwrap()
+                    .unwrap();
+            row.status = status;
+            row.air_at = Some(air_at);
+            row.update(&conn).unwrap();
+        };
+        let completed = |ctx: &mut Context<'_>| {
+            rollover(ctx).unwrap();
+            Show::find(&conn, "WHERE id = ?", [show_id])
+                .unwrap()
+                .unwrap()
+                .completed
+        };
+        let week = SignedDuration::from_hours(7 * 24);
+        let (before, after) = (START - week, START + week);
+
+        set(1, EpisodeStatus::Completed, before);
+        set(2, EpisodeStatus::Wanted, START);
+        assert!(!completed(&mut ctx), "the finale is not downloaded");
+        set(2, EpisodeStatus::Completed, after);
+        assert!(!completed(&mut ctx), "the finale has not aired");
+        set(1, EpisodeStatus::Missed, before);
+        set(2, EpisodeStatus::Completed, START);
+        assert!(
+            !completed(&mut ctx),
+            "a missed episode may still be grabbed"
+        );
+        set(1, EpisodeStatus::Completed, before);
+        assert!(completed(&mut ctx));
     }
 
     #[test]
