@@ -363,7 +363,7 @@ pub(super) fn delete_preview(call: &mut Call<'_, '_>) -> ApiResult {
     let id = show_only(call)?;
     let preview = call.runtime().engine.call(move |ctx| {
         let show = show_or_404(ctx, id)?;
-        let torrents = library::show_torrent_preview(ctx, &show)?;
+        let torrents = library::deletable_torrents(ctx, &show)?;
         let hashes: Vec<String> = torrents
             .iter()
             .map(|torrent| torrent.hash.clone())

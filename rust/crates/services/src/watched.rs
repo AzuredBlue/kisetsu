@@ -397,7 +397,7 @@ fn sweep(ctx: &mut Context<'_>) -> Result<bool> {
 /// Only torrents whose content paths nest can have files in common (a batch put straight in a
 /// show's folder holds that folder, as the singles next to it do), so only theirs are listed and
 /// compared.
-fn delete_torrents(ctx: &mut Context<'_>, hashes: &[String]) -> Result<()> {
+pub(crate) fn delete_torrents(ctx: &mut Context<'_>, hashes: &[String]) -> Result<()> {
     let torrents = ctx.qbit()?.torrents().clone();
     let going: HashSet<&str> = hashes.iter().map(String::as_str).collect();
     let mut listed: HashMap<String, HashSet<String>> = HashMap::new();

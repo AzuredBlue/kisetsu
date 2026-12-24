@@ -435,9 +435,8 @@ pub fn delete_show(
     // Only a tag Kisetsu put on this show's torrents is its own to clear.
     let show_tag = show.qbit_tag.clone().filter(|tag| !tag.is_empty());
     for mut episode in Episode::select(ctx.conn, "WHERE show_id = ? ORDER BY id", [show.id])? {
-        // What is still downloading may be finished by now, so its files only go if the user asked for that.
-        let leave = !(options.delete_torrents && options.delete_files);
-        downloads::cancel_episode(ctx, show, &mut episode, reason, false, leave)?;
+        // The torrents to delete are in `hashes`; another show may follow any other.
+        downloads::cancel_episode(ctx, show, &mut episode, reason, false, true)?;
     }
     if options.dismiss {
         let row = DismissedShow {
@@ -451,7 +450,11 @@ pub fn delete_show(
     ctx.conn
         .execute("DELETE FROM shows WHERE id = ?", [show.id])?;
     if !hashes.is_empty() {
-        ctx.qbit()?.delete(&hashes, options.delete_files)?;
+        if options.delete_files {
+            watched::delete_torrents(ctx, &hashes)?;
+        } else {
+            ctx.qbit()?.delete(&hashes, false)?;
+        }
     }
     match show_tag {
         // The torrents stay, so the tag does too until none carries it; housekeeping clears it then.

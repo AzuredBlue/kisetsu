@@ -169,7 +169,7 @@ impl PreviewEntry {
     }
 }
 
-/// The torrents deleting a show removes.
+/// The torrents of a show.
 ///
 /// Torrents Kisetsu lost track of are found in its category under the show's own save folder,
 /// unless another show saves to the same folder. A series folder can also hold the torrents of
@@ -265,9 +265,21 @@ fn first_air(ctx: &Context<'_>, show: &Show) -> Result<Option<Timestamp>> {
     Ok(first)
 }
 
+/// The torrents deleting a show removes: its own, except one a download of another show follows
+/// too, as from a batch of several seasons.
+pub fn deletable_torrents(ctx: &mut Context<'_>, show: &Show) -> Result<Vec<PreviewEntry>> {
+    let mut others = HashSet::new();
+    for other in Show::select(ctx.conn, "WHERE id != ? ORDER BY id", [show.id])? {
+        others.extend(show_torrent_hashes(ctx, &other)?);
+    }
+    let mut entries = show_torrent_preview(ctx, show)?;
+    entries.retain(|entry| !others.contains(&entry.hash));
+    Ok(entries)
+}
+
 /// The hashes of every torrent a deleted show leaves in qBittorrent.
 pub fn find_show_torrents(ctx: &mut Context<'_>, show: &Show) -> Result<Vec<String>> {
-    let mut hashes: Vec<String> = show_torrent_preview(ctx, show)?
+    let mut hashes: Vec<String> = deletable_torrents(ctx, show)?
         .into_iter()
         .map(|entry| entry.hash)
         .collect();

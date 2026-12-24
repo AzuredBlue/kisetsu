@@ -2083,3 +2083,99 @@ fn same_version_quality_upgrade_is_opt_in_and_keeps_old_until_finished() {
     assert_eq!(env.qbit().truth.len(), 1);
     assert!(env.qbit().truth.contains_key(&new));
 }
+
+/// Two seasons of a show whose first episodes both follow one torrent, as from a batch of both.
+fn two_shows_on_one_torrent(env: &Env, state: &'static str) -> String {
+    let torrent = env.qbit().seed(Seed {
+        finished: state == "DONE",
+        ..Seed::new("[Grp] Show S1+S2 [Batch]", "/anime/Show")
+    });
+    let hash = torrent.hash.clone();
+    env.engine
+        .call(move |ctx| {
+            for id in 1..=2 {
+                let show = kisetsu_services::shows::show_from_entry(
+                    &anilist_show(id, &format!("Show {id}")),
+                    false,
+                )
+                .insert(ctx.conn)?;
+                ctx.conn.execute(
+                    "INSERT INTO episodes(id, show_id, number, air_at, schedule_state, status, attempts)
+                     VALUES (?1, ?1, 1, '2026-09-25 00:00:00', 'AIRED', 'WANTED', 0)",
+                    [show],
+                )?;
+                let columns = "episode_id, title, version, batch, info_hash, state, attempts, \
+                     adopted, created_at, updated_at";
+                ctx.conn.execute(
+                    &format!(
+                        "INSERT INTO downloads({columns}) VALUES (?1, 'Batch', 1, 1, ?2, ?3, 1, 0, \
+                         '2026-09-26 00:00:00', '2026-09-26 00:00:00')"
+                    ),
+                    (show, &hash, state),
+                )?;
+                ctx.conn.execute(
+                    "UPDATE episodes SET current_download_id = ?1 WHERE id = ?2",
+                    (ctx.conn.last_insert_rowid(), show),
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    full_sync(env);
+    torrent.hash
+}
+
+fn delete_with_files(env: &Env, anilist_id: i64) {
+    use kisetsu_services::shows::{Delete, delete_show};
+
+    let mut show = env.show(anilist_id);
+    env.engine
+        .call(move |ctx| {
+            let options = Delete {
+                dismiss: true,
+                delete_torrents: true,
+                delete_files: true,
+                hashes: None,
+            };
+            delete_show(ctx, &mut show, "Show deleted by user.", options)
+        })
+        .unwrap();
+}
+
+#[test]
+fn deleting_a_show_keeps_a_torrent_another_show_uses_until_that_one_goes_too() {
+    for state in ["DONE", "DOWNLOADING"] {
+        let env = Env::new();
+        let hash = two_shows_on_one_torrent(&env, state);
+        delete_with_files(&env, 1);
+        assert!(env.qbit().truth.contains_key(&hash), "{state}");
+        assert!(env.qbit().deleted_with_files.is_empty(), "{state}");
+        delete_with_files(&env, 2);
+        assert!(!env.qbit().truth.contains_key(&hash), "{state}");
+        assert_eq!(env.qbit().deleted_with_files.last(), Some(&hash), "{state}");
+    }
+}
+
+#[test]
+fn deleting_a_show_keeps_files_a_torrent_that_stays_also_has() {
+    let env = Env::new();
+    let batch = two_shows_on_one_torrent(&env, "DONE");
+    let single = env
+        .qbit()
+        .seed(Seed::new("02.mkv", "/anime/Show/[Grp] Show S1+S2 [Batch]"));
+    env.qbit().file_names.insert(
+        batch.clone(),
+        vec!["[Grp] Show S1+S2 [Batch]/02.mkv".to_owned()],
+    );
+    env.engine
+        .call(|ctx| {
+            ctx.conn
+                .execute("DELETE FROM downloads WHERE episode_id = 2", [])?;
+            Ok(())
+        })
+        .unwrap();
+    delete_with_files(&env, 1);
+    assert!(!env.qbit().truth.contains_key(&batch));
+    assert!(env.qbit().truth.contains_key(&single.hash));
+    assert!(env.qbit().deleted_with_files.is_empty());
+}
