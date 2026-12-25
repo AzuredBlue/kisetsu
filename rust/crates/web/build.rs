@@ -1,6 +1,7 @@
-//! Builds the UI's files into the program: a table of each file's path under `/static`, its bytes
-//! and the first ten hex digits of its SHA-1. The scripts go in as one file, since a browser takes
-//! far longer to load fifty modules than one, even from its cache.
+//! Builds the UI's files into the program: a table of each file's path under `/static`, its bytes,
+//! the first ten hex digits of its SHA-1 and, for scripts and styles, its bytes compressed. The
+//! scripts go in as one file, since a browser takes far longer to load fifty modules than one, even
+//! from its cache.
 
 #![expect(
     clippy::panic,
@@ -8,9 +9,12 @@
 )]
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use sha1_smol::Sha1;
 
 const BUNDLE: &str = "app.js";
@@ -178,15 +182,26 @@ fn main() {
             files.push((relative, path));
         }
     }
-    let mut table = String::from("pub(crate) static EMBEDDED: &[(&str, &[u8], &str)] = &[\n");
+    let mut table =
+        String::from("pub(crate) static EMBEDDED: &[(&str, &[u8], &str, &[u8])] = &[\n");
     for (relative, path) in &files {
         let bytes = fs::read(path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let gzip = if relative.ends_with(".js") || relative.ends_with(".css") {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+            encoder
+                .write_all(&bytes)
+                .and_then(|()| encoder.finish())
+                .unwrap_or_else(|error| panic!("cannot compress {relative}: {error}"))
+        } else {
+            Vec::new()
+        };
         let digest: String = Sha1::from(bytes).digest().to_string()[..10].to_owned();
         let _ = writeln!(
             table,
-            "    ({relative:?}, include_bytes!({:?}), {digest:?}),",
-            path.display().to_string()
+            "    ({relative:?}, include_bytes!({:?}), {digest:?}, b\"{}\"),",
+            path.display().to_string(),
+            gzip.escape_ascii()
         );
     }
     table.push_str("];\n");

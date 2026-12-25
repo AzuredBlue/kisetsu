@@ -25,6 +25,9 @@ const CACHE_FOREVER: &str = "public, max-age=31536000, immutable";
 
 include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
 
+/// A built-in file: its path, bytes and hash, and its bytes compressed if it is a script or style.
+type BuiltIn = (&'static str, &'static [u8], &'static str, &'static [u8]);
+
 /// The UI's files: built into the program, or read from a folder.
 #[derive(Debug, Clone)]
 pub struct Assets {
@@ -36,6 +39,8 @@ struct Found {
     bytes: Cow<'static, [u8]>,
     etag: String,
     modified: Option<i64>,
+    /// The bytes compressed with gzip; empty when there is no such copy.
+    gzip: &'static [u8],
 }
 
 impl Assets {
@@ -49,16 +54,16 @@ impl Assets {
         Self { dir: None }
     }
 
-    fn built_in(relative: &str) -> Option<&'static (&'static str, &'static [u8], &'static str)> {
+    fn built_in(relative: &str) -> Option<&'static BuiltIn> {
         let relative = relative.trim_start_matches('/');
-        EMBEDDED.iter().find(|(path, _, _)| *path == relative)
+        EMBEDDED.iter().find(|(path, ..)| *path == relative)
     }
 
     /// The first ten hex digits of the SHA-1 of the file, or `0` when it cannot be read.
     fn digest(&self, relative: &str) -> String {
         let Some(dir) = &self.dir else {
             return Self::built_in(relative)
-                .map_or("0", |(_, _, digest)| digest)
+                .map_or("0", |(_, _, digest, _)| digest)
                 .to_owned();
         };
         locate(dir, relative)
@@ -94,11 +99,12 @@ impl Assets {
 
     fn read(&self, relative: &str) -> Option<Found> {
         let Some(dir) = &self.dir else {
-            let (_, bytes, digest) = Self::built_in(relative)?;
+            let (_, bytes, digest, gzip) = Self::built_in(relative)?;
             return Some(Found {
                 bytes: Cow::Borrowed(bytes),
                 etag: format!("\"{digest}\""),
                 modified: None,
+                gzip,
             });
         };
         let path = locate(dir, relative)?;
@@ -118,6 +124,7 @@ impl Assets {
             modified: Some(
                 modified.map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0)),
             ),
+            gzip: &[],
         })
     }
 
@@ -177,29 +184,45 @@ impl Assets {
     }
 
     /// A file under `/static`: served for a year when the URL carries its hash, and revalidated
-    /// otherwise. Honours ranges and conditional requests.
+    /// otherwise. Honours ranges and conditional requests, and sends the compressed copy, if there
+    /// is one, to a client that takes it.
     pub fn file(&self, relative: &str, request: &Request<'_>) -> Response {
         let Some(Found {
-            bytes,
-            etag,
+            mut bytes,
+            mut etag,
             modified,
+            gzip,
         }) = self.read(relative)
         else {
             return not_found();
         };
+        // A range is always one of the plain file.
+        let packed = !gzip.is_empty()
+            && request.header("range").is_none()
+            && request.header("accept-encoding").is_some_and(accepts_gzip);
+        if packed {
+            bytes = Cow::Borrowed(gzip);
+            etag.insert_str(1, "gz-");
+        }
         let versioned = request.raw_query.contains("v=");
         let cache = if versioned { CACHE_FOREVER } else { "no-cache" };
-        if is_unchanged(request, &etag, modified) {
-            return Response::new(304, Body::Empty)
+        let tagged = |response: Response| {
+            let response = response
                 .with("cache-control", cache)
-                .with("etag", etag);
+                .with("etag", etag.clone());
+            if gzip.is_empty() {
+                response
+            } else {
+                response.with("vary", "accept-encoding")
+            }
+        };
+        if is_unchanged(request, &etag, modified) {
+            return tagged(Response::new(304, Body::Empty));
         }
         let size = bytes.len();
         let base = |response: Response| {
-            let response = response
-                .with("accept-ranges", "bytes")
-                .with("cache-control", cache)
-                .with("etag", etag.clone());
+            let ranges = if packed { "none" } else { "bytes" };
+            let response = tagged(response).with("accept-ranges", ranges);
             match modified {
                 Some(seconds) => response.with("last-modified", http_date(seconds)),
                 None => response,
@@ -221,7 +244,14 @@ impl Assets {
             }
             Some(ByteRange::Whole) | None => {}
         }
-        base(Response::new(200, Body::Bytes(bytes.into_owned())).with("content-type", content_type))
+        let whole = base(
+            Response::new(200, Body::Bytes(bytes.into_owned())).with("content-type", content_type),
+        );
+        if packed {
+            whole.with("content-encoding", "gzip")
+        } else {
+            whole
+        }
     }
 }
 
@@ -295,6 +325,17 @@ pub(crate) fn http_date(seconds: i64) -> String {
         .unwrap_or_default()
 }
 
+/// Whether an `Accept-Encoding` header names gzip without a weight of zero.
+fn accepts_gzip(accepted: &str) -> bool {
+    accepted.split(',').any(|coding| {
+        let (name, weight) = coding.split_once(';').unwrap_or((coding, ""));
+        let refused = weight
+            .split_once('=')
+            .is_some_and(|(_, weight)| weight.trim().parse() == Ok(0.0_f32));
+        name.trim().eq_ignore_ascii_case("gzip") && !refused
+    })
+}
+
 /// Whether the client holds the current file: its `ETag`, or else the time it was fetched after
 /// the file last changed.
 fn is_unchanged(request: &Request<'_>, etag: &str, modified: Option<i64>) -> bool {
@@ -356,6 +397,10 @@ fn byte_range(header: &str, size: usize) -> ByteRange {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+
+    use flate2::read::GzDecoder;
+
     use super::*;
 
     #[test]
@@ -395,6 +440,73 @@ mod tests {
         assert!(page.contains(&format!("src=\"/static/app.js?v={digest}\"")));
         assert!(!page.contains("importmap") && !page.contains("@@"));
         assert!(Assets::embedded().read("js/main.js").is_none());
+    }
+
+    #[test]
+    fn gzip_is_taken_only_when_named_and_not_refused() {
+        for taken in ["gzip", "deflate, GZIP;q=0.5, br", "gzip ; q = 1.0"] {
+            assert!(accepts_gzip(taken), "{taken}");
+        }
+        for refused in ["", "br", "*", "x-gzip", "gzip;q=0", "gzip; Q=0.000, br"] {
+            assert!(!accepts_gzip(refused), "{refused}");
+        }
+    }
+
+    fn get(path: &str, headers: &[(&str, &str)]) -> Response {
+        let request = Request {
+            method: "GET".to_owned(),
+            raw_path: String::new(),
+            path: String::new(),
+            raw_query: String::new(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            body: &mut std::io::empty(),
+        };
+        Assets::embedded().file(path, &request)
+    }
+
+    fn bytes(response: Response) -> Vec<u8> {
+        match response.body {
+            Body::Bytes(bytes) => bytes,
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn scripts_are_sent_compressed_to_a_client_that_takes_gzip() {
+        let gzip = ("accept-encoding", "gzip, br");
+        let plain = get("app.js", &[]);
+        let packed = get("app.js", &[gzip]);
+        assert_eq!(plain.header("content-encoding"), None);
+        assert_eq!(plain.header("accept-ranges"), Some("bytes"));
+        assert_eq!(packed.header("content-encoding"), Some("gzip"));
+        assert_eq!(packed.header("accept-ranges"), Some("none"));
+        let etag = packed.header("etag").unwrap_or_default().to_owned();
+        assert_ne!(plain.header("etag"), Some(etag.as_str()));
+
+        let held = ("if-none-match", etag.as_str());
+        let unchanged = get("app.js", &[gzip, held]);
+        assert_eq!(unchanged.status, 304);
+        assert_eq!(get("app.js", &[held]).status, 200);
+        let part = get("app.js", &[gzip, ("range", "bytes=0-9")]);
+        assert_eq!(part.status, 206);
+        assert_eq!(part.header("content-encoding"), None);
+        for response in [&plain, &packed, &unchanged, &part] {
+            assert_eq!(response.header("vary"), Some("accept-encoding"));
+        }
+
+        let whole = bytes(plain);
+        assert_eq!(bytes(part), whole[..10]);
+        let mut unpacked = Vec::new();
+        let read = GzDecoder::new(bytes(packed).as_slice()).read_to_end(&mut unpacked);
+        assert!(read.is_ok() && unpacked == whole);
+
+        let icon = get("favicon.ico", &[gzip]);
+        assert_eq!(icon.status, 200);
+        assert_eq!(icon.header("content-encoding"), None);
+        assert_eq!(icon.header("vary"), None);
     }
 
     #[test]

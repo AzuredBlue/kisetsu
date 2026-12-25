@@ -25,6 +25,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 quick-xml = "0.42.0"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+flate2 = "1.1.11"
 zip = { version = "7.3.0", default-features = false, features = ["deflate-flate2"] }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 rustix = { version = "1.1.6", default-features = false, features = ["time"] }

@@ -911,6 +911,7 @@ dependencies = [
 name = "kisetsu-web"
 version = "1.3.0"
 dependencies = [
+ "flate2",
  "gethostname",
  "jiff",
  "kisetsu-clients",
