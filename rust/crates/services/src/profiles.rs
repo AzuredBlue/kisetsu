@@ -355,15 +355,17 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Preview> {
             title: &title,
             trusted: row.get(3)?,
         };
-        let rank = profile.rank(listing, global, None);
+        let parsed = parse_release_title(&title);
+        let group = || parsed.release_group.as_deref();
+        let rank = profile.rank_by(listing, group, global, None);
         let reason = rank
             .is_none()
-            .then(|| profile.why_not(listing, global, None));
+            .then(|| profile.why_not_by(listing, group, global, None));
         let published = Option::<jiff::Timestamp>::read(row, 4)?;
         let mut show_ids = if matchers.is_empty() {
             Vec::new()
         } else {
-            matching_show_ids(&matchers, &parse_release_title(&title), None)
+            matching_show_ids(&matchers, &parsed, None)
         };
         show_ids
             .retain(|id| !published_before_air(published, premieres.get(id).copied(), tolerance));
@@ -372,7 +374,7 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Preview> {
             on_list: !show_ids.is_empty(),
             show_ids,
             feed,
-            group: extract_release_group_tag(&title),
+            group: parsed.release_group,
             rank,
             reason,
             title,
