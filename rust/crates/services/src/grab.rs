@@ -242,18 +242,17 @@ fn narrowed_for(base: Matcher, show: &Show, state: &ShowState, feed: &Feed) -> M
     if show.feed_state != FeedState::Locked || show.feed_id != feed.id {
         return base;
     }
-    let held: Vec<&str> = state
+    let held: Vec<Option<i64>> = state
         .episodes
         .iter()
         .filter(|episode| RELEASE_HOLDING.contains(&episode.status))
         .filter_map(|episode| state.current_of(episode))
         // A batch names its season its own way ("S01"), which says nothing of how the feed names
-        // single episodes.
-        .filter(|cur| {
-            cur.feed_id.is_none_or(|from| Some(from) == feed.id)
-                && !downloads::is_batch_download(cur)
-        })
-        .map(|cur| cur.title.as_str())
+        // single episodes. Same rule as `downloads::is_batch_download`, on the season's own parse.
+        .filter(|cur| !cur.batch && cur.feed_id.is_none_or(|from| Some(from) == feed.id))
+        .map(|cur| parse_release_title(&cur.title))
+        .filter(|release| !release.batch && release.pair.is_none())
+        .map(|release| release.named_season)
         .collect();
     narrow_to_feed(base, show.learned_name.as_deref(), &held)
 }
@@ -1804,6 +1803,43 @@ mod tests {
         let found = unmatched_releases(&ctx, &matcher, &feed, &HashSet::new(), 10).unwrap();
         let titles: Vec<_> = found.iter().map(|(item, _)| item.title.as_str()).collect();
         assert_eq!(titles, [batch]);
+    }
+
+    #[test]
+    fn a_locked_feed_requires_the_season_its_single_episodes_name() {
+        let conn = store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut qbit = FakeQbit::new(FakeClock::new(START));
+        let folder = tempfile::tempdir().unwrap();
+        let mut tags = CountedTags::default();
+        let mut ctx = Context::new(&conn, START, &mut caches)
+            .unwrap()
+            .with_qbit(&mut qbit)
+            .with_download_tags(&mut tags);
+        ctx.settings.base_dir = format!("{}/{{name}}", folder.path().display());
+        let first = START.checked_sub(168.hours()).unwrap();
+        let items = [("[G] Frieren - 01 [1080p]", None)];
+        let (show, feed, _) =
+            numbering_fixture(&mut ctx, "Frieren", r#"["Frieren"]"#, first, &items);
+        assert_eq!(grab_pass(&mut ctx, None, None).unwrap().started, 1);
+        let show = Show::find(&conn, "WHERE id=?", [show.id]).unwrap().unwrap();
+        assert_eq!(show.feed_state, FeedState::Locked);
+        for (title, batch, required) in [
+            ("[G] Frieren S02E01 [1080p]", false, (true, Some(2))),
+            // Naming no season counts too: later releases must not name one.
+            ("[G] Frieren - 01 [1080p]", false, (true, None)),
+            // What holds several episodes says nothing.
+            ("[G] Frieren S02E01 [1080p]", true, (false, None)),
+            ("[G] Frieren S02E01-E12 [1080p]", false, (false, None)),
+            ("[G] Frieren S02E01-E02 [1080p]", false, (false, None)),
+        ] {
+            conn.execute("UPDATE downloads SET title=?, batch=?", (title, batch))
+                .unwrap();
+            let facts = facts_for(&ctx, std::slice::from_ref(&show)).unwrap();
+            let state = show_state(&ctx, &show, &facts[0]).unwrap();
+            let matcher = matcher_for(&ctx, &show, &state, &feed);
+            assert_eq!((matcher.season_known, matcher.season), required, "{title}");
+        }
     }
 
     // A grab changes the show (the feed lock, its series tag) and the episode inside the

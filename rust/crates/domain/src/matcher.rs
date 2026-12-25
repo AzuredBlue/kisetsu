@@ -140,20 +140,17 @@ pub fn build_matcher(
 pub fn narrow_to_feed(
     matcher: Matcher,
     learned_name: Option<&str>,
-    held_titles: &[impl AsRef<str>],
+    held_seasons: &[Option<i64>],
 ) -> Matcher {
     if matcher.learned_pattern.is_none() {
         return matcher;
     }
-    let mut named: HashSet<i64> = held_titles
-        .iter()
-        .filter_map(|title| release_season(title.as_ref()))
-        .collect();
+    let mut named: HashSet<i64> = held_seasons.iter().copied().flatten().collect();
     named.extend(release_season(learned_name.unwrap_or_default()));
     match named.len() {
         0 => Matcher {
             strict: true,
-            season_known: !held_titles.is_empty(),
+            season_known: !held_seasons.is_empty(),
             ..matcher
         },
         1 => Matcher {
@@ -570,7 +567,7 @@ mod tests {
         let matcher = narrow_to_feed(
             build_matcher(&["Blue Box".to_owned()], learned, 1080),
             learned,
-            &["[G] Ao no Hako S02E01"],
+            &[Some(2)],
         );
         for (title, accepted) in [
             ("[G] Ao.no.Hako S０２E０２v２ [1080p]", true),
