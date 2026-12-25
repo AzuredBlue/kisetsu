@@ -985,6 +985,11 @@ fn cancel(
     save(ctx, dl)?;
     if episode.current_download_id == dl.id {
         episode.current_download_id = None;
+        if end_reason.is_none() {
+            // Stopped on purpose: the wait before its next try goes with it.
+            episode.last_error = None;
+            episode.retry_after = None;
+        }
     }
     recompute_episode(ctx, episode)?;
     events::record(

@@ -52,6 +52,11 @@ pub enum Refusal {
     /// would quietly start none of them.
     #[error("Some of the chosen releases are no longer known. Search again.")]
     ReleasesUnknown,
+    /// The grabber never takes a batch, so nothing would start it after resuming.
+    #[error(
+        "All shows are paused, and a batch can't wait for that. Resume them first or untick the batch."
+    )]
+    BatchWhilePaused,
 }
 
 /// What searching for a new show needs: its names and the feeds whose sites can be searched.
@@ -1016,6 +1021,9 @@ pub fn confirm(
                 .or_insert_with(|| release.entry.item.clone());
         }
     }
+    if paused_all && picked.values().any(|item| batch_ids.contains(&item.id)) {
+        return Err(Refusal::BatchWhilePaused.into());
+    }
     let offered: BTreeSet<i64> = offered_releases
         .keys()
         .copied()
@@ -1045,7 +1053,13 @@ pub fn confirm(
             .count(),
         ..Confirmed::default()
     };
-    if paused_all || picked.is_empty() {
+    if picked.is_empty() {
+        return Ok(result);
+    }
+    if paused_all {
+        result
+            .errors
+            .push("All shows are paused, so its downloads start once you resume.".to_owned());
         return Ok(result);
     }
     ctx.checkpoint()?;

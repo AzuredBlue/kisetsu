@@ -2714,3 +2714,78 @@ fn removing_a_failed_torrent_while_its_replacement_downloads_keeps_the_episode_d
     env.jobs.settle().unwrap();
     assert_eq!(env.statuses(1)[&1], "COMPLETED");
 }
+
+#[test]
+fn an_add_canceled_by_a_pause_does_not_hold_the_episode_back_after_resuming() {
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.qbit().reject_adds = Some(QbitError::Unavailable("busy".to_owned()));
+    env.jobs.grab().unwrap();
+    env.qbit().reject_adds = None;
+    let mut show = env.show(1);
+    env.engine
+        .call(move |ctx| {
+            shows::pause(ctx, &mut show, kisetsu_db::schema::PausedBy::User)?;
+            shows::resume(ctx, &mut show)
+        })
+        .unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+}
+
+/// Searches for a finished two-episode show with every show paused, then adds it with the
+/// release `name` ticked.
+fn add_while_paused(
+    env: &Env,
+    name: &str,
+) -> crate::error::Result<kisetsu_services::addshow::Confirmed> {
+    use kisetsu_services::{addshow, shows};
+
+    let feed_id = env.add_feed("Nyaa", NYAA);
+    let release = article(name, Some(START), None, None, None);
+    let keys = vec![format!("{feed_id}:{}", release.guid)];
+    env.feeds()
+        .searchable
+        .insert(NYAA.to_owned(), vec![release]);
+    env.jobs.startup().unwrap();
+    env.engine.call(shows::pause_all).unwrap();
+    let entry = ListEntry {
+        total_episodes: Some(2),
+        status: kisetsu_clients::anilist::MediaStatus::Finished,
+        ..anilist_show(7, "Sousou no Frieren")
+    };
+    env.jobs.search_new_show(&entry, 0).unwrap();
+    let (found, files) = (env.jobs.found_for(7), env.jobs.torrent_files_for(7));
+    env.engine
+        .call(move |ctx| addshow::confirm(ctx, &entry, feed_id, &keys, &found, &files, 0))
+}
+
+#[test]
+fn a_batch_is_not_dropped_when_its_show_is_added_while_everything_is_paused() {
+    let env = Env::new();
+    let refused = add_while_paused(&env, "[Grp] Sousou no Frieren (01-02) (1080p) [Batch]");
+    assert!(refused.unwrap_err().to_string().contains("paused"));
+    let followed = env
+        .engine
+        .read(|ctx| Ok(Show::select(ctx.conn, "", [])?.len()))
+        .unwrap();
+    assert_eq!(followed, 0);
+}
+
+#[test]
+fn a_release_ticked_while_everything_is_paused_downloads_after_resuming() {
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    let added = add_while_paused(&env, &title(1)).unwrap();
+    assert_eq!(added.started, 0);
+    assert!(added.errors.iter().any(|error| error.contains("paused")));
+    env.engine.call(shows::resume_all).unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(7)[&1], "DOWNLOADING");
+}

@@ -219,7 +219,7 @@ pub fn final_episode_accounted(ctx: &Context<'_>, show: &Show) -> Result<bool> {
     let obtained = episodes
         .iter()
         .any(|episode| episode.status == EpisodeStatus::Completed)
-        || watched::is_watched(ctx, show, total);
+        || show.watched.is_some_and(|watched| watched >= total);
     Ok(episodes.iter().all(accounted) && obtained)
 }
 
@@ -1178,6 +1178,29 @@ mod tests {
         assert!(!stored(&ctx, &show).completed, "the finale has not aired");
         ctx.now = START + SignedDuration::from_hours(1);
         rollover(&mut ctx).unwrap();
+        assert!(stored(&ctx, &show).completed);
+    }
+
+    #[test]
+    fn a_show_watched_to_the_end_stays_completed_without_deleting_watched_episodes() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        ctx.settings.delete_watched = true;
+        let entry = ListEntry {
+            status: kisetsu_clients::anilist::MediaStatus::Finished,
+            total_episodes: Some(2),
+            progress: Some(2),
+            ..anilist_show(1, "Synthetic")
+        };
+        let show = apply_anilist(&mut ctx, std::slice::from_ref(&entry))
+            .unwrap()
+            .added
+            .remove(0);
+        apply_anilist(&mut ctx, std::slice::from_ref(&entry)).unwrap();
+        assert!(stored(&ctx, &show).completed);
+        ctx.settings.delete_watched = false;
+        apply_anilist(&mut ctx, &[entry]).unwrap();
         assert!(stored(&ctx, &show).completed);
     }
 
