@@ -107,12 +107,23 @@ impl Profile {
 
     /// The first rule that takes the listing. A show with a `lock` only has that rule.
     pub fn rank(&self, listing: Listing<'_>, global: i64, lock: Option<usize>) -> Option<usize> {
-        let title = LazyCell::new(|| listing.title.to_lowercase());
         let group = LazyCell::new(|| extract_release_group_tag(listing.title));
+        self.rank_by(listing, || group.as_deref(), global, lock)
+    }
+
+    /// `rank` with the listing's release group, asked for only when a rule names one.
+    pub(crate) fn rank_by<'g>(
+        &self,
+        listing: Listing<'_>,
+        group: impl Fn() -> Option<&'g str>,
+        global: i64,
+        lock: Option<usize>,
+    ) -> Option<usize> {
+        let title = LazyCell::new(|| listing.title.to_lowercase());
         let (at, rule) = self.rules.iter().enumerate().find(|(at, rule)| {
             lock.is_none_or(|locked| locked == *at)
                 && rule.reads(listing.feed)
-                && (!rule.names_a_group() || rule.takes_group(group.as_deref()))
+                && (!rule.names_a_group() || rule.takes_group(group()))
                 && rule.takes_title(&title)
         })?;
         // A listing that fails its rule's trust check never falls through to a later rule.
@@ -126,20 +137,41 @@ impl Profile {
 
     /// Why `rank` found no rule for a listing, as a sentence for the log and the preview.
     pub(crate) fn why_not(&self, listing: Listing<'_>, global: i64, lock: Option<usize>) -> String {
-        let reason = self.refusal(listing, global, lock);
+        let group = LazyCell::new(|| extract_release_group_tag(listing.title));
+        self.why_not_by(listing, || group.as_deref(), global, lock)
+    }
+
+    /// `why_not` with the listing's release group, asked for only when a rule names one.
+    pub(crate) fn why_not_by<'g>(
+        &self,
+        listing: Listing<'_>,
+        group: impl FnOnce() -> Option<&'g str>,
+        global: i64,
+        lock: Option<usize>,
+    ) -> String {
+        let reason = self.refusal(listing, group, global, lock);
         let mut letters = reason.chars();
         letters.next().map_or_else(String::new, |first| {
             format!("{}{}.", first.to_uppercase(), letters.as_str())
         })
     }
 
-    fn refusal(&self, listing: Listing<'_>, global: i64, lock: Option<usize>) -> String {
+    fn refusal<'g>(
+        &self,
+        listing: Listing<'_>,
+        group: impl FnOnce() -> Option<&'g str>,
+        global: i64,
+        lock: Option<usize>,
+    ) -> String {
         if let Some(lines) = self.too_low(listing.title, global) {
             return format!("{lines}p is below the {}p minimum", self.minimum(global));
         }
         let title = listing.title.to_lowercase();
-        let group = extract_release_group_tag(listing.title);
-        let group = group.as_deref();
+        let group = if self.rules.iter().any(Rule::names_a_group) {
+            group()
+        } else {
+            None
+        };
         if let Some((at, rule)) = lock.and_then(|at| Some((at, self.rules.get(at)?))) {
             let locked = format!("this show is locked to {}", self.rule_name(at));
             return if !rule.reads(listing.feed) {

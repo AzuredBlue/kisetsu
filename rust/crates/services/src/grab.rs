@@ -4,6 +4,7 @@
 //! A pass holds one copy of each show and episode it works on and hands it to what it calls, so
 //! what a download or a feed lock changes is seen by the rest of the pass.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
@@ -323,10 +324,27 @@ pub fn resolve(
     let global = ctx.settings.min_resolution;
     let mut items = Vec::new();
     for item in items_of(ctx, show, feed)? {
-        match state.profile.rank((&item).into(), global, lock) {
-            Some(rule) => items.push((item, rule)),
+        // Parsed once at most. The stored release group can be out of date, so it is not used.
+        let parsed = OnceCell::new();
+        let parse = |item: &FeedItem| parse_release_title(&item.title);
+        let group = |item: &FeedItem| {
+            let parsed = parsed.get_or_init(|| parse(item));
+            parsed.release_group.as_deref()
+        };
+        let listing = (&item).into();
+        match state
+            .profile
+            .rank_by(listing, || group(&item), global, lock)
+        {
+            Some(rule) => {
+                let parsed = parsed.into_inner().unwrap_or_else(|| parse(&item));
+                items.push((item, rule, parsed));
+            }
             None => turn_down(item, &|item| {
-                state.profile.why_not(item.into(), global, lock)
+                let listing = item.into();
+                state
+                    .profile
+                    .why_not_by(listing, || group(item), global, lock)
             }),
         }
     }
@@ -358,11 +376,10 @@ pub fn resolve(
         && !names.iter().any(|name| release_season(name).is_some());
     let mut newest_raw = None;
     let mut releases = Vec::new();
-    let parsed: Vec<_> = items
+    let matches: Vec<_> = items
         .iter()
-        .map(|(item, _)| {
-            let parsed = parse_release_title(&item.title);
-            let matched = decide_dated(&matcher, &parsed, |_| {
+        .map(|(item, _, parsed)| {
+            let matched = decide_dated(&matcher, parsed, |_| {
                 item.published_at.is_some_and(|published| {
                     date_mapped_episode(&state.air_times, published, state.target_count, tolerance)
                         .is_some()
@@ -370,7 +387,7 @@ pub fn resolve(
             });
             // A movie, special, side story or another show can still match the show's name.
             let other_title =
-                matched != DatedMatch::Rejected && names_something_else(&parsed, &names);
+                matched != DatedMatch::Rejected && names_something_else(parsed, &names);
             // Absolute numbering requires a title match that belongs to this show.
             if matched == DatedMatch::Title && !other_title && !parsed.raw_title.is_empty() {
                 newest_raw = newest_raw.max(parsed.episode.filter(|&raw| raw > 0));
@@ -385,11 +402,11 @@ pub fn resolve(
                         .map(|raw| (raw, item.published_at)),
                 );
             }
-            (parsed, matched, other_title)
+            (matched, other_title)
         })
         .collect();
     let mut resolved = Vec::new();
-    for ((item, rule), (parsed, matched, other_title)) in items.into_iter().zip(parsed) {
+    for ((item, rule, parsed), (matched, other_title)) in items.into_iter().zip(matches) {
         if matched == DatedMatch::Rejected {
             turn_down(item, &|item| why_not_matched(&matcher, &item.title));
             continue;
