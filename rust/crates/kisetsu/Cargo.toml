@@ -29,6 +29,7 @@ winreg.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni.workspace = true
+libc.workspace = true
 
 [lints.clippy]
 unwrap_used = "deny"

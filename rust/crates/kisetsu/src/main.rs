@@ -11,6 +11,7 @@ mod cli;
 mod config;
 mod console;
 mod logfile;
+mod memory;
 mod tray;
 mod update;
 
@@ -24,6 +25,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 fn main() -> ExitCode {
+    memory::share_one_heap();
     console::attach_to_parent();
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Action::Run(args)) => args,
