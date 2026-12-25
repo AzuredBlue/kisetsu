@@ -4,7 +4,6 @@
 //! A pass holds one copy of each show and episode it works on and hands it to what it calls, so
 //! what a download or a feed lock changes is seen by the rest of the pass.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
@@ -572,12 +571,16 @@ pub fn unmatched_releases(
             continue;
         }
         let title: String = row.get(1)?;
-        let name = if is_batch(&title) {
-            Cow::Owned(strip_batch(&title))
-        } else {
-            Cow::Borrowed(title.as_str())
-        };
-        if shortlist.has(&name) && broad_match(&relaxed, &parse_release_title(&name)) {
+        // A batch is matched without its markers. Whether it is one takes a slow parse, so titles
+        // that lack the show's name either way are left out first.
+        if !shortlist.has(&title) && !shortlist.has(&strip_batch(&title)) {
+            continue;
+        }
+        let mut release = parse_release_title(&title);
+        if release.batch {
+            release = parse_release_title(&strip_batch(&title));
+        }
+        if shortlist.has(&release.raw_title) && broad_match(&relaxed, &release) {
             let why = why_not_matched(matcher, &title);
             if let Some(item) = FeedItem::find(ctx.conn, "WHERE id = ?", [id])? {
                 found.push((item, why));
@@ -1765,6 +1768,25 @@ mod tests {
         assert_eq!(rejected.len(), 1);
         assert_eq!(rejected[0].0.title, other_show);
         assert!(rejected[0].1.contains("another show"));
+    }
+
+    #[test]
+    fn an_unmatched_batch_is_found_by_its_name_without_the_markers() {
+        let conn = store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let feed = feeds::add_feed(&mut ctx, "Fixture", "https://fixture.test/rss", None).unwrap();
+        let batch = "[G]_The_Lightseekers_(01-12)_[1080p]";
+        for title in [batch, "[G] Frieren - 01 [1080p]"] {
+            ingest::new_item(&feed, &article(title, None, None, None, None), START)
+                .insert(ctx.conn)
+                .unwrap();
+        }
+        let matcher = build_matcher(&["The Lightseeker".to_owned()], None, 0);
+        assert!(!Shortlist::new(&matcher).has(batch));
+        let found = unmatched_releases(&ctx, &matcher, &feed, &HashSet::new(), 10).unwrap();
+        let titles: Vec<_> = found.iter().map(|(item, _)| item.title.as_str()).collect();
+        assert_eq!(titles, [batch]);
     }
 
     // A grab changes the show (the feed lock, its series tag) and the episode inside the
