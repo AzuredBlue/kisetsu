@@ -551,6 +551,19 @@ pub(crate) fn validate(ctx: &Context<'_>, p: &Profile) -> Result<()> {
     Ok(())
 }
 
+/// Whether an edited rule still takes its releases from the same groups. A group may also move out
+/// of the words the title needs and into the release group.
+fn keeps_group(before: &Rule, after: &Rule) -> bool {
+    if before.names_a_group() {
+        return before
+            .release_group
+            .eq_ignore_ascii_case(&after.release_group);
+    }
+    after.names_a_group()
+        && terms(&after.release_group)
+            .all(|group| terms(&before.include).any(|word| word.eq_ignore_ascii_case(group)))
+}
+
 /// Where the rule at `index` is after an edit, or `None` when it is gone. Title filters may be
 /// tuned in place, but a lock never moves to a different source or variant of one group.
 fn rule_after_edit(old: &[Rule], new: &[Rule], index: usize) -> Option<usize> {
@@ -564,12 +577,7 @@ fn rule_after_edit(old: &[Rule], new: &[Rule], index: usize) -> Option<usize> {
     }
     after
         .filter(|after| {
-            !before.release_group.is_empty()
-                && before
-                    .release_group
-                    .eq_ignore_ascii_case(&after.release_group)
-                && before.feed == after.feed
-                && !old.contains(after)
+            keeps_group(before, after) && before.feed == after.feed && !old.contains(after)
         })
         .map(|_| index)
 }
@@ -1072,6 +1080,26 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((locked(&ctx, &second), second.learned_name), (None, None));
+    }
+
+    #[test]
+    fn a_lock_follows_a_group_moved_out_of_the_title_words() {
+        let with = |group: &str, include: &str| Rule {
+            release_group: group.into(),
+            include: include.into(),
+            ..Rule::default()
+        };
+        let old = [with("", "varyg,NF")];
+        let after = |rule: Rule| rule_after_edit(&old, &[rule], 0);
+        assert_eq!(after(with("VARYG", "NF")), Some(0));
+        assert_eq!(after(with("ToonsHub", "NF")), None);
+        assert_eq!(after(with("VARYG,ToonsHub", "NF")), None);
+        assert_eq!(after(with("", "NF")), None);
+        let elsewhere = Rule {
+            feed: 2,
+            ..with("VARYG", "NF")
+        };
+        assert_eq!(after(elsewhere), None);
     }
 
     #[test]
