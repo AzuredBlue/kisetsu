@@ -65,6 +65,9 @@ opt-level = 3
 [profile.release.package.kisetsu-domain]
 opt-level = 3
 
+[profile.release.package.nafuda]
+opt-level = 3
+
 [profile.release.package.quick-xml]
 opt-level = 3
 
