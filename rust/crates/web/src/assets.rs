@@ -14,8 +14,8 @@ use crate::http::{Body, Request, Response};
 
 /// The folders whose scripts the page imports; each module is mapped to its URL with its hash.
 const MODULE_DIRS: [&str; 2] = ["js", "vendor"];
-/// Where the page takes the import map that gives every module its hash, so only what changed
-/// is fetched again.
+/// Where a page read from a folder takes the import map that gives every module its hash, so only
+/// what changed is fetched again. The built-in page has none: its scripts are one file.
 const IMPORT_MAP_MARK: &str = "@@importmap@@";
 const HASH_MARK_START: &str = "@@v:";
 const HASH_MARK_END: &str = "@@";
@@ -76,21 +76,10 @@ impl Assets {
             )
     }
 
-    /// The paths of the scripts under [`MODULE_DIRS`].
+    /// The paths of the scripts under [`MODULE_DIRS`]; none when they are built in as one file.
     fn modules(&self) -> Vec<String> {
         let Some(dir) = &self.dir else {
-            return EMBEDDED
-                .iter()
-                .map(|(path, _, _)| *path)
-                .filter(|path| {
-                    path.ends_with(".js")
-                        && MODULE_DIRS.iter().any(|folder| {
-                            path.strip_prefix(folder)
-                                .is_some_and(|rest| rest.starts_with('/'))
-                        })
-                })
-                .map(str::to_owned)
-                .collect();
+            return Vec::new();
         };
         let mut modules = Vec::new();
         for folder in MODULE_DIRS {
@@ -393,6 +382,19 @@ mod tests {
         ));
         assert!(matches!(byte_range("bytes=0-1,5-6", 100), ByteRange::Whole));
         assert!(matches!(byte_range("items=0-1", 100), ByteRange::Whole));
+    }
+
+    #[test]
+    fn the_built_in_page_loads_its_scripts_as_one_file() {
+        let Body::Bytes(page) = Assets::embedded().page().body else {
+            unreachable!("the page is built in");
+        };
+        let page = String::from_utf8_lossy(&page);
+        let digest = Assets::embedded().digest("app.js");
+        assert_ne!(digest, "0");
+        assert!(page.contains(&format!("src=\"/static/app.js?v={digest}\"")));
+        assert!(!page.contains("importmap") && !page.contains("@@"));
+        assert!(Assets::embedded().read("js/main.js").is_none());
     }
 
     #[test]
