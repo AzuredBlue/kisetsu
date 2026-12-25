@@ -128,31 +128,27 @@ pub fn air_horizon(show: &ShowFacts, now: Timestamp, tolerance_hours: i64) -> Ti
 /// The number of the newest episode that has aired, or None when none has.
 ///
 /// Stored air times decide. Without any, AniList's pointer does: its next episode
-/// has aired once its air time has passed, otherwise the one before it has. A show
-/// that finished airing with no air times at all (an old show AniList has no schedule
-/// for) has aired every episode.
+/// has aired once its air time has passed, otherwise the one before it has. An episode
+/// AniList gives no air time (an old show's, or a finale it never dated) has aired once
+/// the show has finished.
 pub fn latest_aired(show: &ShowFacts, horizon: Timestamp) -> Option<i64> {
+    let finished = show.anilist_status_is("FINISHED")
+        && show.next_airing_at.is_none_or(|next_at| next_at <= horizon);
     let known = show
         .episodes
         .iter()
-        .filter(|episode| episode.air_at.is_some_and(|air_at| air_at <= horizon))
+        .filter(|episode| episode.air_at.map_or(finished, |air_at| air_at <= horizon))
         .map(|episode| episode.number)
         .max();
     if known.is_some() {
         return known;
     }
-    if let (Some(next), Some(next_at)) = (show.next_airing_episode, show.next_airing_at) {
-        return if next_at <= horizon {
-            Some(next)
-        } else {
-            next.checked_sub(1).filter(|&number| number > 0)
-        };
+    let (next, next_at) = show.next_airing_episode.zip(show.next_airing_at)?;
+    if next_at <= horizon {
+        Some(next)
+    } else {
+        next.checked_sub(1).filter(|&number| number > 0)
     }
-    let no_air_times = show.episodes.iter().all(|episode| episode.air_at.is_none());
-    if show.anilist_status_is("FINISHED") && !show.episodes.is_empty() && no_air_times {
-        return show.episodes.iter().map(|episode| episode.number).max();
-    }
-    None
 }
 
 fn air_time_of(show: &ShowFacts, number: i64) -> Option<Timestamp> {
@@ -475,6 +471,34 @@ mod tests {
             (air, published)
         });
         release_delay(&samples)
+    }
+
+    #[test]
+    fn an_undated_finale_has_aired_once_the_show_finished() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let episode = |number, air_at| EpisodeFacts {
+            number,
+            air_at,
+            status: EpisodeStatus::Wanted,
+            retry_after: None,
+        };
+        let mut show = ShowFacts {
+            id: 1,
+            name: String::new(),
+            paused: false,
+            completed: false,
+            in_premiere: false,
+            working: true,
+            anilist_status: Some("RELEASING".to_owned()),
+            next_airing_episode: None,
+            next_airing_at: None,
+            episodes: vec![episode(1, Some(now)), episode(2, None)],
+        };
+        assert_eq!(latest_aired(&show, now), Some(1));
+        show.anilist_status = Some("FINISHED".to_owned());
+        assert_eq!(latest_aired(&show, now), Some(2));
+        show.next_airing_at = Some(later(now, WEEK));
+        assert_eq!(latest_aired(&show, now), Some(1));
     }
 
     #[test]

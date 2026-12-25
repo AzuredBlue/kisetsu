@@ -456,11 +456,18 @@ fn repeat(fruitless: u32) -> SignedDuration {
         .map_or(REPEAT_MAX, |wait| wait.min(REPEAT_MAX))
 }
 
+/// The aired episodes to search for. In a finished season one AniList never dated has aired too;
+/// with no dates at all a search could not tell the season from an earlier one.
 fn outstanding(ctx: &Context<'_>, show: &Show, unmanaged: bool) -> Result<Vec<i64>> {
     let rows = Episode::select(
         ctx.conn,
-        "WHERE show_id = ? AND air_at IS NOT NULL AND air_at <= ? ORDER BY number",
-        (show.id, format_timestamp(ctx.now)),
+        "WHERE show_id = ?1 AND (air_at <= ?2 OR air_at IS NULL AND ?3 AND EXISTS \
+         (SELECT 1 FROM episodes WHERE show_id = ?1 AND air_at IS NOT NULL)) ORDER BY number",
+        (
+            show.id,
+            format_timestamp(ctx.now),
+            crate::shows::finished_airing(ctx, show),
+        ),
     )?;
     let mut numbers = Vec::new();
     for episode in rows {

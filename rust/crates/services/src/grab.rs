@@ -1242,11 +1242,13 @@ fn take(
     }
     let held = state.held_version(&episode);
     if show.completed {
-        // It is only followed for corrected releases of what it has.
-        if episode.status != EpisodeStatus::Completed {
+        // It is only followed for corrected releases of what it has, and for an episode it missed
+        // that turns up late.
+        let missed = episode.status == EpisodeStatus::Missed;
+        if !missed && episode.status != EpisodeStatus::Completed {
             return Ok(Some("The show is complete"));
         }
-        if version <= held {
+        if !missed && version <= held {
             return Ok(Some(ALREADY_HAVE));
         }
         // The next season may be on the same feed, named and numbered much like this one.
@@ -1254,9 +1256,10 @@ fn take(
             .air_at
             .is_some_and(|air_at| ctx.now.duration_since(air_at) <= ingest::CORRECTED_FOR);
         let title = parse_release_title(&item.title).title;
-        let same = state
-            .current_of(&episode)
-            .is_some_and(|old| parse_release_title(&old.title).title == title);
+        let same = missed
+            || state
+                .current_of(&episode)
+                .is_some_and(|old| parse_release_title(&old.title).title == title);
         if !recent || !same {
             return Ok(Some("The show is complete"));
         }
@@ -1357,6 +1360,11 @@ fn take(
         return Ok(Some(
             "This show just took a release of another profile rule",
         ));
+    }
+    if show.completed && episode.status == EpisodeStatus::Missed {
+        // It has something to download again.
+        shows::reopen(ctx, show)?;
+        show.update(ctx.conn)?;
     }
     record_evidence(ctx, show, state, feed, entry.raw, entry.number)?;
     let item_id = item.id.unwrap_or_default();

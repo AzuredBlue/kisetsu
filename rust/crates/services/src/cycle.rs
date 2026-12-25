@@ -227,16 +227,16 @@ pub fn grab_cycle(ctx: &mut Context<'_>) -> Result<CycleResult> {
     })
 }
 
-/// Follows the downloads and deletes what the user watched; a finished episode may complete its
-/// show, so air times are settled afterwards.
+/// Follows the downloads and deletes what the user watched, then settles air times.
+///
+/// That is done even when no download changed: a finale that was early completes its show once
+/// its air time passes, and one taken over from qBittorrent was finished before this pass.
 pub fn settle_cycle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
     let mut result = downloads::settle(ctx, observe_only)?;
     if !observe_only && watched::apply(ctx)? {
         result.changed = true;
     }
-    if result.changed {
-        say(&shows::rollover(ctx)?);
-    }
+    say(&shows::rollover(ctx)?);
     Ok(result)
 }
 

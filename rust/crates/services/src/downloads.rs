@@ -205,7 +205,12 @@ pub fn recompute_episode(ctx: &mut Context<'_>, episode: &mut Episode) -> Result
                 episode.status,
                 EpisodeStatus::Wanted | EpisodeStatus::Missed | EpisodeStatus::Skipped
             ) {
-                episode.status = EpisodeStatus::Wanted;
+                // Its failed release was removed while the replacement downloads.
+                episode.status = if active_download(ctx, episode)?.is_some() {
+                    EpisodeStatus::Downloading
+                } else {
+                    EpisodeStatus::Wanted
+                };
             }
             episode.attempts = 0;
         }

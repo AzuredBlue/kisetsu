@@ -2579,3 +2579,138 @@ fn a_resumed_show_is_searched_for_what_left_the_feeds_while_it_was_paused() {
     env.jobs.grab().unwrap();
     assert_eq!(env.statuses(1)[&2], "DOWNLOADING");
 }
+
+/// A two-episode season AniList calls finished, its first episode aired a week before its second
+/// one and downloaded; the season's second aired just now.
+fn finished_season(env: &Env) {
+    env.anilist().shows.push(ListEntry {
+        total_episodes: Some(2),
+        status: kisetsu_clients::anilist::MediaStatus::Finished,
+        ..anilist_show(1, "Sousou no Frieren")
+    });
+    env.anilist()
+        .set_schedule(1, at(START, -(DAY * 7)), 2, DAY * 7);
+    env.add_feed("Nyaa", NYAA);
+    post(env, NYAA, &title(1), at(START, -(DAY * 7)));
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    let hash = env.qbit().truth.keys().next().unwrap().clone();
+    env.qbit().finish(&hash);
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "COMPLETED");
+}
+
+#[test]
+fn an_episode_missed_at_the_end_of_a_season_is_still_taken_when_it_turns_up() {
+    let env = Env::new();
+    finished_season(&env);
+    env.advance(DAY * 15);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.grab().unwrap();
+    env.jobs.sync_anilist(false).unwrap();
+    assert_eq!(env.statuses(1)[&2], "MISSED");
+    assert!(env.show(1).completed);
+
+    post(&env, NYAA, &title(2), at(START, DAY * 15));
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.grab().unwrap();
+    assert_eq!(env.statuses(1)[&2], "DOWNLOADING");
+    assert!(!env.show(1).completed);
+    let hashes: Vec<String> = env.qbit().truth.keys().cloned().collect();
+    for hash in hashes {
+        env.qbit().finish(&hash);
+    }
+    env.jobs.settle().unwrap();
+    assert!(env.show(1).completed);
+}
+
+#[test]
+fn a_finale_downloaded_early_completes_its_show_once_it_airs() {
+    let env = Env::new();
+    finished_season(&env);
+    env.engine
+        .call(|ctx| {
+            ctx.conn.execute_batch(
+                "UPDATE shows SET anilist_status = 'RELEASING', next_airing_episode = NULL;
+                 UPDATE episodes SET status = 'COMPLETED', air_at = '2099-01-01 00:00:00.000000' \
+                 WHERE number = 2;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    env.jobs.settle().unwrap();
+    assert!(!env.show(1).completed);
+    // Only the clock moved: no download changes.
+    env.engine
+        .call(|ctx| {
+            let aired = kisetsu_db::storage::format_timestamp(ctx.now);
+            ctx.conn
+                .execute("UPDATE episodes SET air_at = ? WHERE number = 2", [aired])?;
+            Ok(())
+        })
+        .unwrap();
+    env.jobs.settle().unwrap();
+    assert!(env.show(1).completed);
+}
+
+#[test]
+fn a_finale_with_no_air_time_is_searched_for() {
+    let env = Env::new();
+    finished_season(&env);
+    let missing = || {
+        env.engine
+            .call(|ctx| {
+                ctx.conn
+                    .execute("UPDATE episodes SET air_at = NULL WHERE number = 2", [])?;
+                backfill::missing_episodes(ctx, 1, false)
+            })
+            .unwrap()
+            .len()
+    };
+    assert_eq!(missing(), 1);
+}
+
+#[test]
+fn resuming_the_last_show_by_itself_ends_pause_all() {
+    use kisetsu_services::shows;
+
+    let env = Env::new();
+    airing(&env, 1);
+    env.jobs.sync_anilist(false).unwrap();
+    env.engine.call(shows::pause_all).unwrap();
+    assert!(env.engine.read(|ctx| shows::all_paused(ctx)).unwrap());
+    let mut show = env.show(1);
+    env.engine
+        .call(move |ctx| shows::resume(ctx, &mut show))
+        .unwrap();
+    assert!(!env.engine.read(|ctx| shows::all_paused(ctx)).unwrap());
+}
+
+#[test]
+fn removing_a_failed_torrent_while_its_replacement_downloads_keeps_the_episode_downloading() {
+    let env = Env::new();
+    let old = downloading(&env);
+    {
+        let mut qbit = env.qbit();
+        let torrent = qbit.truth.get_mut(&old).unwrap();
+        torrent.state = "error".to_owned();
+        torrent.progress = 0.5;
+    }
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "FAILED");
+    post(&env, TOP, &title(1).replace("01", "01v2"), START);
+    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.grab().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+    assert_eq!(env.qbit().truth.len(), 2);
+    env.qbit().remove(&old);
+    for _ in 0..3 {
+        env.jobs.settle().unwrap();
+    }
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+    let new = env.qbit().truth.keys().next().unwrap().clone();
+    env.qbit().finish(&new);
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "COMPLETED");
+}
