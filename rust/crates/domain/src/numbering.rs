@@ -199,7 +199,6 @@ pub struct LedgerRow {
     pub source_episode: Option<i64>,
     /// The release came from the feed being rebased, or from a feed that is not recorded.
     pub from_this_feed: bool,
-    pub has_torrent: bool,
 }
 
 /// The offset a release teaches when its air date contradicts the ledger.
@@ -241,9 +240,6 @@ pub fn rebase_plan(
         .filter(|row| row.holds_release && row.from_this_feed)
         .filter_map(|row| Some((row, row.source_episode?)))
         .collect();
-    if movers.is_empty() {
-        return None;
-    }
     let mut moves = Vec::with_capacity(movers.len());
     for &(row, source) in &movers {
         let target = source.checked_sub(offset)?;
@@ -257,7 +253,7 @@ pub fn rebase_plan(
     let moving: HashSet<i64> = movers.iter().map(|(row, _)| row.number).collect();
     for &(_, target) in &moves {
         let occupant = by_number.get(&target)?;
-        if !moving.contains(&occupant.number) && (occupant.holds_release || occupant.has_torrent) {
+        if !moving.contains(&occupant.number) && occupant.holds_release {
             return None;
         }
     }

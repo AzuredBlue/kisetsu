@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::qbittorrent::Torrent;
 use kisetsu_db::schema::{
-    ACTIVE_DOWNLOAD_STATES, Download, DownloadState, Episode, EpisodeOffset, EventKind, Feed,
-    FeedItem, FeedState, Show,
+    ACTIVE_DOWNLOAD_STATES, Download, DownloadState, Episode, EventKind, Feed, FeedItem, FeedState,
+    Show,
 };
 use kisetsu_domain::matcher::{Matcher, decide, most_plainly_named};
 use kisetsu_domain::numbering::SeasonFacts;
@@ -365,7 +365,7 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
     if torrents.is_empty() {
         return Ok(result);
     }
-    let mut known = known_hashes(ctx)?;
+    let known = known_hashes(ctx)?;
     let pending: Vec<&Torrent> = torrents
         .iter()
         .filter(|torrent| !known.contains(&torrent.hash) && !torrent.name.is_empty())
@@ -457,7 +457,7 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
         }
         let carrier = carriers(ctx, &shows[at], &torrent.name, &torrent.hash)?;
         let saved = match &carrier {
-            Some((feed, _)) => offset_of(ctx, &shows[at], feed)?,
+            Some((feed, _)) => crate::grab::offset_of(ctx, &shows[at], feed)?.map(|row| row.offset),
             None => None,
         };
         claims.push(Claim {
@@ -527,7 +527,6 @@ pub fn adopt_existing(ctx: &mut Context<'_>) -> Result<AdoptResult> {
             parsed,
             raw,
         )?;
-        known.insert(torrent.hash.clone());
         result.imported += 1;
     }
     if result.imported > 0 {
@@ -549,15 +548,6 @@ fn named_show(matchers: &[(usize, &Matcher)], parsed: &ParsedRelease) -> Option<
         .and_then(|(at, _)| usize::try_from(*at).ok())
 }
 
-fn offset_of(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Option<i64>> {
-    let row = EpisodeOffset::find(
-        ctx.conn,
-        "WHERE show_id = ? AND feed_id = ?",
-        (show.id, feed.id),
-    )?;
-    Ok(row.map(|row| row.offset))
-}
-
 /// Whether the episode has no tracked torrent: only gaps are filled.
 fn is_gap(ctx: &Context<'_>, episode: &Episode) -> Result<bool> {
     let active = ctx
@@ -570,10 +560,7 @@ fn is_gap(ctx: &Context<'_>, episode: &Episode) -> Result<bool> {
     if active {
         return Ok(false);
     }
-    let current = match episode.current_download_id {
-        Some(id) => Download::find(ctx.conn, "WHERE id = ?", [id])?,
-        None => None,
-    };
+    let current = crate::downloads::current(ctx, episode)?;
     Ok(current.is_none_or(|current| current.info_hash.is_none()))
 }
 
@@ -926,7 +913,7 @@ mod tests {
         }
 
         fn save_offset(&self, offset: i64) {
-            EpisodeOffset {
+            kisetsu_db::schema::EpisodeOffset {
                 id: None,
                 show_id: self.show_id,
                 feed_id: self.feed.id.unwrap(),

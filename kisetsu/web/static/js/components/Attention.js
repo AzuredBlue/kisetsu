@@ -17,10 +17,10 @@ function Action({ row, pending, run }) {
   const action = row.action;
   if (!action) return row.kind === 'retrying' && row.retry_after ? html`<span class="muted">next try ${localTime(row.retry_after)}</span>` : null;
   const key = row.keys[0];
-  const busy = pending === key;
+  const busy = pending.has(key);
   const label = { download: 'Try again', try_another: 'Try another release', search: 'Search older' }[action.type];
   const request = {
-    download: () => apiFetch(`/api/shows/${row.show_id}/download`, { method: 'POST', json: { title: action.title }, quiet: true }),
+    download: () => apiFetch(`/api/shows/${row.show_id}/download`, { method: 'POST', json: { title: action.title, expect_episode: row.episodes[0] }, quiet: true }),
     try_another: () => apiFetch(`/api/shows/${row.show_id}/episodes/${row.episode_id}/try-another`, { method: 'POST', quiet: true }),
     search: () => apiFetch(`/api/shows/${row.show_id}/search-releases`, { method: 'POST', quiet: true }),
   }[action.type];
@@ -33,16 +33,16 @@ function Action({ row, pending, run }) {
 // watched every aired episode of that no feed carries.
 export function NeedsAttention() {
   const { data } = useResource(attentionData);
-  const [pending, setPending] = useState(null);
+  const [pending, setPending] = useState(() => new Set());
   if (!data || !data.length) return null;
   const run = async (key, request) => {
-    setPending(key);
+    setPending(keys => new Set(keys).add(key));
     try {
       const body = await request();
       if (body?.found !== undefined) searchFeedback(body);
       else toast(body?.message || 'Done.', 'success');
     } catch (err) { toast(err.message, err.status === 400 || err.status === 409 ? 'info' : 'error'); }
-    setPending(null);
+    setPending(keys => { const next = new Set(keys); next.delete(key); return next; });
   };
   const dismiss = async (keys) => {
     // A 404 means the row is already gone (a second click, or it was fixed meanwhile): nothing is left to close.

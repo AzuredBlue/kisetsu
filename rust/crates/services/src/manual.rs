@@ -495,14 +495,17 @@ pub fn manual_grab(
     }
     let wanted = title.trim();
     let found = candidates(ctx, show, None, None)?;
+    let eligible = |c: &Candidate| expect_episode.is_none_or(|n| n == c.entry.number);
     let mut pick = found
         .iter()
-        .position(|candidate| candidate.entry.item.title == wanted);
+        .position(|candidate| eligible(candidate) && candidate.entry.item.title == wanted);
     if pick.is_none() && fuzzy {
         let near: Vec<usize> = found
             .iter()
             .enumerate()
-            .filter(|(_, candidate)| same_release(&candidate.entry.item.title, wanted))
+            .filter(|(_, candidate)| {
+                eligible(candidate) && same_release(&candidate.entry.item.title, wanted)
+            })
             .map(|(at, _)| at)
             .collect();
         match near.as_slice() {
@@ -512,6 +515,17 @@ pub fn manual_grab(
         }
     }
     let Some(candidate) = pick.and_then(|at| found.get(at)) else {
+        if let Some(expected) = expect_episode
+            && let Some(other) = found.iter().find(|c| {
+                c.entry.item.title == wanted || (fuzzy && same_release(&c.entry.item.title, wanted))
+            })
+        {
+            return Err(Refusal::OtherEpisode {
+                found: other.entry.number,
+                expected,
+            }
+            .into());
+        }
         return Err(Refusal::NotInFeed.into());
     };
     let Candidate {
@@ -519,13 +533,6 @@ pub fn manual_grab(
         entry,
         episode,
     } = candidate;
-    if let Some(expected) = expect_episode.filter(|expected| *expected != entry.number) {
-        return Err(Refusal::OtherEpisode {
-            found: entry.number,
-            expected,
-        }
-        .into());
-    }
     let switch_source = other_source(ctx, episode, feed, &entry.item)?;
     if let Some(reason) = refusal(ctx, episode, entry.version, switch_source, None)? {
         return Err(reason.into());
@@ -542,6 +549,7 @@ pub fn manual_grab(
         &mut episode,
         &entry.item,
         StartOptions {
+            source_episode: Some(entry.raw),
             switch_source,
             ..StartOptions::default()
         },
@@ -577,18 +585,9 @@ fn not_started(episode: &Episode) -> Refusal {
 /// the feeds still carry one.
 pub fn retry_release(
     ctx: &mut Context<'_>,
-    show: &Show,
     episode: &Episode,
-    found: Option<&[Candidate]>,
+    list: &[Candidate],
 ) -> Result<Option<String>> {
-    let own;
-    let list: &[Candidate] = match found {
-        Some(list) => list,
-        None => {
-            own = candidates(ctx, show, None, None)?;
-            &own
-        }
-    };
     let mut best: Option<&Candidate> = None;
     for candidate in list {
         let Candidate { feed, entry, .. } = candidate;
@@ -713,6 +712,7 @@ pub fn try_another(
         episode,
         &best.entry.item,
         StartOptions {
+            source_episode: Some(best.entry.raw),
             switch_source,
             ..StartOptions::default()
         },

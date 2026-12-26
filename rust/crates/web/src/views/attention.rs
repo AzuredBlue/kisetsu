@@ -199,16 +199,18 @@ pub fn rows(ctx: &mut Context<'_>, include_dismissed: bool) -> Result<Vec<Row>> 
             Kind::Missed => action = Some(json!({"type": "search"})),
             Kind::Failed | Kind::Stalled => {
                 let show_id = episode.show_id;
-                if let Entry::Vacant(slot) = found.entry(show_id) {
-                    slot.insert(manual::candidates(ctx, show, None, None)?);
-                }
-                let candidates = found.get(&show_id).map(Vec::as_slice);
+                let candidates = match found.entry(show_id) {
+                    Entry::Vacant(slot) => slot.insert(manual::candidates(ctx, show, None, None)?),
+                    Entry::Occupied(slot) => slot.into_mut(),
+                };
                 if let Some(stalled) = stalled.get(&episode_id).filter(|_| kind == Kind::Stalled) {
-                    if !manual::alternatives(ctx, show, episode, stalled, candidates)?.is_empty() {
+                    if !manual::alternatives(ctx, show, episode, stalled, Some(candidates))?
+                        .is_empty()
+                    {
                         action = Some(json!({"type": "try_another"}));
                     }
                 } else if kind == Kind::Failed
-                    && let Some(title) = manual::retry_release(ctx, show, episode, candidates)?
+                    && let Some(title) = manual::retry_release(ctx, episode, candidates)?
                 {
                     action = Some(json!({"type": "download", "title": title}));
                 }

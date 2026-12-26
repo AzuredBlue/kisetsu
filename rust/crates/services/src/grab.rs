@@ -213,7 +213,11 @@ pub fn show_state(ctx: &Context<'_>, show: &Show, facts: &ShowFacts) -> Result<S
     })
 }
 
-fn offset_of(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Option<EpisodeOffset>> {
+pub(crate) fn offset_of(
+    ctx: &Context<'_>,
+    show: &Show,
+    feed: &Feed,
+) -> Result<Option<EpisodeOffset>> {
     Ok(EpisodeOffset::find(
         ctx.conn,
         "WHERE show_id = ? AND feed_id = ?",
@@ -477,7 +481,6 @@ pub fn resolve(
         let version = parsed.version.max(1);
         let pair = parsed.pair;
         let second = pair
-            .filter(|pair| pair.0 == raw)
             .and_then(|_| state.episode(number + 1))
             // The second half has not aired by AniList's times: only the first is taken from it.
             .filter(|second| {
@@ -620,11 +623,6 @@ fn ledger(state: &ShowState, feed: &Feed) -> Vec<LedgerRow> {
                 source_episode: cur.and_then(|cur| cur.source_episode),
                 from_this_feed: cur
                     .is_some_and(|cur| cur.feed_id.is_none_or(|from| Some(from) == feed.id)),
-                has_torrent: cur.is_some_and(|cur| {
-                    cur.info_hash
-                        .as_deref()
-                        .is_some_and(|hash| !hash.is_empty())
-                }),
             }
         })
         .collect()
@@ -650,9 +648,7 @@ fn learn_offset(
     let Some(offset) = inferred_offset(raw, local, holder, &held_sources) else {
         return Ok(());
     };
-    let Some(moves) = rebase_plan(&rows, offset, state.newest_aired, state.target_count)
-        .filter(|moves| !moves.is_empty())
-    else {
+    let Some(moves) = rebase_plan(&rows, offset, state.newest_aired, state.target_count) else {
         return Ok(());
     };
     let touched: BTreeSet<i64> = moves.iter().flat_map(|(from, to)| [*from, *to]).collect();
@@ -1197,7 +1193,9 @@ fn choose_feed(
                 .iter()
                 .filter(|entry| {
                     let newest = read.best.get(&entry.number).copied();
-                    state.lacks(entry) && entry.version >= newest.unwrap_or(entry.version)
+                    !state.failed_for_good(entry)
+                        && state.lacks(entry)
+                        && entry.version >= newest.unwrap_or(entry.version)
                 })
                 .collect();
             let rule = carried.iter().map(|entry| entry.rule).min()?;
@@ -1242,9 +1240,10 @@ fn take(
     best: &BTreeMap<i64, i64>,
     added: &mut HashMap<i64, String>,
 ) -> Result<Option<&'static str>> {
-    let Some(episode) = state.episode(entry.number).cloned() else {
+    let Some(&at) = state.index.get(&entry.number) else {
         return Ok(Some("This season has no such episode"));
     };
+    let mut episode = state.episodes[at].clone();
     let (version, item) = (entry.version, &entry.item);
     // The user chose to go without this one: only taking that back, or grabbing it by hand, gets it.
     if episode.status == EpisodeStatus::Skipped {
@@ -1359,10 +1358,7 @@ fn take(
     if episode.retry_after.is_some_and(|after| after > ctx.now) {
         return Ok(Some("Waiting before the next try"));
     }
-    if state
-        .failed_versions(&episode)
-        .is_some_and(|versions| versions.contains(&version))
-    {
+    if state.failed_for_good(entry) {
         return Ok(Some("This version already failed to download"));
     }
     if episode.status == EpisodeStatus::Failed && version <= held {
@@ -1387,10 +1383,6 @@ fn take(
     }
     record_evidence(ctx, show, state, feed, entry.raw, entry.number)?;
     let item_id = item.id.unwrap_or_default();
-    let Some(at) = state.index.get(&entry.number).copied() else {
-        return Ok(Some("Kisetsu no longer tracks this episode"));
-    };
-    let mut episode = state.episodes[at].clone();
     let dl = match added.get(&item_id) {
         Some(hash) => Some(downloads::follow_download(
             ctx,
@@ -2073,7 +2065,10 @@ mod tests {
             std::fs::remove_file(target).unwrap();
             apply(&mut ctx, plan.clone()).unwrap();
             assert!(apply(&mut ctx, plan).is_err());
-            assert_eq!(dl.title, item.title);
+            let saved = Download::find(&conn, "WHERE id = ?", [dl.id])
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.title, item.title);
             let mut series = show.clone();
             series.title_english = Some("Sousou no Frieren 2nd Season".into());
             series.update(&conn).unwrap();

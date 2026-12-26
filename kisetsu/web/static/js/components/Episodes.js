@@ -71,7 +71,7 @@ export function useRowAction(showId, done) {
       setPending(set => { const next = new Set(set); next.delete(key); return next; });
     }
   };
-  return { pending, tryAnother: (episodeId) => run(`another:${episodeId}`, `/api/shows/${showId}/episodes/${episodeId}/try-another`, undefined, 'Trying another release.'), download: (title) => run(title, `/api/shows/${showId}/download`, { title }, 'Download started.'), restore: (episodeId) => run(`restore:${episodeId}`, `/api/shows/${showId}/episodes/${episodeId}/restore`, undefined, 'Restored.'), want: (episodeId) => run(`want:${episodeId}`, `/api/shows/${showId}/episodes/${episodeId}/want`, undefined, 'It will be downloaded.') };
+  return { pending, tryAnother: (episodeId) => run(`another:${episodeId}`, `/api/shows/${showId}/episodes/${episodeId}/try-another`, undefined, 'Trying another release.'), download: (title, expect_episode) => run(title, `/api/shows/${showId}/download`, { title, expect_episode }, 'Download started.'), restore: (episodeId) => run(`restore:${episodeId}`, `/api/shows/${showId}/episodes/${episodeId}/restore`, undefined, 'Restored.'), want: (episodeId) => run(`want:${episodeId}`, `/api/shows/${showId}/episodes/${episodeId}/want`, undefined, 'It will be downloaded.') };
 }
 
 // Finished episodes shown before "Show all": a long-running show has hundreds of them.
@@ -104,10 +104,10 @@ export function EpisodeList({ episodes, groups, paused, delay, watched = null, n
           <span class="row-end">
             <span class=${`state ${tone}`} title=${ep.stalled ? stalledNote(ep.stalled) : ep.last_error || hint || undefined}>${label}${unmanaged ? ', unmanaged' : ''}</span>
             ${ep.stalled && ep.stalled.alternatives ? html`<${RowButton} icon="swap" pending=${actions.pending.has(`another:${ep.id}`)} onClick=${() => actions.tryAnother(ep.id)} title="Try another release: drop this torrent from qBittorrent and download the best other release of this episode from the show's feed." />` : null}
-            ${retry ? html`<${RowButton} pending=${actions.pending.has(retry.title)} onClick=${() => actions.download(retry.title)} title="Try this release again" />` : null}
+            ${retry ? html`<${RowButton} pending=${actions.pending.has(retry.title)} onClick=${() => actions.download(retry.title, ep.number)} title="Try this release again" />` : null}
             ${ep.status === 'skipped' || deleted ? html`<${RowButton} pending=${actions.pending.has(`want:${ep.id}`)} onClick=${() => actions.want(ep.id)} title=${deleted ? 'Download this episode again' : 'Download this episode after all'} />` : null}
             ${unmanaged ? html`<${RowButton} pending=${actions.pending.has(`restore:${ep.id}`)} onClick=${() => actions.restore(ep.id)} title="Restore: find this torrent in qBittorrent and manage it, or add it again from the feed." />` : null}
-            ${swap ? html`<${RowButton} icon="swap" pending=${actions.pending.has(swap.title)} onClick=${() => actions.download(swap.title)} title=${`Replace Ep ${ep.number} with this release. The current copy${release.feed ? ` from ${release.feed}` : ''} is deleted with its files once this one has finished.`} />` : null}
+            ${swap ? html`<${RowButton} icon="swap" pending=${actions.pending.has(swap.title)} onClick=${() => actions.download(swap.title, ep.number)} title=${`Replace Ep ${ep.number} with this release. The current copy${release.feed ? ` from ${release.feed}` : ''} is deleted with its files once this one has finished.`} />` : null}
           </span>
           ${note ? html`<span class="row-note">${note}</span>` : null}
         </li>`;
@@ -155,12 +155,12 @@ export function ReleaseList({ groups, actions, loading }) {
         ${ROLE_LABELS[g.role] ? html`<span class="muted">${ROLE_LABELS[g.role]}</span>` : null}
         <span class="push muted tabular">${g.matches.length}</span>
       </li>
-      ${g.matches.map(m => html`<li class="list-row" key=${`f:${g.feed_id}:${m.title}`}>
+      ${g.matches.map(m => html`<li class="list-row" key=${`f:${g.feed_id}:${m.episode}:${m.title}`}>
         <span class="ep-no">Ep ${m.episode}${version(m.version)}</span>
         <span class="release-name mono truncate" title=${m.display_title && m.display_title !== m.title ? `${m.display_title}\n${m.title}` : m.title}>${m.display_title || m.title}</span>
         <span class="row-end wide">
           ${m.downloadable
-            ? html`<${RowButton} icon=${m.replaces ? 'swap' : 'download'} pending=${actions.pending.has(m.title)} onClick=${() => actions.download(m.title)}
+            ? html`<${RowButton} icon=${m.replaces ? 'swap' : 'download'} pending=${actions.pending.has(m.title)} onClick=${() => actions.download(m.title, m.episode)}
                 title=${m.replaces ? `Replace Ep ${m.episode} with this release. The current copy is deleted with its files once this one has finished.` : m.restore ? 'Restore: add this release to qBittorrent, or tag the copy already there, so Kisetsu manages it.' : 'Download this release now. It is tracked like any other episode.'} />`
             : html`<span class="muted">${matchState(m)}</span>`}
         </span>
