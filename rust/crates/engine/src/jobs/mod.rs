@@ -320,7 +320,6 @@ impl Jobs {
             state.health = Health::default();
         }
         if was_running {
-            self.scheduler.clear();
             self.register();
             self.scheduler.start();
         }

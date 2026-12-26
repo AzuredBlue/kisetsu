@@ -240,6 +240,9 @@ impl Scheduler {
     pub fn add(&self, name: &str, run: JobFn, interval: Option<Duration>, first: Option<Duration>) {
         let due = first.map(|first| self.now().saturating_add(first));
         let mut state = locked(&self.inner.state);
+        // Maintenance re-registers the core jobs after stopping the scheduler.
+        // Leave independently scheduled jobs and their deadlines intact.
+        state.jobs.retain(|job| job.name != name);
         state.jobs.push(Job {
             name: name.to_owned(),
             run,

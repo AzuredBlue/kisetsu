@@ -1979,6 +1979,8 @@ fn holding_the_jobs_starts_them_over_as_after_a_restart() {
     let env = Env::new();
     env.jobs.ready.store(true, Ordering::Release);
     locked(&env.jobs.state).health.grab = Some("boom".to_owned());
+    env.scheduler
+        .add("updates", Arc::new(|| Ok(None)), None, None);
     env.scheduler.start();
 
     let during = env
@@ -1987,6 +1989,12 @@ fn holding_the_jobs_starts_them_over_as_after_a_restart() {
         .unwrap();
 
     assert!(!during);
+    assert!(
+        env.scheduler
+            .statuses()
+            .iter()
+            .any(|(name, _)| name == "updates")
+    );
     assert!(env.scheduler.is_started());
     assert!(!env.jobs.is_ready());
     assert_eq!(env.jobs.health(), Health::default());
@@ -1997,6 +2005,7 @@ fn holding_the_jobs_starts_them_over_as_after_a_restart() {
 fn a_job_still_running_after_the_grace_refuses_the_work_and_the_jobs_go_on() {
     let env = Env::new();
     env.jobs.ready.store(true, Ordering::Release);
+    env.scheduler.clear();
     let (began, began_rx) = std::sync::mpsc::channel();
     let (release, release_rx) = std::sync::mpsc::channel::<()>();
     let (began, release_rx) = (Mutex::new(began), Mutex::new(release_rx));

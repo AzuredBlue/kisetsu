@@ -490,8 +490,8 @@ impl Env {
 
     /// Puts the job's due time back, as if nothing had asked for it.
     pub fn forget_pokes(&self) {
-        for name in JOBS {
-            self.scheduler.delay(name, Duration::from_secs(1_000_000));
+        for (name, _) in self.scheduler.statuses() {
+            self.scheduler.delay(&name, Duration::from_secs(1_000_000));
         }
     }
 
@@ -514,18 +514,7 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
+        self.scheduler.clear();
         self.engine.close();
     }
 }
-
-const JOBS: [&str; 9] = [
-    "startup",
-    "refresh_feeds",
-    "hunt",
-    "sync_anilist",
-    "grab",
-    "settle",
-    "backfill",
-    "palette",
-    "housekeeping",
-];
