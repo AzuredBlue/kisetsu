@@ -47,55 +47,33 @@ impl Raster {
                 }),
             )
         };
-        if (self.width, self.height) == (width, height) {
-            return self;
-        }
         self.resized(width, height)
     }
 
     fn resized(self, width: usize, height: usize) -> Raster {
         let full = (0.0, 0.0, self.width as f64, self.height as f64);
-        let factor_x = ((full.2 - full.0) / width as f64 / REDUCING_GAP) as usize;
-        let factor_y = ((full.3 - full.1) / height as f64 / REDUCING_GAP) as usize;
+        let factor_x = (full.2 / width as f64 / REDUCING_GAP) as usize;
+        let factor_y = (full.3 / height as f64 / REDUCING_GAP) as usize;
         let (factor_x, factor_y) = (factor_x.max(1), factor_y.max(1));
         if factor_x == 1 && factor_y == 1 {
             return resample(&self, (width, height), full);
         }
-        // The part of the image the resampling reads, widened by what its filter reaches.
-        let reach = BICUBIC_SUPPORT - 0.5;
-        let reach_x = reach * (full.2 - full.0) / width as f64;
-        let reach_y = reach * (full.3 - full.1) / height as f64;
-        let region = (
-            ((full.0 - reach_x) as i64).max(0) as usize,
-            ((full.1 - reach_y) as i64).max(0) as usize,
-            ((full.2 + reach_x).ceil() as usize).min(self.width),
-            ((full.3 + reach_y).ceil() as usize).min(self.height),
-        );
-        let reduced = self.reduced((factor_x, factor_y), region);
-        let (left, top) = (region.0 as f64, region.1 as f64);
-        let (factor_x, factor_y) = (factor_x as f64, factor_y as f64);
-        let sub = (
-            (full.0 - left) / factor_x,
-            (full.1 - top) / factor_y,
-            (full.2 - left) / factor_x,
-            (full.3 - top) / factor_y,
-        );
+        let reduced = self.reduced((factor_x, factor_y));
+        let sub = (0.0, 0.0, full.2 / factor_x as f64, full.3 / factor_y as f64);
         resample(&reduced, (width, height), sub)
     }
 
-    /// Each `factor`-sized block of `region` (left, top, right, bottom) averaged into one pixel; a
-    /// block cut short by the region's edge averages what it has.
-    fn reduced(&self, factor: (usize, usize), region: (usize, usize, usize, usize)) -> Raster {
-        let (left, top, right, bottom) = region;
-        let width = (right - left).div_ceil(factor.0);
-        let height = (bottom - top).div_ceil(factor.1);
+    /// Average each block into one pixel, using only available pixels at the edges.
+    fn reduced(&self, factor: (usize, usize)) -> Raster {
+        let width = self.width.div_ceil(factor.0);
+        let height = self.height.div_ceil(factor.1);
         let mut rgb = Vec::with_capacity(width * height * 3);
         for block_y in 0..height {
-            let from_y = top + block_y * factor.1;
-            let to_y = bottom.min(from_y + factor.1);
+            let from_y = block_y * factor.1;
+            let to_y = self.height.min(from_y + factor.1);
             for block_x in 0..width {
-                let from_x = left + block_x * factor.0;
-                let to_x = right.min(from_x + factor.0);
+                let from_x = block_x * factor.0;
+                let to_x = self.width.min(from_x + factor.0);
                 let pixels = ((to_x - from_x) * (to_y - from_y)) as u32;
                 let multiplier = (1u32 << 24) / pixels;
                 let amend = pixels / 2;
