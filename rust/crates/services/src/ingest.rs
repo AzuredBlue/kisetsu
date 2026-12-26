@@ -8,7 +8,7 @@ use kisetsu_clients::rss::FeedArticle;
 use kisetsu_db::schema::{Feed, FeedItem, FeedItemMatch, Show};
 use kisetsu_db::storage::{Column, format_timestamp};
 use kisetsu_domain::matcher::{Matcher, broad_match, build_matcher, matching_show_ids, signature};
-use kisetsu_domain::parsing::{is_batch, parse_release_title, release_resolution};
+use kisetsu_domain::parsing::{ParsedRelease, parse_release_title, release_resolution};
 use kisetsu_domain::schedule::{PREMIERE_SLACK, premiere_out_of_reach};
 
 use crate::context::{Context, MatcherSet, get_state, set_state};
@@ -157,8 +157,22 @@ pub fn is_stored(ctx: &Context<'_>, feed_id: i64, guid: &str) -> Result<bool> {
 
 /// The feed item an article makes, not yet stored.
 pub fn new_item(feed: &Feed, article: &FeedArticle, first_seen_at: jiff::Timestamp) -> FeedItem {
+    item_from_release(
+        feed,
+        article,
+        first_seen_at,
+        &parse_release_title(&article.title),
+    )
+}
+
+fn item_from_release(
+    feed: &Feed,
+    article: &FeedArticle,
+    first_seen_at: jiff::Timestamp,
+    release: &ParsedRelease,
+) -> FeedItem {
     // Every single release is parsed, whatever its resolution: the minimum is a setting that can change later.
-    let parsed = (!is_batch(&article.title)).then(|| parse_release_title(&article.title));
+    let parsed = (!release.batch).then_some(release);
     FeedItem {
         trusted: article.trusted,
         id: None,
@@ -174,7 +188,7 @@ pub fn new_item(feed: &Feed, article: &FeedArticle, first_seen_at: jiff::Timesta
         release_group: parsed
             .as_ref()
             .and_then(|parsed| parsed.release_group.clone()),
-        parsed_title: parsed.map(|parsed| parsed.title),
+        parsed_title: parsed.map(|parsed| parsed.title.clone()),
     }
 }
 
@@ -199,7 +213,11 @@ pub fn ingest(
             repeated.push(article);
             continue;
         }
-        fresh.push(new_item(feed, article, now));
+        let parsed = parse_release_title(&article.title);
+        fresh.push((item_from_release(feed, article, now, &parsed), parsed));
+    }
+    for (item, _) in &mut fresh {
+        item.id = Some(item.insert(ctx.conn)?);
     }
     // Refresh cached trust after upgrades or revocations. A reused GUID cannot grant a badge to a
     // different file; some indexers make a new link for every read, so the hash decides first.
@@ -230,9 +248,6 @@ pub fn ingest(
     if fresh.is_empty() {
         return Ok(result);
     }
-    for item in &mut fresh {
-        item.id = Some(item.insert(ctx.conn)?);
-    }
     result.new = fresh.len();
     ctx.emit(&["feed_items"]);
     // A low-resolution release never reaches the grab pass. Check its name only
@@ -245,13 +260,12 @@ pub fn ingest(
         matchers
     });
     let mut shows = HashMap::new();
-    for item in &fresh {
-        let parsed = parse_release_title(&item.title);
+    for (item, parsed) in &fresh {
         let resolution = release_resolution(&item.title);
         let low = resolution.filter(|&n| set.matchers.iter().any(|(_, m)| n < m.min_resolution));
-        let mut matched = matching_show_ids(&set.matchers, &parsed, None);
+        let mut matched = matching_show_ids(&set.matchers, parsed);
         if low.is_some() && matched.is_empty() {
-            matched = matching_show_ids(&relaxed, &parsed, None);
+            matched = matching_show_ids(&relaxed, parsed);
         }
         for show_id in matched {
             let minimum = set
@@ -310,46 +324,26 @@ fn insert_match(ctx: &Context<'_>, item_id: i64, show_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Matches every stored item against the followed shows again; returns the matches made.
-///
-/// With `show_ids` only those shows' matches are redone, after an alias edit.
-pub fn rematch(ctx: &mut Context<'_>, show_ids: Option<&[i64]>) -> Result<usize> {
+/// Redo all active matches while retaining the history of completed shows.
+fn rematch(ctx: &mut Context<'_>) -> Result<()> {
     let set = matchers(ctx)?;
-    match show_ids {
-        None => {
-            let kept = no_longer_matched(ctx, &set)?;
-            ctx.conn.execute(
-                &format!(
-                    "DELETE FROM feed_item_matches WHERE show_id NOT IN ({})",
-                    id_list(&kept)
-                ),
-                [],
-            )?;
-        }
-        Some([]) => return Ok(0),
-        Some(only) => {
-            ctx.conn.execute(
-                &format!(
-                    "DELETE FROM feed_item_matches WHERE show_id IN ({})",
-                    id_list(only)
-                ),
-                [],
-            )?;
-        }
-    }
-    let mut made = 0;
+    let kept = no_longer_matched(ctx, &set)?;
+    ctx.conn.execute(
+        &format!(
+            "DELETE FROM feed_item_matches WHERE show_id NOT IN ({})",
+            id_list(&kept)
+        ),
+        [],
+    )?;
     for (item_id, title) in item_titles(ctx)? {
         let parsed = parse_release_title(&title);
-        for show_id in matching_show_ids(&set.matchers, &parsed, show_ids) {
+        for show_id in matching_show_ids(&set.matchers, &parsed) {
             insert_match(ctx, item_id, show_id)?;
-            made += 1;
         }
     }
-    if show_ids.is_none() {
-        store_signatures(ctx, &set.signatures)?;
-    }
+    store_signatures(ctx, &set.signatures)?;
     ctx.emit(&["shows"]);
-    Ok(made)
+    Ok(())
 }
 
 /// The completed shows that are not followed. They are not matched any more, so the Releases tab
@@ -384,12 +378,11 @@ fn item_titles(ctx: &Context<'_>) -> Result<Vec<(i64, String)>> {
 
 /// The signatures as stored: a JSON object by show id.
 fn store_signatures(ctx: &Context<'_>, signatures: &BTreeMap<i64, String>) -> Result<()> {
-    let body = signatures
-        .iter()
-        .map(|(id, signature)| format!("\"{id}\": \"{signature}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    set_state(ctx.conn, SIGNATURE_KEY, &format!("{{{body}}}"))
+    set_state(
+        ctx.conn,
+        SIGNATURE_KEY,
+        &serde_json::json!(signatures).to_string(),
+    )
 }
 
 /// Redoes the matches of the shows that were added, removed, or whose aliases or learned name
@@ -408,7 +401,7 @@ pub fn ensure_matches_current(ctx: &mut Context<'_>) -> Result<bool> {
     .ok();
     let Some(stored) = stored else {
         // Nothing to compare with (a new database, or one from before signatures were kept per show).
-        rematch(ctx, None)?;
+        rematch(ctx)?;
         return Ok(true);
     };
     let stored: HashMap<i64, Option<&str>> = stored
@@ -500,7 +493,7 @@ fn rematch_affected(
             continue;
         };
         let parsed = parse_release_title(title);
-        for show_id in matching_show_ids(&set.matchers, &parsed, None) {
+        for show_id in matching_show_ids(&set.matchers, &parsed) {
             insert_match(ctx, item_id, show_id)?;
         }
     }
@@ -600,6 +593,27 @@ mod tests {
     use crate::context::Caches;
     use crate::fakes::{START, anilist_show};
     use crate::shows::show_from_entry;
+
+    #[test]
+    fn a_repeated_guid_can_revoke_trust_within_the_first_response() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO feeds(id,name,url,priority) VALUES (1,'Nyaa','url',1)",
+            [],
+        )
+        .unwrap();
+        let feed = Feed::find(&conn, "", []).unwrap().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let mut article = crate::fakes::article("Show - 01", Some(START), None, None, None);
+        article.trusted = true;
+        let mut revoked = article.clone();
+        revoked.trusted = false;
+        ingest(&mut ctx, &feed, &[article, revoked]).unwrap();
+        let items = FeedItem::select(&conn, "", []).unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].trusted);
+    }
 
     #[test]
     fn recently_recovered_matches_survive_the_cap_until_the_gap_is_filled() {

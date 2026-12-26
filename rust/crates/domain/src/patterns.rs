@@ -201,7 +201,7 @@ pub fn show_match_patterns(
     aliases: &[impl AsRef<str>],
     matched_title: Option<&str>,
 ) -> (String, Option<String>) {
-    let pattern = build_regex_pattern(aliases, None);
+    let pattern = build_regex_pattern(aliases);
     let learned = matched_title.unwrap_or_default().trim();
     if learned.chars().count() < MIN_PATTERN_CHARS {
         return (pattern, None);
@@ -216,17 +216,7 @@ pub fn show_match_patterns(
 }
 
 /// The case-insensitive pattern that finds a show's releases among feed titles.
-///
-/// If `matched_title` is known, the pattern is that name; otherwise it is an alternation of the
-/// aliases.
-pub fn build_regex_pattern(aliases: &[impl AsRef<str>], matched_title: Option<&str>) -> String {
-    if let Some(matched_title) = matched_title.filter(|title| !title.trim().is_empty()) {
-        // The release group has already shown its naming, so the learned rule is exactly that
-        // name. Season hedges ("S2", "Season 2", "II") belong on the armed path below, where the
-        // naming is still unknown.
-        return build_release_name_pattern(matched_title);
-    }
-
+fn build_regex_pattern(aliases: &[impl AsRef<str>]) -> String {
     let spellings = alias_spellings(aliases);
     if spellings.is_empty() {
         return ".*".to_owned();

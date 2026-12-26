@@ -62,9 +62,6 @@ pub fn token_set_ratio(s1: &str, s2: &str) -> f64 {
 
 /// A distance as a score from 0 to 100, written the way token scores are computed.
 fn norm_distance(distance: usize, total: usize) -> f64 {
-    if total == 0 {
-        return 100.0;
-    }
     100.0 - 100.0 * distance as f64 / total as f64
 }
 

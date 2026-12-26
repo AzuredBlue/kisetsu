@@ -365,7 +365,7 @@ pub fn preview(ctx: &Context<'_>, profile: &Profile) -> Result<Preview> {
         let mut show_ids = if matchers.is_empty() {
             Vec::new()
         } else {
-            matching_show_ids(&matchers, &parsed, None)
+            matching_show_ids(&matchers, &parsed)
         };
         show_ids
             .retain(|id| !published_before_air(published, premieres.get(id).copied(), tolerance));
@@ -1092,7 +1092,7 @@ mod tests {
         p.rules.remove(1);
         let refused = save(&mut ctx, p.clone()).unwrap_err().to_string();
         assert!(refused.contains("'One' is locked"), "{refused}");
-        // A finished show takes nothing more, so its lock does not keep the rule.
+        // Completed shows are exempt from the profile lock check.
         conn.execute("UPDATE shows SET completed=1 WHERE id=?", [show.id])
             .unwrap();
         save(&mut ctx, p.clone()).unwrap();

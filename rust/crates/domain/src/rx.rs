@@ -246,13 +246,6 @@ impl<'h> Match<'h> {
             .next()
             .map(|span| &self.text[span])
     }
-
-    /// A group by name.
-    pub fn name(&self, name: &str) -> Option<&'h str> {
-        self.groups
-            .get_group_by_name(name)
-            .map(|span| &self.text[span])
-    }
 }
 
 #[cfg(test)]
@@ -281,7 +274,7 @@ mod tests {
         let found: Vec<_> = numbers.find_iter("12 345 6x 7").collect();
         let texts: Vec<_> = found.iter().map(Match::as_str).collect();
         assert_eq!(texts, ["12", " 345", " 7"]);
-        assert_eq!(found[1].name("n"), Some("345"));
+        assert_eq!(found[1].group(1), Some("345"));
         assert_eq!(numbers.replace_all("12 345 6x", "-"), "-- 6x");
     }
 

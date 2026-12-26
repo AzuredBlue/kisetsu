@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use crate::fuzz;
-use crate::patterns::build_regex_pattern;
 use crate::rx::{Case, Match, Regex, regexes};
 
 /// The value of a decimal digit: ASCII, or full-width as Japanese titles write them ("Season２").
@@ -57,8 +56,6 @@ pub(crate) fn number(digits: &str) -> i64 {
 
 /// The fuzzy score from which a release's name is taken for a show's.
 pub const FUZZY_MATCH_THRESHOLD: f64 = 85.0;
-/// The lowest resolution a release may name to be downloaded, unless the user picks another.
-pub const DEFAULT_MIN_RESOLUTION: i64 = 1080;
 
 const STOPWORDS: &[&str] = &[
     "the", "a", "an", "no", "wa", "ga", "to", "de", "ni", "la", "le", "el",
@@ -143,7 +140,6 @@ regexes! {
     BRACKETED = r"\[.*?\]|\(.*?\)", Sensitive;
     ORDINAL_SEASON = r"\b([0-9０-９]+)(?:st|nd|rd|th)\s+season\b", Sensitive;
     SHORT_SEASON = r"\bs([0-9０-９]+)\b", Sensitive;
-    PUNCTUATION = r#"[:\-_/\\.|+~'\"`]"#, Sensitive;
     /// "SPY×FAMILY" is "Spy x Family".
     TIMES = r"[×✕]", Sensitive;
     /// Only letters and numbers make up a name. The "△" of "Yuru Camp△" and the accents or vowel
@@ -262,32 +258,6 @@ pub struct ParsedRelease {
     pub pair: Option<(i64, i64)>,
 }
 
-/// What `match_release_to_show` and `match_parsed` take besides the title and the aliases.
-#[derive(Clone, Copy, Debug)]
-pub struct MatchOptions<'a> {
-    pub threshold: f64,
-    /// `prepare_aliases` of the aliases; None prepares them.
-    pub prepared_aliases: Option<&'a [(String, String)]>,
-    /// For callers that only interpret an already-downloaded release. Callers that choose which
-    /// torrents to download leave it false, so a release of another cour of the same arc is never
-    /// claimed.
-    pub ignore_arc_marker: bool,
-    pub allow_fuzzy: bool,
-    pub min_resolution: i64,
-}
-
-impl Default for MatchOptions<'_> {
-    fn default() -> Self {
-        Self {
-            threshold: FUZZY_MATCH_THRESHOLD,
-            prepared_aliases: None,
-            ignore_arc_marker: false,
-            allow_fuzzy: true,
-            min_resolution: DEFAULT_MIN_RESOLUTION,
-        }
-    }
-}
-
 /// Each non-empty alias with its `normalize_alias` form, leaving out those that normalize to
 /// nothing.
 pub fn prepare_aliases(aliases: &[impl AsRef<str>]) -> Vec<(String, String)> {
@@ -359,7 +329,6 @@ pub fn normalize_title(title: &str) -> String {
     if text.is_ascii() {
         return single_spaced(&text.replace(|c: char| !c.is_ascii_alphanumeric(), " "));
     }
-    let text = PUNCTUATION.replace_all(&text, " ");
     let text = TIMES.replace_all(&text, " x ");
     let text = NOT_WORD.replace_all(&text, " ");
     single_spaced(&text)
@@ -523,14 +492,6 @@ fn is_year_or_resolution(number: i64) -> bool {
     (1950..=2039).contains(&number) || matches!(number, 360 | 480 | 540 | 720 | 1080 | 1440 | 2160)
 }
 
-/// The release's version: "v2", "[v3]", "ver. 2", or a REPACK or PROPER (2, or one more than the
-/// REPACK's number); 1 when it names none.
-pub fn extract_release_version(raw_title: &str) -> i64 {
-    nafuda::parse_release(raw_title)
-        .version
-        .map_or(1, i64::from)
-}
-
 /// Parses a release title or file name into its name, episode, season, group and version.
 ///
 /// A double release ("- 01-02") reads as its first episode; `episode_pair` gives the second.
@@ -600,7 +561,8 @@ fn range(read: &nafuda::Release) -> Option<(i64, i64)> {
 /// Bare episode filenames are meaningful inside a known batch, never for feed matching.
 pub fn batch_file_episode(name: &str) -> Option<i64> {
     let stem = VIDEO_EXTENSION.replace_all(name, "");
-    if EXTRA_FILE.is_match(&stem) || is_batch(&stem) || episode_pair(&stem).is_some() {
+    let read = nafuda::parse_release(&stem);
+    if EXTRA_FILE.is_match(&stem) || read.batch || pair_of(&read).is_some() {
         return None;
     }
     let n = NUMBER_ONLY
@@ -609,30 +571,6 @@ pub fn batch_file_episode(name: &str) -> Option<i64> {
         .map(number)
         .or_else(|| parse_release_title(name).episode)?;
     (n > 0 && !is_year_or_resolution(n)).then_some(n)
-}
-
-/// The best fuzzy score of the title against the aliases, from 0 to 100, with the alias that gave
-/// it.
-///
-/// An alias sharing no word that names the show (only "season 3" or "final season") is skipped.
-pub fn calculate_match_score(
-    parsed_title: &str,
-    aliases: &[impl AsRef<str>],
-    prepared_aliases: Option<&[(String, String)]>,
-) -> (f64, Option<String>) {
-    if parsed_title.is_empty() || aliases.is_empty() {
-        return (0.0, None);
-    }
-    let prepared_here;
-    let prepared = match prepared_aliases {
-        Some(prepared) => prepared,
-        None => {
-            prepared_here = prepare_aliases(aliases);
-            &prepared_here
-        }
-    };
-    let (score, alias) = ReleaseName::new(parsed_title).best_score(prepared);
-    (score, alias.cloned())
 }
 
 /// A release's normalized name, ready to be scored against the names of many shows.
@@ -946,13 +884,6 @@ pub fn resolution_rank(raw_title: &str, preferred: i64) -> i64 {
     }
 }
 
-/// Whether a release may be taken: no batch, and no resolution below the minimum. A release that
-/// names none is kept.
-pub fn is_valid_release(raw_title: &str, min_resolution: i64) -> bool {
-    !is_batch(raw_title)
-        && release_resolution(raw_title).is_none_or(|resolution| resolution >= min_resolution)
-}
-
 /// The arc, cour or part marker of a text as a token that keeps split seasons apart ("stage1",
 /// "stage2-3", "part7", "season4"), or None when it carries none.
 pub fn extract_arc_qualifiers(text: &str) -> Option<String> {
@@ -1076,72 +1007,18 @@ fn season_kept_in_name(raw_title: &str, name: &str) -> Option<String> {
     (!written.is_empty()).then_some(written)
 }
 
-/// `match_parsed` for a title not parsed yet, with the show's pattern as text (None builds it from
-/// the aliases; text that does not compile matches nothing). The last item is the matched name.
-pub fn match_release_to_show(
-    raw_title: &str,
-    aliases: &[impl AsRef<str>],
-    test_pattern: Option<&str>,
-    options: &MatchOptions<'_>,
-) -> (bool, f64, String) {
-    let built;
-    let pattern = match test_pattern {
-        Some(pattern) => pattern,
-        None => {
-            built = build_regex_pattern(aliases, None);
-            &built
-        }
-    };
-    let regex = Regex::new(pattern, Case::Insensitive).ok();
-    let release = parse_release_title(raw_title);
-    let (matched, score, name) = match_parsed(&release, aliases, regex.as_ref(), options);
-    (matched, score, name.into_owned())
-}
-
-/// Whether a feed item or torrent is a release of the show, with its score and the matched name:
-/// the part of the title the show's pattern found, else the parsed name, with the season marker
-/// the title writes in it.
-///
-/// Batches and releases below the minimum resolution never match, nor, unless
-/// `ignore_arc_marker`, a release without the arc marker the show's aliases insist on. Then the
-/// show's pattern decides (None matches nothing), and failing that the fuzzy score of the parsed
-/// name against `threshold`, when `allow_fuzzy`.
-pub fn match_parsed<'a>(
-    release: &'a ParsedRelease,
-    aliases: &[impl AsRef<str>],
-    pattern: Option<&Regex>,
-    options: &MatchOptions<'_>,
-) -> (bool, f64, Cow<'a, str>) {
-    let requirement = (!options.ignore_arc_marker)
-        .then(|| alias_arc_requirement(aliases))
-        .flatten();
-    let prepared_here;
-    let prepared = match options.prepared_aliases {
-        Some(prepared) => prepared,
-        None => {
-            prepared_here = prepare_aliases(aliases);
-            &prepared_here
-        }
-    };
-    let search = || pattern.and_then(|regex| regex.find(&release.raw_title));
-    match_prepared(release, prepared, requirement.as_deref(), search, options)
-}
-
-/// `match_parsed` with what it reads off the aliases at hand: their prepared forms and the arc
-/// marker to insist on. `search` looks for the show's pattern in the raw title.
 pub(crate) fn match_prepared<'a>(
     release: &'a ParsedRelease,
     prepared: &[(String, String)],
     requirement: Option<&str>,
     search: impl FnOnce() -> Option<Match<'a>>,
-    options: &MatchOptions<'_>,
-) -> (bool, f64, Cow<'a, str>) {
+    allow_fuzzy: bool,
+    min_resolution: i64,
+) -> (bool, Cow<'a, str>) {
     let raw_title = release.raw_title.as_str();
     let unchanged = || Cow::Borrowed(release.title.as_str());
-    if release.batch
-        || release_resolution(raw_title).is_some_and(|lines| lines < options.min_resolution)
-    {
-        return (false, 0.0, unchanged());
+    if release.batch || release_resolution(raw_title).is_some_and(|lines| lines < min_resolution) {
+        return (false, unchanged());
     }
 
     if requirement.is_some_and(|requirement| {
@@ -1159,7 +1036,7 @@ pub(crate) fn match_prepared<'a>(
         }
         !arc_is_compatible(requirement, arc.as_deref())
     }) {
-        return (false, 0.0, unchanged());
+        return (false, unchanged());
     }
 
     if let Some(found) = search() {
@@ -1170,20 +1047,20 @@ pub(crate) fn match_prepared<'a>(
             token
         };
         let name = season_kept_in_name(raw_title, name).map_or(Cow::Borrowed(name), Cow::Owned);
-        return (true, 100.0, name);
+        return (true, name);
     }
 
-    if !options.allow_fuzzy {
-        return (false, 0.0, unchanged());
+    if !allow_fuzzy {
+        return (false, unchanged());
     }
     let (score, _) = ReleaseName::new(&release.title).best_score(prepared);
-    let is_match = score >= options.threshold;
+    let is_match = score >= FUZZY_MATCH_THRESHOLD;
     let name = if is_match {
         season_kept_in_name(raw_title, &release.title).map_or_else(unchanged, Cow::Owned)
     } else {
         unchanged()
     };
-    (is_match, score, name)
+    (is_match, name)
 }
 
 /// A release name reduced to its words, so naming styles compare equal: a feed title ("Blue Box
@@ -1328,7 +1205,7 @@ mod tests {
             ("Show - 05v2", 2),
             ("Show - 05 REPACK", 2),
         ] {
-            assert_eq!(extract_release_version(title), version, "{title}");
+            assert_eq!(parse_release_title(title).version, version, "{title}");
         }
     }
 
@@ -1336,9 +1213,9 @@ mod tests {
     fn names_in_other_styles_keep_their_season_batch_and_resolution() {
         let show = ["Show Name"];
         let accepts = |title: &str, aliases: &[&str]| {
-            let options = MatchOptions::default();
-            match_release_to_show(title, aliases, None, &options).0
-                && !season_conflict(title, aliases)
+            let names: Vec<_> = aliases.iter().map(|s| s.to_string()).collect();
+            let matcher = crate::matcher::build_matcher(&names, None, 1080);
+            crate::matcher::decide(&matcher, &parse_release_title(title), false).0
         };
         for title in [
             "[Group]_Show_Name_-_05_[1080p].mkv",

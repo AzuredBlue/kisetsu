@@ -15,19 +15,16 @@ use std::sync::Arc;
 use sha1_smol::Sha1;
 
 use crate::parsing::{
-    AliasWords, FUZZY_MATCH_THRESHOLD, MatchOptions, ParsedRelease, ReleaseName,
-    alias_arc_requirement, match_prepared, meaningful_words, normalize_title, prepare_aliases,
-    release_arc_qualifier, release_resolution, release_season,
+    AliasWords, FUZZY_MATCH_THRESHOLD, ParsedRelease, ReleaseName, alias_arc_requirement,
+    match_prepared, meaningful_words, normalize_title, prepare_aliases, release_arc_qualifier,
+    release_resolution, release_season,
 };
 use crate::patterns::{alias_texts, fold_case, learned_text, show_match_patterns};
 use crate::rx::{Case, Match, Regex};
 
-/// A name pattern kept with the text it was compiled from.
-///
 /// Text that does not compile matches nothing. Clones share the compiled pattern.
 #[derive(Clone, Debug)]
 pub struct Pattern {
-    text: String,
     regex: Option<Arc<Regex>>,
     /// Texts of which a title has one, in its folded form, when the pattern matches it.
     needed: Arc<[String]>,
@@ -49,22 +46,13 @@ impl<'a> Title<'a> {
 }
 
 impl Pattern {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self::needing(text.into(), vec![String::new()])
-    }
-
     /// A pattern that only matches titles with one of the `needed` texts.
     fn needing(text: String, needed: Vec<String>) -> Self {
         let regex = Regex::new(&text, Case::Insensitive).ok().map(Arc::new);
         Self {
-            text,
             regex,
             needed: needed.into(),
         }
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.text
     }
 
     /// The pattern, when the title has a text it needs.
@@ -229,7 +217,7 @@ impl<'m> Shortlist<'m> {
     }
 }
 
-/// Whether the title is one of the show's releases, with the name it matched (see `match_parsed`).
+/// Whether the title is one of the show's releases, with the name it matched.
 pub fn decide<'a>(
     matcher: &Matcher,
     release: &'a ParsedRelease,
@@ -248,14 +236,15 @@ pub fn decide<'a>(
     } else {
         Some(&matcher.pattern)
     };
-    let options = MatchOptions {
-        allow_fuzzy: !matcher.strict,
-        min_resolution: matcher.min_resolution,
-        ..MatchOptions::default()
-    };
     let search = || pattern.and_then(|pattern| pattern.find(&title));
-    let (matched, _, name) =
-        match_prepared(release, &matcher.prepared, requirement, search, &options);
+    let (matched, name) = match_prepared(
+        release,
+        &matcher.prepared,
+        requirement,
+        search,
+        !matcher.strict,
+        matcher.min_resolution,
+    );
     if matched && matcher.season_known && release.named_season != matcher.season {
         return (false, name);
     }
@@ -355,12 +344,8 @@ fn push_json_string(json: &mut String, text: &str) {
     json.push('"');
 }
 
-/// The ids of the shows a title belongs to, in the order of `matchers`; with `only`, just those.
-pub fn matching_show_ids(
-    matchers: &[(i64, Matcher)],
-    release: &ParsedRelease,
-    only: Option<&[i64]>,
-) -> Vec<i64> {
+/// The ids of the shows a title belongs to, in the order of `matchers`.
+pub fn matching_show_ids(matchers: &[(i64, Matcher)], release: &ParsedRelease) -> Vec<i64> {
     let matches = broad_filter(release);
     let matched = matchers
         .iter()
@@ -370,7 +355,6 @@ pub fn matching_show_ids(
     most_plainly_named(matched, release)
         .into_iter()
         .map(|(show_id, _)| show_id)
-        .filter(|show_id| only.is_none_or(|only| only.contains(show_id)))
         .collect()
 }
 
@@ -557,7 +541,7 @@ mod tests {
             ("[G] Blue Box [01-18 Fin][4K]", vec![]),
         ] {
             let release = parse_release_title(title);
-            assert_eq!(matching_show_ids(&shows, &release, None), ids, "{title}");
+            assert_eq!(matching_show_ids(&shows, &release), ids, "{title}");
         }
     }
 
