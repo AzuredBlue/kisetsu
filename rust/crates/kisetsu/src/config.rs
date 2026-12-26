@@ -19,12 +19,6 @@ pub fn sandbox_from_environment() -> bool {
     env::var_os(SANDBOX_VARIABLE).is_some_and(|value| value == "1")
 }
 
-/// The database a normal run uses: `KISETSU_DB_PATH`, else `kisetsu.db` in the config folder.
-/// `None` when the user has no home folder.
-pub fn database_path() -> Option<PathBuf> {
-    kisetsu_db::store::default_path()
-}
-
 /// The host names, besides this machine's own, that requests may be addressed to.
 pub fn allowed_hosts() -> Vec<String> {
     env::var(ALLOWED_HOSTS_VARIABLE)

@@ -2,7 +2,6 @@
 //! turn a column list into a row struct.
 
 use std::collections::HashSet;
-use std::error::Error as StdError;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
@@ -155,14 +154,6 @@ pub trait Column: Sized {
     fn to_value(&self) -> Value;
 }
 
-fn conversion_failed(
-    index: usize,
-    kind: Type,
-    source: Box<dyn StdError + Send + Sync>,
-) -> SqlError {
-    SqlError::FromSqlConversionFailure(index, kind, source)
-}
-
 impl Column for i64 {
     fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
         row.get(index)
@@ -202,16 +193,16 @@ impl Column for String {
 /// Borrow a text column for parsing or lookup without allocating a string.
 pub fn text_at<'a>(row: &'a Row<'_>, index: usize) -> rusqlite::Result<&'a str> {
     let value = row.get_ref(index)?;
-    value
-        .as_str()
-        .map_err(|error| conversion_failed(index, value.data_type(), Box::new(error)))
+    value.as_str().map_err(|error| {
+        SqlError::FromSqlConversionFailure(index, value.data_type(), Box::new(error))
+    })
 }
 
 impl Column for Timestamp {
     fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
         let text = text_at(row, index)?;
         parse_timestamp(text).ok_or_else(|| {
-            conversion_failed(
+            SqlError::FromSqlConversionFailure(
                 index,
                 Type::Text,
                 format!("not a timestamp: {text:?}").into(),
@@ -227,7 +218,7 @@ impl<T: StoredEnum> Column for T {
     fn read(row: &Row<'_>, index: usize) -> rusqlite::Result<Self> {
         let name = text_at(row, index)?;
         T::from_name(name).ok_or_else(|| {
-            conversion_failed(
+            SqlError::FromSqlConversionFailure(
                 index,
                 Type::Text,
                 Box::new(UnknownName {

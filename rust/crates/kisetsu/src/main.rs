@@ -37,7 +37,7 @@ fn main() -> ExitCode {
     };
     // A sandbox started with the flag throws its database away, and keeps no log either.
     let log_file = (!args.sandbox)
-        .then(config::database_path)
+        .then(kisetsu_db::store::default_path)
         .flatten()
         .and_then(|database| logfile::path_beside(&database))
         .and_then(|path| logfile::open(&path).ok());

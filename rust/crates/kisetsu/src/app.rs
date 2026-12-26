@@ -120,7 +120,6 @@ fn desktop_notifier(database: &Path) -> Notifier {
     )
 }
 
-/// Runs Kisetsu until Ctrl+C (or the platform's stop signal).
 /// Runs until stopped. Returns the new program to restart into when an update stopped the run.
 pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     // A sandbox started with the flag has a database of its own, thrown away when it ends.
@@ -136,7 +135,7 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     let sandbox = args.sandbox || config::sandbox_from_environment();
     let database: PathBuf = match &sandbox_dir {
         Some(dir) => dir.path().join("kisetsu.db"),
-        None => config::database_path().ok_or(Error::NoDatabasePath)?,
+        None => kisetsu_db::store::default_path().ok_or(Error::NoDatabasePath)?,
     };
     let (stop, stopped) = mpsc::channel();
     let tray_stop = stop.clone();
@@ -165,11 +164,7 @@ pub fn run(args: &Args, logs: Arc<LogRing>) -> Result<Option<PathBuf>, Error> {
     }
     let scheduler = Scheduler::default();
     let remote: Arc<dyn Remote> = Arc::new(WebRemote::new(PathBuf::from(list_cache)));
-    let jobs = Arc::new(Jobs::new(
-        Arc::clone(&engine),
-        scheduler.clone(),
-        Arc::clone(&remote),
-    ));
+    let jobs = Jobs::new(Arc::clone(&engine), scheduler.clone(), Arc::clone(&remote));
     let bus = engine.bus().clone();
     jobs.register();
     let updater = (!sandbox)

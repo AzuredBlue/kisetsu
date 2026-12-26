@@ -207,20 +207,24 @@ mod tests {
         assert!(open(&path).is_ok());
     }
 
-    #[test]
-    fn a_scope_commits_on_success_and_rolls_back_on_error() {
-        let mut conn = open_in_memory().unwrap();
-        let feed = Feed {
+    fn sample_feed(priority: i64) -> Feed {
+        Feed {
             id: None,
             name: "n".into(),
             url: "u".into(),
-            priority: 1,
+            priority,
             qbit_path: None,
             last_fetch_at: None,
             last_ok_at: None,
             failing_since: None,
             last_error: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_scope_commits_on_success_and_rolls_back_on_error() {
+        let mut conn = open_in_memory().unwrap();
+        let feed = sample_feed(1);
         let kept: Result<i64> = session_scope(&mut conn, |tx| Ok(feed.insert(tx)?));
         assert_eq!(kept.unwrap(), 1);
         let lost: Result<()> = session_scope(&mut conn, |tx| {
@@ -242,17 +246,7 @@ mod tests {
         let path = folder.path().join("k.db");
         let mut writer = open(&path).unwrap();
         let mut reader = connect(&path).unwrap();
-        let feed = Feed {
-            id: None,
-            name: "n".into(),
-            url: "u".into(),
-            priority: 1,
-            qbit_path: None,
-            last_fetch_at: None,
-            last_ok_at: None,
-            failing_since: None,
-            last_error: None,
-        };
+        let feed = sample_feed(1);
         session_scope(&mut writer, |tx| Ok::<_, Error>(feed.insert(tx)?)).unwrap();
         let count = |conn: &Connection| -> i64 {
             conn.query_row("SELECT count(*) FROM feeds", [], |row| row.get(0))
@@ -272,17 +266,7 @@ mod tests {
     #[test]
     fn rows_are_selected_found_and_updated_by_their_first_column() {
         let conn = open_in_memory().unwrap();
-        let mut feed = Feed {
-            id: None,
-            name: "n".into(),
-            url: "u".into(),
-            priority: 2,
-            qbit_path: None,
-            last_fetch_at: None,
-            last_ok_at: None,
-            failing_since: None,
-            last_error: None,
-        };
+        let mut feed = sample_feed(2);
         feed.id = Some(feed.insert(&conn).unwrap());
         feed.name = "renamed".into();
         assert_eq!(feed.update(&conn).unwrap(), 1);

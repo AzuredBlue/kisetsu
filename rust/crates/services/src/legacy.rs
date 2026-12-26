@@ -86,15 +86,6 @@ fn encode(entries: &[(String, &Overrides)]) -> String {
     serde_json::to_string(&Entries(entries)).unwrap_or_else(|_| "{}".to_owned())
 }
 
-/// Keeps the choices for shows AniList has not added yet, replacing any kept before.
-pub fn store_pending(ctx: &Context<'_>, overrides: &[(i64, Overrides)]) -> Result<()> {
-    let entries: Vec<(String, &Overrides)> = overrides
-        .iter()
-        .map(|(id, choices)| (id.to_string(), choices))
-        .collect();
-    set_state(ctx.conn, PENDING_KEY, &encode(&entries))
-}
-
 fn fold(name: &str) -> String {
     name.to_lowercase()
         .split_whitespace()
