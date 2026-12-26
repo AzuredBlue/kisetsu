@@ -98,24 +98,26 @@ mod tests {
         assert!(parse_page(&row.replace("12.torrent", "99.torrent")).is_err());
         assert!(parse_page("<html>challenge</html>").is_err());
     }
-    #[test]
-    fn repeated_pages_stop_and_overlaps_do_not_duplicate_listings() {
-        let make = |n: usize| FeedArticle {
+    fn article(n: usize) -> FeedArticle {
+        FeedArticle {
             title: format!("Title {n}"),
             guid: n.to_string(),
             trusted: false,
             info_hash: None,
             torrent_url: String::new(),
             published_at: None,
-        };
-        let mut items: Vec<_> = (0..PAGE_SIZE).map(make).collect();
+        }
+    }
+    #[test]
+    fn repeated_pages_stop_and_overlaps_do_not_duplicate_listings() {
+        let mut items: Vec<_> = (0..PAGE_SIZE).map(article).collect();
         let mut fetched = Vec::new();
         let result = crate::listing_pages::Pages::Nyaa.extend(
             &mut items,
             None,
             |page| {
                 fetched.push(page);
-                Ok((70..145).map(make).collect())
+                Ok((70..145).map(article).collect())
             },
             |_| false,
         );
@@ -126,14 +128,6 @@ mod tests {
 
     #[test]
     fn the_last_page_nyaa_serves_ends_the_history() {
-        let article = |n: usize| FeedArticle {
-            title: format!("Title {n}"),
-            guid: n.to_string(),
-            trusted: false,
-            info_hash: None,
-            torrent_url: String::new(),
-            published_at: None,
-        };
         let mut items: Vec<_> = (0..PAGE_SIZE).map(article).collect();
         let mut fetched = Vec::new();
         let result = crate::listing_pages::Pages::Nyaa.extend(

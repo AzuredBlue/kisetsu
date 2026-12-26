@@ -50,8 +50,6 @@ pub struct FakeAniList {
     pub users: BTreeSet<String>,
     /// Every question fails with this.
     pub error: Option<AniListError>,
-    pub last_sync_at: Option<Timestamp>,
-    pub due: bool,
     user_list: RefCell<Vec<ListEntry>>,
     user_list_at: RefCell<Option<Timestamp>>,
     calls: RefCell<Vec<AniListCall>>,
@@ -65,8 +63,6 @@ impl FakeAniList {
             schedules: BTreeMap::new(),
             users: BTreeSet::from(["user".to_owned()]),
             error: None,
-            last_sync_at: None,
-            due: true,
             user_list: RefCell::new(Vec::new()),
             user_list_at: RefCell::new(None),
             calls: RefCell::new(Vec::new()),

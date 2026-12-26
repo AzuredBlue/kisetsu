@@ -160,7 +160,14 @@ mod tests {
         ] {
             assert_eq!(file_list(data), None, "{}", String::from_utf8_lossy(data));
         }
-        let deep = format!("{}{}", "l".repeat(100), "e".repeat(100));
-        assert_eq!(file_list(deep.as_bytes()), None);
+        let nested = |n| {
+            format!(
+                "d4:infod4:name4:showe1:x{}{}e",
+                "l".repeat(n),
+                "e".repeat(n)
+            )
+        };
+        assert_eq!(file_list(nested(2).as_bytes()).unwrap(), ["show"]);
+        assert_eq!(file_list(nested(100).as_bytes()), None);
     }
 }

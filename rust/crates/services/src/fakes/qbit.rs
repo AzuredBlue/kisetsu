@@ -142,11 +142,6 @@ pub struct FakeQbit {
     pub deferred_renames: Vec<(String, String, String)>,
     /// The name of a torrent added from an address.
     pub names: BTreeMap<String, String>,
-    /// The size of a torrent added from an address.
-    pub sizes: BTreeMap<String, i64>,
-    /// The title feed articles give their torrent address: what qBittorrent would read out of the
-    /// torrent's metadata once it had added it.
-    pub article_titles: BTreeMap<String, String>,
     pub deleted_with_files: Vec<String>,
     pub categories: BTreeSet<String>,
     pub tag_names: BTreeSet<String>,
@@ -174,8 +169,6 @@ impl FakeQbit {
             hold_renames: false,
             deferred_renames: vec![],
             names: BTreeMap::new(),
-            sizes: BTreeMap::new(),
-            article_titles: BTreeMap::new(),
             deleted_with_files: Vec::new(),
             categories: BTreeSet::new(),
             tag_names: BTreeSet::new(),
@@ -203,9 +196,6 @@ impl FakeQbit {
 
     /// The name qBittorrent gives a torrent added from `url`.
     pub fn name_for(&self, url: &str) -> String {
-        if let Some(title) = self.article_titles.get(url) {
-            return title.clone();
-        }
         let magnet_name = url
             .starts_with("magnet:")
             .then(|| magnet_parts(url).1)
@@ -395,7 +385,7 @@ impl Qbit for FakeQbit {
             .filter(|name| !name.is_empty())
             .cloned()
             .unwrap_or_else(|| self.name_for(&add.url));
-        let size = self.sizes.get(&add.url).copied().unwrap_or(DEFAULT_SIZE);
+        let size = DEFAULT_SIZE;
         let content_path = if add.save_path.is_empty() {
             name.clone()
         } else if add.content_layout == Some(ContentLayout::NoSubfolder) {
