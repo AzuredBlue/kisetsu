@@ -584,8 +584,12 @@ impl QbitClient {
         } else {
             format!("http://{}", host.trim_end_matches('/'))
         };
+        let tls = ureq::tls::TlsConfig::builder()
+            .disable_verification(true)
+            .build();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .tls_config(tls)
             // While downloads run, qBittorrent is asked every few seconds, so one connection is
             // kept for the next request. qBittorrent closes an idle one within seconds, and small
             // buffers keep a closed one cheap until it is dropped.
