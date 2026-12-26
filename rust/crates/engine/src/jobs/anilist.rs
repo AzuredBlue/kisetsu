@@ -358,7 +358,6 @@ mod tests {
             })
             .collect();
         let full: usize = locked(&env.remote.media_calls).iter().map(Vec::len).sum();
-        println!("upcoming batch sizes {upcoming:?}, full schedule IDs {full}");
         assert_eq!(full, 80);
         assert_eq!(upcoming, [200]);
         let movie = env.show(201);

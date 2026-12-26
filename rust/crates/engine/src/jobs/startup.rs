@@ -125,9 +125,6 @@ impl Jobs {
         };
         match show_ids {
             [] => {}
-            [show_id] => {
-                self.backfill_show(*show_id, options, false)?;
-            }
             ids => {
                 let ids = ids.to_vec();
                 let due = self.engine.call(move |ctx| {
@@ -217,10 +214,6 @@ mod tests {
         });
         env.jobs.on_new_shows(&ids).unwrap();
         let queries = env.remote.searches_begun();
-        eprintln!(
-            "{queries} older-release searches for {} new shows",
-            ids.len()
-        );
         let stored = env
             .engine
             .read(|ctx| {

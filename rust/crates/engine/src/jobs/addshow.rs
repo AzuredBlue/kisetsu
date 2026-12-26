@@ -11,7 +11,6 @@ use kisetsu_services::backfill::{self, Due};
 use tracing::{debug, warn};
 
 use super::*;
-use crate::remote::RemoteSearch;
 
 /// How long what a search found is kept for the user to add the show.
 pub(super) const FOUND_KEEP: Duration = Duration::from_secs(3600);
@@ -70,9 +69,9 @@ impl Jobs {
             };
             let matcher = addshow::matcher_for(entry, plan.min_resolution);
             let now = self.engine.now();
-            let searcher = RemoteSearch(self.remote.as_ref());
+            let searcher = self.remote.as_ref();
             let found = self.with_grouping(|grouping| {
-                backfill::search(&due, &matcher, now, &searcher, false, Some(grouping))
+                backfill::search(&due, &matcher, now, searcher, false, Some(grouping))
             });
             stopped = found.stopped;
             articles = found.articles;

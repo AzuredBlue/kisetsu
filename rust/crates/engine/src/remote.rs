@@ -13,24 +13,9 @@ use kisetsu_clients::sites;
 use kisetsu_services::backfill::Searcher;
 
 /// The outside world, as far as the jobs go. Jobs ask it from several threads at once.
-pub trait Remote: Send + Sync {
-    fn listing_page(
-        &self,
-        pages: kisetsu_clients::listing_pages::Pages,
-        address: &str,
-        page: usize,
-    ) -> Result<Vec<FeedArticle>, FeedFetchError>;
-
+pub trait Remote: Searcher + Send + Sync {
     /// The items a feed lists now.
     fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError>;
-
-    /// The feed's releases of `term` on its site; `None` when this kind of feed cannot be searched.
-    fn search(
-        &self,
-        feed_url: &str,
-        term: &str,
-        now: Timestamp,
-    ) -> Result<Option<Vec<FeedArticle>>, FeedFetchError>;
 
     /// The `.torrent` file at `url`.
     fn torrent_file(&self, url: &str) -> Result<Vec<u8>, FeedFetchError>;
@@ -102,7 +87,7 @@ impl WebRemote {
     }
 }
 
-impl Remote for WebRemote {
+impl kisetsu_services::backfill::Searcher for WebRemote {
     fn listing_page(
         &self,
         pages: kisetsu_clients::listing_pages::Pages,
@@ -117,10 +102,6 @@ impl Remote for WebRemote {
         }
     }
 
-    fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
-        self.fetcher.fetch_feed(url)
-    }
-
     fn search(
         &self,
         feed_url: &str,
@@ -128,6 +109,12 @@ impl Remote for WebRemote {
         now: Timestamp,
     ) -> Result<Option<Vec<FeedArticle>>, FeedFetchError> {
         sites::search_feed(&self.fetcher, feed_url, term, now)
+    }
+}
+
+impl Remote for WebRemote {
+    fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        self.fetcher.fetch_feed(url)
     }
 
     fn torrent_file(&self, url: &str) -> Result<Vec<u8>, FeedFetchError> {
@@ -187,28 +174,5 @@ impl Remote for WebRemote {
 
     fn online(&self) -> bool {
         kisetsu_clients::online()
-    }
-}
-
-/// A remote's search, as the past-release search asks for it.
-pub(crate) struct RemoteSearch<'a>(pub &'a dyn Remote);
-
-impl Searcher for RemoteSearch<'_> {
-    fn listing_page(
-        &self,
-        pages: kisetsu_clients::listing_pages::Pages,
-        address: &str,
-        page: usize,
-    ) -> Result<Vec<FeedArticle>, FeedFetchError> {
-        self.0.listing_page(pages, address, page)
-    }
-
-    fn search(
-        &self,
-        feed_url: &str,
-        term: &str,
-        now: Timestamp,
-    ) -> Result<Option<Vec<FeedArticle>>, FeedFetchError> {
-        self.0.search(feed_url, term, now)
     }
 }

@@ -13,7 +13,7 @@ use kisetsu_services::context::{Context, get_state, set_state, setup_reviewing};
 use tracing::{debug, warn};
 
 use super::*;
-use crate::remote::RemoteSearch;
+
 use crate::scheduler::panic_message;
 
 /// The show's matcher for a search, or `None` when the show was deleted while the search waited
@@ -260,9 +260,9 @@ impl Jobs {
         })?;
         let by_show: HashMap<i64, &Matcher> = matchers.iter().map(|(id, m)| (*id, m)).collect();
         let now = self.engine.now();
-        let searcher = RemoteSearch(self.remote.as_ref());
+        let searcher = self.remote.as_ref();
         let found = self.with_grouping(|grouping| {
-            backfill::search_shared(due, &by_show, now, &searcher, grouping)
+            backfill::search_shared(due, &by_show, now, searcher, grouping)
         });
         locked(run).shared.extend(found);
         Ok(())
@@ -283,12 +283,12 @@ impl Jobs {
         };
         let shared = locked(run).shared.remove(&show_id);
         let now = self.engine.now();
-        let searcher = RemoteSearch(self.remote.as_ref());
+        let searcher = self.remote.as_ref();
         let found = self.with_grouping(|grouping| match shared {
             Some(shared) => {
-                backfill::search_after_shared(item, &matcher, now, &searcher, grouping, shared)
+                backfill::search_after_shared(item, &matcher, now, searcher, grouping, shared)
             }
-            None => backfill::search(item, &matcher, now, &searcher, !exhaustive, Some(grouping)),
+            None => backfill::search(item, &matcher, now, searcher, !exhaustive, Some(grouping)),
         });
         let incomplete = found.failed || found.stopped.is_some();
         let stopped = found.stopped.clone();
@@ -451,7 +451,6 @@ mod tests {
         env.feeds().searchable.insert(NYAA.to_owned(), found);
         env.jobs.backfill().unwrap();
         let queries = env.remote.searches_begun();
-        eprintln!("128-show first pass made {queries} site searches");
         let stored = env
             .engine
             .read(|ctx| {
@@ -500,7 +499,6 @@ mod tests {
             env.advance(SignedDuration::from_hours(6));
         }
         let queries = env.remote.searches_begun();
-        eprintln!("seven days with a restart made {queries} site searches");
         assert_eq!(queries, 5, "searched {queries} times in one week");
         jobs.search_older(env.show(2).id.unwrap()).unwrap();
         assert_eq!(env.remote.searches_begun(), queries + 1);

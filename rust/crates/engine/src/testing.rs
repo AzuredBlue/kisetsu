@@ -243,7 +243,7 @@ impl FakeRemote {
     }
 }
 
-impl Remote for FakeRemote {
+impl kisetsu_services::backfill::Searcher for FakeRemote {
     fn listing_page(
         &self,
         pages: kisetsu_clients::listing_pages::Pages,
@@ -251,18 +251,6 @@ impl Remote for FakeRemote {
         page: usize,
     ) -> Result<Vec<FeedArticle>, FeedFetchError> {
         self.fetch_feed(&pages.address(address, page))
-    }
-
-    fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
-        let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
-        self.most_reading.fetch_max(now, Ordering::SeqCst);
-        let time = *locked(&self.read_time);
-        if !time.is_zero() {
-            thread::sleep(time);
-        }
-        let answer = locked(&self.feeds).fetch(url);
-        self.reading.fetch_sub(1, Ordering::SeqCst);
-        answer
     }
 
     fn search(
@@ -278,6 +266,20 @@ impl Remote for FakeRemote {
             });
         }
         locked(&self.feeds).search(feed_url, term)
+    }
+}
+
+impl Remote for FakeRemote {
+    fn fetch_feed(&self, url: &str) -> Result<Vec<FeedArticle>, FeedFetchError> {
+        let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_reading.fetch_max(now, Ordering::SeqCst);
+        let time = *locked(&self.read_time);
+        if !time.is_zero() {
+            thread::sleep(time);
+        }
+        let answer = locked(&self.feeds).fetch(url);
+        self.reading.fetch_sub(1, Ordering::SeqCst);
+        answer
     }
 
     fn torrent_file(&self, url: &str) -> Result<Vec<u8>, FeedFetchError> {
