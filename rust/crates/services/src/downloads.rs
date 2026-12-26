@@ -47,8 +47,8 @@ const GAVE_UP_PREFIX: &str = "Gave up after";
 /// A replacement that has not finished by then gives up: it is dropped and the previous release
 /// kept.
 pub const REPLACEMENT_GIVE_UP: SignedDuration = SignedDuration::from_hours(48);
-/// An add that qBittorrent never showed is treated as lost after this long.
-pub const ADDING_STUCK: SignedDuration = SignedDuration::from_mins(15);
+/// The longest an add that qBittorrent never showed is waited for.
+const ADDING_STUCK_MAX: SignedDuration = SignedDuration::from_mins(15);
 const AMBIGUOUS_RETRY: SignedDuration = SignedDuration::from_mins(15);
 const ADD_RETRY: SignedDuration = SignedDuration::from_mins(1);
 const ERROR_RETRY: SignedDuration = SignedDuration::from_mins(15);
@@ -526,6 +526,13 @@ pub fn replaceable(ctx: &Context<'_>, episode: &Episode) -> Result<Option<Downlo
         .prepare_cached("SELECT 1 FROM downloads WHERE info_hash = ? AND episode_id != ?")?
         .exists((&hash, episode.id))?;
     Ok((!shared).then_some(old))
+}
+
+/// How long to wait for qBittorrent to show an add before it is treated as lost: 2 minutes after
+/// the first try, doubling with each one. qBittorrent accepts a URL before it has fetched the
+/// torrent file, and does not report a fetch that fails.
+fn adding_stuck(attempts: i64) -> SignedDuration {
+    SignedDuration::from_mins(1 << attempts.clamp(1, 4)).min(ADDING_STUCK_MAX)
 }
 
 /// Puts the download back in the queue to be added again after `delay`.
@@ -1470,7 +1477,7 @@ fn advance(
             let stuck = ctx.now
                 >= dl
                     .updated_at
-                    .saturating_add(ADDING_STUCK)
+                    .saturating_add(adding_stuck(dl.attempts))
                     .unwrap_or(ctx.now);
             if stuck {
                 retry(

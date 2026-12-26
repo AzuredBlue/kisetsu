@@ -839,6 +839,36 @@ fn an_overdue_add_on_a_paused_show_does_not_poll_every_second() {
 }
 
 #[test]
+fn an_add_whose_torrent_file_qbit_could_not_fetch_is_tried_again_soon() {
+    let env = Env::new();
+    airing(&env, 1);
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    env.qbit().hide_added = true;
+    env.jobs.grab().unwrap();
+    // qBittorrent accepts the URL, then fails to fetch it.
+    env.qbit().hidden.clear();
+    env.qbit().hide_added = false;
+    let adds = || {
+        env.qbit()
+            .calls
+            .iter()
+            .filter(|call| call.name() == "add_torrent")
+            .count()
+    };
+    env.advance(SignedDuration::from_mins(1));
+    env.jobs.settle().unwrap();
+    assert_eq!(adds(), 1);
+    env.advance(SignedDuration::from_mins(1));
+    env.jobs.settle().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(adds(), 2);
+    env.jobs.settle().unwrap();
+    assert_eq!(env.statuses(1)[&1], "DOWNLOADING");
+}
+
+#[test]
 fn an_add_without_a_feed_hash_survives_a_rollback_after_qbit_accepts_it() {
     use kisetsu_services::manual;
 
