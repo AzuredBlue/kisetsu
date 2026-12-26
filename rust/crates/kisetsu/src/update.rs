@@ -34,12 +34,14 @@ pub fn staging_path(program: &Path) -> PathBuf {
 }
 
 /// Where the running program is moved on Windows, which cannot replace a running program's file.
+#[cfg(not(unix))]
 fn previous_path(program: &Path) -> PathBuf {
     program.with_extension("old")
 }
 
 /// Removes what an earlier update left beside the program.
 pub fn clear_leftovers(program: &Path) {
+    #[cfg(not(unix))]
     let _ = fs::remove_file(previous_path(program));
     let _ = fs::remove_file(staging_path(program));
 }
@@ -86,6 +88,7 @@ impl Updater {
 
     fn check(&self) -> JobResult {
         // On Windows the program an update replaced may still have been running at startup.
+        #[cfg(not(unix))]
         let _ = fs::remove_file(previous_path(&self.program));
         // A day apart, so no connection is kept between checks.
         match Releases::new(LATEST).latest() {
