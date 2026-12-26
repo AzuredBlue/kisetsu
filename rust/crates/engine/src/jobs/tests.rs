@@ -811,6 +811,39 @@ fn a_finished_torrent_must_be_missing_twice_in_a_row_to_be_forgotten() {
 }
 
 #[test]
+fn an_empty_client_after_startup_eventually_forgets_three_missing_torrents() {
+    let env = Env::new();
+    airing(&env, 3);
+    env.add_feed("Top", TOP);
+    for n in 1..=3 {
+        post(&env, TOP, &title(n), START);
+    }
+    env.jobs.startup().unwrap();
+    env.jobs.grab().unwrap();
+    let hashes: Vec<_> = env.qbit().truth.keys().cloned().collect();
+    assert_eq!(hashes.len(), 3);
+    for hash in &hashes {
+        env.qbit().finish(hash);
+    }
+    env.jobs.settle().unwrap();
+    for hash in &hashes {
+        env.qbit().remove(hash);
+    }
+    let tracked = || {
+        env.engine
+            .read(|ctx| Ok(Download::select(ctx.conn, "WHERE info_hash IS NOT NULL", [])?.len()))
+            .unwrap()
+    };
+    env.jobs.settle().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(tracked(), 3);
+    env.advance(SignedDuration::from_secs(301));
+    env.jobs.settle().unwrap();
+    env.jobs.settle().unwrap();
+    assert_eq!(tracked(), 0);
+}
+
+#[test]
 fn an_overdue_add_on_a_paused_show_does_not_poll_every_second() {
     let env = Env::new();
     airing(&env, 1);
@@ -1538,6 +1571,24 @@ fn replacing(env: &Env) -> String {
         .find(|hash| **hash != old)
         .unwrap()
         .clone()
+}
+
+#[test]
+fn a_replacement_stuck_retrying_verification_expires_without_losing_the_original() {
+    for operation in ["recheck", "resume"] {
+        let env = Env::new();
+        env.qbit().hold_checks = true;
+        env.qbit().overrides.insert(
+            operation.into(),
+            vec![QbitError::Unavailable("offline".into()); 8].into(),
+        );
+        let new = replacing(&env);
+        env.advance(SignedDuration::from_hours(49));
+        env.jobs.settle().unwrap();
+        assert!(!env.qbit().truth.contains_key(&new), "{operation}");
+        assert_eq!(env.qbit().truth.len(), 1);
+        assert_eq!(env.statuses(1)[&1], "COMPLETED");
+    }
 }
 
 #[test]

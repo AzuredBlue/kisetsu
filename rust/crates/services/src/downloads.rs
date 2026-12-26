@@ -59,10 +59,7 @@ pub const FAST_WINDOW: SignedDuration = SignedDuration::from_mins(5);
 /// A torrent missing from qBittorrent is forgotten after this many consecutive passes with a
 /// list of the same size.
 const ABSENT_PASSES: u32 = 2;
-/// Several missing torrents with nothing listed means qBittorrent is still loading.
-const LOADING_GUESS: usize = 3;
-/// With fewer, an empty list may still be qBittorrent loading: nothing is forgotten until it has
-/// stayed empty this long.
+/// Allow qBittorrent time to populate an empty view before counting missing passes.
 const EMPTY_LIST_GRACE: SignedDuration = SignedDuration::from_mins(5);
 /// An unfinished torrent that has moved no data for this long is called stalled.
 pub const STALLED_AFTER: SignedDuration = SignedDuration::from_hours(6);
@@ -253,18 +250,6 @@ fn replacing(ctx: &Context<'_>, old: &Download) -> Result<bool> {
         .exists([old.id])?)
 }
 
-/// Versions of this episode that failed for good; they are not offered again.
-pub fn failed_versions(ctx: &Context<'_>, episode: &Episode) -> Result<BTreeSet<i64>> {
-    let versions = ctx
-        .conn
-        .prepare_cached(
-            "SELECT version FROM downloads WHERE episode_id = ? AND state = 'FAILED' AND info_hash IS NULL",
-        )?
-        .query_map([episode.id], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?;
-    Ok(versions)
-}
-
 /// The torrent qBittorrent holds for a download: by info hash, else by its operation tag.
 pub fn locate(ctx: &mut Context<'_>, dl: &mut Download) -> Result<Option<Torrent>> {
     if let Some(hash) = dl.info_hash.as_deref().filter(|hash| !hash.is_empty())
@@ -390,6 +375,18 @@ pub fn start_download(
         &mut dl,
         supersedes.is_some() && old_present,
     )?;
+    record_grab(ctx, show, episode, feed, item)?;
+    Ok(Some(dl))
+}
+
+/// A download of the item, not stored yet.
+fn record_grab(
+    ctx: &mut Context<'_>,
+    show: &Show,
+    episode: &Episode,
+    feed: &Feed,
+    item: &FeedItem,
+) -> Result<()> {
     events::record(
         ctx,
         EventKind::Grabbed,
@@ -407,10 +404,9 @@ pub fn start_download(
         episode.number,
         feed.name
     );
-    Ok(Some(dl))
+    Ok(())
 }
 
-/// A download of the item, not stored yet.
 fn new_download(
     ctx: &Context<'_>,
     feed: &Feed,
@@ -492,23 +488,7 @@ pub fn follow_download(
         Some(torrent) => exposed(ctx, show, episode, &mut dl, &torrent)?,
         None => recompute_episode(ctx, episode)?,
     }
-    events::record(
-        ctx,
-        EventKind::Grabbed,
-        &format!("Added {}", item.title),
-        Subject {
-            show_id: show.id,
-            episode: Some(episode.number),
-            feed_id: feed.id,
-            title: &item.title,
-        },
-    )?;
-    info!(
-        "'{}' Ep {}: started from {}.",
-        show.title(&ctx.settings.title_language),
-        episode.number,
-        feed.name
-    );
+    record_grab(ctx, show, episode, feed, item)?;
     Ok(dl)
 }
 
@@ -694,7 +674,6 @@ fn attempt_add(
             dl.release_group.as_deref(),
         )?;
     }
-    dl.state = DownloadState::Adding;
     save(ctx, dl)?;
     ctx.checkpoint()?;
     if let Some(pending) = ctx.pending_adds.as_mut() {
@@ -1235,10 +1214,6 @@ fn missing(
     info_hash: &str,
     judged: &mut HashMap<String, bool>,
 ) -> Result<bool> {
-    if torrent_of(ctx, info_hash)?.is_some() {
-        ctx.caches.absent.remove(info_hash);
-        return Ok(false);
-    }
     let gone = match judged.get(info_hash) {
         Some(gone) => *gone,
         None => {
@@ -1251,9 +1226,9 @@ fn missing(
     Ok(gone)
 }
 
-/// Downloads that need following, and how many tracked torrents qBittorrent did not list.
+/// Downloads that need following, including finished torrents that went missing.
 /// Most are finished and still present: check their hashes without loading their full rows.
-fn tracked_ids(ctx: &mut Context<'_>) -> Result<(Vec<i64>, usize)> {
+fn tracked_ids(ctx: &mut Context<'_>) -> Result<Vec<i64>> {
     let states =
         state_list(&[ACTIVE_DOWNLOAD_STATES.as_slice(), &[DownloadState::Failed]].concat());
     // In the order the database finds them, which settles the episodes of one torrent as a pass
@@ -1264,20 +1239,17 @@ fn tracked_ids(ctx: &mut Context<'_>) -> Result<(Vec<i64>, usize)> {
     ))?;
     let mut rows = statement.query([])?;
     let mut tracked = Vec::new();
-    let mut missing = 0;
     while let Some(row) = rows.next()? {
         if !matches!(row.get_ref(2)?, kisetsu_db::rusqlite::types::ValueRef::Null) {
             let hash = kisetsu_db::storage::text_at(row, 2)?;
-            if !ctx.qbit()?.torrents().contains_key(hash) {
-                missing += 1;
-            } else if row.get::<_, bool>(1)? {
+            if row.get::<_, bool>(1)? && ctx.qbit()?.torrents().contains_key(hash) {
                 ctx.caches.absent.remove(hash);
                 continue;
             }
         }
         tracked.push(row.get(0)?);
     }
-    Ok((tracked, missing))
+    Ok(tracked)
 }
 
 /// Brings downloads up to date with qBittorrent: exposes, verifies, finishes, replaces, retries
@@ -1295,7 +1267,7 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
         ctx.caches.absent.clear();
         ctx.caches.listed = Some(listed);
     }
-    let (tracked, missing_count) = tracked_ids(ctx)?;
+    let tracked = tracked_ids(ctx)?;
     if listed > 0 {
         ctx.caches.empty_since = None;
     } else if ctx.caches.empty_since.is_none() {
@@ -1305,9 +1277,7 @@ pub fn settle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled> {
         .caches
         .empty_since
         .map_or(SignedDuration::ZERO, |since| ctx.now.duration_since(since));
-    let loading = listed == 0
-        && missing_count > 0
-        && (missing_count >= LOADING_GUESS || empty_for < EMPTY_LIST_GRACE);
+    let loading = listed == 0 && empty_for < EMPTY_LIST_GRACE;
     let mut judged = HashMap::new();
     // The shows whose page shows something new: a release that moved on, or one that stalled or
     // got going again.
@@ -1467,6 +1437,16 @@ fn advance(
         if let Some(torrent) = locate_add(ctx, dl)? {
             if dl.supersedes_id.is_some() && dl.next_retry_at.is_some_and(|due| due > ctx.now) {
                 return Ok(());
+            }
+            if dl.supersedes_id.is_some()
+                && dl.state == DownloadState::RetryWait
+                && ctx.now.duration_since(dl.created_at) > REPLACEMENT_GIVE_UP
+            {
+                if observe_only {
+                    return Ok(());
+                }
+                dl.info_hash = Some(torrent.hash.clone());
+                return advance_replacement(ctx, episode, dl, &torrent);
             }
             return exposed(ctx, show, episode, dl, &torrent);
         }
@@ -1686,7 +1666,9 @@ fn replacement_step(dl: &Download, torrent: &Torrent, now: Timestamp) -> Replace
     // Even a finished replacement can be waiting to retry deletion of the old torrent.
     if dl.next_retry_at.is_some_and(|due| due > now) {
         ReplacementStep::Wait
-    } else if !finished && now.duration_since(dl.created_at) > REPLACEMENT_GIVE_UP {
+    } else if (!finished || dl.state == DownloadState::RetryWait)
+        && now.duration_since(dl.created_at) > REPLACEMENT_GIVE_UP
+    {
         ReplacementStep::GiveUp
     } else if torrent.errored() {
         ReplacementStep::Errored
