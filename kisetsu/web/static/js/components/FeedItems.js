@@ -81,7 +81,6 @@ export function FeedItems({ feeds, selected, onSelect }) {
   const [fit, setFit] = useState(() => Math.max(3, Math.floor((window.innerHeight - 330) / FALLBACK_ROW)));
   const [at, setAt] = useState({ key: '', page: 0 });
   const list = useRef(null);
-  const last = useRef(null);
   const now = useNow(60000);
   useEffect(() => {
     const media = window.matchMedia(WIDE);
@@ -106,9 +105,7 @@ export function FeedItems({ feeds, selected, onSelect }) {
   const size = wide ? fit : STACKED_PAGE;
   const key = `${selected}|${mine}|${size}`;
   const page = at.key === key ? at.page : 0;
-  const { data, error, reload } = useResource(feedItems(query(selected, mine, size, page)));
-  if (data) last.current = data;
-  const shown = data || last.current;
+  const { data: shown, error, reload } = useResource(feedItems(query(selected, mine, size, page)));
   const pages = shown ? Math.max(1, Math.ceil(shown.total / size)) : 1;
   const go = (n) => setAt({ key, page: Math.min(Math.max(n, 0), pages - 1) });
   const feed = selected === null ? null : feeds.find(f => f.id === selected);

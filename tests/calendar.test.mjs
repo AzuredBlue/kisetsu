@@ -12,7 +12,7 @@ test('calendar keeps real gaps, sorts shared slots and only predicts after the l
   const first = {
     id: 1, airings: [airing(1, 7), airing(2, 21)], next_airing: airing(2, 21), progress: { total: 3 },
   };
-  const second = { id: 2, airings: [airing(5, 21), airing(6, 21, 14)] };
+  const second = { id: 2, airings: [airing(6, 21, 14), airing(5, 21)] };
   const monday = offset => buildWeek([first, second], local(21, 13), offset).days[0].slots;
   assert.equal(monday(-1).length, 0);
   const slots = monday(0);

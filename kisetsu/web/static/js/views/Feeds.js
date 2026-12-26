@@ -38,7 +38,7 @@ export function Feeds() {
   useEffect(() => {
     if (open) {
       setMounted(true);
-      const frame = requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setVisible(true)); });
       return () => cancelAnimationFrame(frame);
     }
     setVisible(false);

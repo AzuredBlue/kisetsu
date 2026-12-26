@@ -308,10 +308,10 @@ export function ShowCard({ show, now }) {
     <div class="show-text">
       ${hasAir || hasCount ? html`<div class="meta">
         ${hasAir ? html`<div class="air"><span class="ep">${air.ep}</span>${' '}<span class=${whenClass(air.tone)} title=${air.title}>${air.live ? html`<${DownloadWord} id=${show.id} />` : air.info}</span>${air.expected ? html`${' '}<span class="muted air-expected" title=${air.title}>${air.expected}</span>` : null}</div>` : html`<${Problems} show=${show} />`}
-        ${hasCount ? html`<span class="count" title=${`${countText(show)} downloaded`}>${countText(show)}</span>` : null}
+        ${hasCount ? html`<span class="count" title=${doneText(show)}>${countText(show)}</span>` : null}
       </div>` : null}
       <h3 class="clamp-2" title=${show.title}>${show.title}</h3>
-      ${hasAir ? html`<${Problems} show=${show} />` : hasCount ? null : html`<${Problems} show=${show} />`}
+      ${hasAir || !hasCount ? html`<${Problems} show=${show} />` : null}
       ${show.feed && show.feed.failing ? html`<div class="meta warn truncate" title=${`${show.feed.name} is failing`}>${show.feed.name} is failing</div>` : null}
     </div>
   </a>`;

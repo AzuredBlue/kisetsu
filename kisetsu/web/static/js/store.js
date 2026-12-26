@@ -15,7 +15,7 @@ let shownAt = -Infinity;
 export const catchingUp = () => document.hidden || performance.now() - shownAt < CATCH_UP_MS;
 
 export class Resource {
-  // `topics` are the stream topics that make the data stale; a function gives them for a keyed resource.
+  // `topics` are the stream topics that make the data stale.
   constructor(path, topics) {
     this.path = path;
     this.topics = topics;
@@ -85,11 +85,10 @@ export function resource(path, topics, Kind = Resource) {
 
 // One resource per key (a show's id, say); dropped from the cache when nobody uses it any more.
 export function keyedResource(path, topics) {
-  const key = path;
-  let r = keyed.get(key);
+  let r = keyed.get(path);
   if (!r) {
     r = new Resource(path, topics);
-    keyed.set(key, r);
+    keyed.set(path, r);
     resources.add(r);
   }
   return r;
@@ -129,8 +128,7 @@ export function useConnection() {
 
 function matches(r, topics) {
   if (topics.includes('*')) return true;
-  const mine = typeof r.topics === 'function' ? r.topics() : r.topics;
-  return mine.some(t => topics.includes(t));
+  return r.topics.some(t => topics.includes(t));
 }
 
 // `since`: only data fetched before then is stale. `state`: nor is data the server answered in that state.

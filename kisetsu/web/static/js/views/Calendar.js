@@ -148,7 +148,7 @@ function Slot({ slot }) {
   return html`<div class="cal-slot">
     <div class=${`cal-time${slot.passed ? ' passed' : ''}`}>${slot.label}</div>
     <div class="cal-items">
-      ${slot.items.map(entry => html`<${CalendarItem} key=${entry.show.id} entry=${entry} resolved=${resolved} />`)}
+      ${slot.items.map(entry => html`<${CalendarItem} key=${`${entry.show.id}:${entry.episode}`} entry=${entry} resolved=${resolved} />`)}
     </div>
   </div>`;
 }
