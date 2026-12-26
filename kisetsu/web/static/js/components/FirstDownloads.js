@@ -1,12 +1,12 @@
 // The first downloads after setup: what the first grab would start, show by show, until the user confirms or puts it off.
 // The setup's last step and the Shows page (when the user went on while the search ran) both show it.
-import { html, useEffect, useRef, useState } from '../ui.js';
+import { html, useEffect, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
-import { episodeLabel } from '../format.js';
+import { LoadError } from './LoadError.js';
+import { episodeLabel, plural } from '../format.js';
 import { Poster } from './ShowSummary.js';
 import { toast } from './Toast.js';
 
-export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // The search for older episodes is still going: no count yet (the app is starting), or one that has not ended.
 export const searchingOf = (progress) => !progress || !progress.done;
@@ -15,19 +15,24 @@ export const problemOf = (info) => info && (info.qbit_error ? `Can't reach qBitt
 
 // The shows with the episodes each would download, read again each time a search finishes so the list grows with it.
 export function useFirstDownloads(progress, active = true) {
-  const [shows, setShows] = useState(null);
-  const [error, setError] = useState('');
-  // Reads overlap while searches finish quickly; only the newest one's answer is kept.
-  const latest = useRef(0);
+  const [snapshot, setSnapshot] = useState(null);
+  const [attempt, retry] = useState(0);
+  const key = JSON.stringify([active, progress?.searched, progress?.done, attempt]);
   useEffect(() => {
-    if (!active) return;
-    const read = ++latest.current;
+    if (!active) { setSnapshot(null); return; }
+    let cancelled = false;
     apiFetch('/api/setup/review', { quiet: true }).then(
-      (body) => { if (read === latest.current) { setShows(body.shows); setError(''); } },
-      (err) => { if (read === latest.current) setError(err.message); },
+      body => { if (!cancelled) setSnapshot({ key, shows: body.shows }); },
+      error => { if (!cancelled) setSnapshot({ key, error }); },
     );
-  }, [active, progress && progress.searched, progress && progress.done]);
-  return { shows, error };
+    return () => { cancelled = true; };
+  }, [active, key]);
+  const current = snapshot?.key === key;
+  return {
+    shows: active && (current || searchingOf(progress)) ? snapshot?.shows : null,
+    error: current && snapshot.error,
+    reload: () => retry(n => n + 1),
+  };
 }
 
 // Starts the downloads, or keeps every show paused.
@@ -71,8 +76,9 @@ export function Summary({ shows, progress }) {
 export function PendingFirstDownloads({ info }) {
   const pending = !!(info && info.review_pending);
   const progress = info && info.setup_progress;
-  const { shows, error } = useFirstDownloads(progress, pending);
+  const { shows, error, reload } = useFirstDownloads(progress, pending);
   const [busy, setBusy] = useState(false);
+  if (pending && error) return html`<${LoadError} what="first downloads" error=${error} reload=${reload} />`;
   if (!pending || !shows) return null;
   const searching = searchingOf(progress);
   const total = totalOf(shows);
@@ -87,8 +93,8 @@ export function PendingFirstDownloads({ info }) {
     ${!searching && !total
       ? html`<p class="setup-total">None of your shows has a released episode to download. New episodes download as they air.</p>`
       : html`<${Summary} shows=${shows} progress=${progress} />`}
-    ${problem || error ? html`<p class="setup-error" role="alert">${problem || error}</p>` : null}
-    ${shows.length ? html`<details class="adv"><summary>${plural(shows.length, 'show')}</summary><${ShowList} shows=${[...shows.filter(s => s.episodes.length), ...shows.filter(s => !s.episodes.length)]} /></details>` : null}
+    ${problem ? html`<p class="setup-error" role="alert">${problem}</p>` : null}
+    ${shows.length ? html`<details class="adv"><summary>${plural(shows.length, 'show')}</summary><${ShowList} shows=${shows} /></details>` : null}
     <div class="row first-downloads-foot">
       <span class="field-hint">Your shows stay paused until you choose.</span>
       <button type="button" class="btn" onClick=${() => decide(false)} disabled=${busy}>Not yet</button>

@@ -1,5 +1,5 @@
 import { html, useEffect, useMemo, useRef, useState } from '../ui.js';
-import { apiFetch, ApiError } from '../api.js';
+import { apiFetch } from '../api.js';
 import { useResource } from '../store.js';
 import { feeds as feedsData, profiles as profilesData, settings as settingsData, status as statusData } from '../data.js';
 import { applyUserAccent, currentAccent, setThemeMode, themeMode, useTheme } from '../theme.js';
@@ -13,7 +13,8 @@ import { confirmDialog, showModal } from '../components/Modal.js';
 import { Icon, Spinner } from '../components/Icon.js';
 import { LoadError } from '../components/LoadError.js';
 import { RuleList } from '../components/ShowSummary.js';
-import { decideFirstDownloads, plural, problemOf, searchingOf, ShowList, Summary, totalOf, useFirstDownloads } from '../components/FirstDownloads.js';
+import { plural } from '../format.js';
+import { decideFirstDownloads, problemOf, searchingOf, ShowList, Summary, totalOf, useFirstDownloads } from '../components/FirstDownloads.js';
 
 const STEPS = ['welcome', 'qbit', 'feeds', 'profiles', 'downloads', 'appearance', 'anilist', 'import', 'review'];
 // Once the AniList step is finished there is no going back: the shows are in and wait to be confirmed.
@@ -229,7 +230,7 @@ export function Setup({ sandbox, reviewing }) {
         settings.reload();
       }
       setStep(step + 1);
-    } catch (err) { setError(err instanceof ApiError || err instanceof Error ? err.message : String(err)); }
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     setBusy(false);
   };
   // Each leaves the setup once the server says so (the 'settings' change), so busy is only undone on an error.
@@ -299,7 +300,7 @@ export function Setup({ sandbox, reviewing }) {
           <div class="row"><button type="button" class="btn sm" onClick=${checkAnilist} disabled=${!form.value('anilist_username').trim() || checked.state === 'wait'}>Check</button><span class=${`test-${checked.state}`} role="status">${checked.text}</span></div>
         </div>` : null}
       ${name === 'import' ? html`<${Importing} info=${info} onDone=${() => setStep(STEPS.indexOf('review'))} />` : null}
-      ${name === 'review' ? html`<${Review} shows=${review.shows} progress=${progress} problem=${problemOf(info) || review.error} />` : null}
+      ${name === 'review' ? review.error ? html`<${LoadError} what="first downloads" error=${review.error} reload=${review.reload} />` : html`<${Review} shows=${review.shows} progress=${progress} problem=${problemOf(info)} />` : null}
       ${error ? html`<p class="setup-error" role="alert">${error}</p>` : null}
       <div class="setup-foot">
         <div class="setup-steps"><div class="setup-dots" aria-hidden="true">${STEPS.map((s, i) => html`<span key=${s} class=${i < step ? 'past' : i === step ? 'on' : ''}></span>`)}</div><span>Step ${step + 1} of ${STEPS.length}</span></div>

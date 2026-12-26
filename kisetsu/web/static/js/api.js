@@ -1,10 +1,9 @@
 // Every request goes through apiFetch, so an error always reaches the user instead of vanishing.
 
 export class ApiError extends Error {
-  constructor(message, status, body) {
+  constructor(message, status) {
     super(message);
     this.status = status;
-    this.body = body;
   }
 }
 
@@ -35,7 +34,8 @@ export async function apiAnswer(path) {
 }
 
 async function body(response) {
-  try { return await response.json(); } catch (err) { return null; }
+  if (response.status === 204 || response.status === 205) return null;
+  return response.json();
 }
 
 // Saves what the server sends as a file, under the name it gives.
@@ -74,7 +74,7 @@ async function send(path, options, quiet) {
   try {
     response = await (takeEarly(path, options) || fetch(path, options));
   } catch (err) {
-    const error = new ApiError('Kisetsu did not answer.', 0, null);
+    const error = new ApiError('Kisetsu did not answer.', 0);
     if (!quiet) onError(error.message);
     throw error;
   }
@@ -82,7 +82,7 @@ async function send(path, options, quiet) {
   let body = null;
   try { body = await response.json(); } catch (err) { /* no body */ }
   const message = detailText(body && body.detail) || `Request failed (${response.status}).`;
-  const error = new ApiError(message, response.status, body);
+  const error = new ApiError(message, response.status);
   if (!quiet) onError(message);
   throw error;
 }

@@ -211,6 +211,12 @@ pub(super) fn decide(call: &mut Call<'_, '_>) -> ApiResult {
     });
     checked(problems)?;
     let download = download.unwrap_or(false);
+    if download && !call.runtime().jobs.setup_progress().is_some_and(|p| p.done) {
+        return Ok(Response::json(
+            409,
+            &json!({"detail": "Wait for the first search to finish."}),
+        ));
+    }
     let decided = call.runtime().engine.call(move |ctx| {
         if !setup_reviewing(ctx.conn)? {
             return Ok(false);
