@@ -2,7 +2,6 @@ import { html, useEffect, useState } from '../ui.js';
 import { Icon } from './Icon.js';
 
 let push = () => {};
-const ICONS = { error: 'alert', success: 'check', info: 'info' };
 // How long a message stays, by how much there is to read. An error stays until it is dismissed.
 const lifetime = (message) => Math.min(10000, Math.max(4000, 2000 + 60 * String(message).length));
 let nextId = 1;
@@ -19,7 +18,7 @@ function Toast({ item, onClose }) {
     return () => clearTimeout(timer);
   }, [held]);
   return html`<div class=${`toast ${item.type}`} role=${item.type === 'error' ? 'alert' : 'status'} onPointerEnter=${() => setHeld(true)} onPointerLeave=${() => setHeld(false)}>
-    <${Icon} name=${ICONS[item.type] || 'info'} />
+    ${item.type === 'error' ? html`<${Icon} name="alert" />` : null}
     <p>${item.message}</p>
     <button class="btn plain icon-only sm" aria-label="Dismiss" onClick=${onClose}><${Icon} name="x" small /></button>
   </div>`;

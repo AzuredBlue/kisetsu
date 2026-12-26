@@ -209,7 +209,7 @@ export function Settings() {
     return go(target);
   }));
   if (!data) return html`<div class="page wide settings">${error ? html`<${LoadError} what="the settings" error=${error} reload=${reload} />` : null}</div>`;
-  const bind = (key) => form.bind(key);
+  const { bind } = form;
 
   const save = async () => {
     const changed = form.changed();

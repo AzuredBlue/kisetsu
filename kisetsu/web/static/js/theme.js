@@ -45,7 +45,6 @@ export function applyUserAccent(color, tint, { persist = true } = {}) {
   if (!el) {
     el = document.createElement('style');
     el.id = 'user-accent';
-    document.head.appendChild(el);
   }
   el.textContent = css;
   // Last in <head>, so it beats the stylesheets' own :root colours.
