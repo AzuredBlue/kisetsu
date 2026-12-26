@@ -205,7 +205,7 @@ fn copy_tables(source: &Connection, target: &Connection) -> kisetsu_db::rusqlite
             {
                 values[at] = Sql::Text(String::new());
             }
-            if table == "app_state" && values.contains(&Sql::Text(push::TARGET_KEY.to_owned())) {
+            if table == "app_state" && row.get::<_, String>("key")? == push::TARGET_KEY {
                 continue;
             }
             insert.execute(params_from_iter(values))?;
@@ -444,8 +444,28 @@ pub(crate) fn safety_copy(
         .unwrap_or_default();
     let stamp = ctx.now.strftime("%Y%m%dT%H%M%SZ");
     let target = path.with_file_name(format!("{name}.pre-{operation}.{stamp}.zip"));
-    write_backup(ctx, &target, None)?;
-    Ok(Some(target))
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let partial = tempfile::NamedTempFile::new_in(folder)
+        .map_err(write_failed)?
+        .into_temp_path();
+    write_backup(ctx, &partial, None)?;
+    let mut candidate = target.clone();
+    let mut temp = partial;
+    let mut suffix = 0_u64;
+    loop {
+        match temp.persist_noclobber(&candidate) {
+            Ok(()) => return Ok(Some(candidate)),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                suffix += 1;
+                temp = error.path;
+                candidate = target.with_extension(format!("{suffix}.zip"));
+            }
+            Err(error) => return Err(write_failed(error)),
+        }
+    }
 }
 
 /// How the automatic backups stand, for the Settings page.
@@ -556,12 +576,18 @@ fn prune_automatic(folder: &Path) {
         return;
     };
     let mut backups: Vec<PathBuf> = entries
-        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            entry.file_type().ok()?.is_file().then(|| entry.path())
+        })
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .and_then(|name| name.strip_prefix(AUTOMATIC_PREFIX)?.strip_suffix(".zip"))
-                .is_some_and(|day| day.parse::<Date>().is_ok())
+                .is_some_and(|day| {
+                    day.parse::<Date>()
+                        .is_ok_and(|date| date.to_string() == day)
+                })
         })
         .collect();
     backups.sort();
@@ -780,11 +806,32 @@ mod tests {
     }
 
     #[test]
+    fn safety_copies_in_the_same_second_never_replace_one_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("k.db")).unwrap();
+        let mut caches = Caches::default();
+        let ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let first = safety_copy(&ctx, "restore").unwrap().unwrap();
+        let bytes = std::fs::read(&first).unwrap();
+        let second = safety_copy(&ctx, "restore").unwrap().unwrap();
+        assert_ne!(first, second);
+        assert!(second.is_file());
+        assert_eq!(std::fs::read(first).unwrap(), bytes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(second.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
     fn automatic_backups_are_daily_and_keep_the_last_seven() {
         let dir = tempfile::tempdir().unwrap();
         let conn = open(&dir.path().join("k.db")).unwrap();
         let folder = dir.path().join("backups");
         std::fs::create_dir(&folder).unwrap();
+        let manual = folder.join("kisetsu-auto-2000-01-01T120000.zip");
+        std::fs::write(&manual, b"").unwrap();
         std::fs::write(folder.join("kisetsu-auto-mine.zip"), b"").unwrap();
         let mut caches = Caches::default();
         for hours in (0..10 * 24).step_by(12) {
@@ -797,6 +844,8 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names.pop().as_deref(), Some("kisetsu-auto-mine.zip"));
+        assert!(manual.exists());
+        names.retain(|name| folder.join(name) != manual);
         assert_eq!(names.len(), AUTOMATIC_KEEP);
         let scratch = dir.path().join("scratch");
         std::fs::create_dir(&scratch).unwrap();

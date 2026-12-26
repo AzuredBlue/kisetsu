@@ -74,7 +74,6 @@ pub(super) fn export(call: &mut Call<'_, '_>) -> ApiResult {
         },
     )
     .with("content-type", "application/zip")
-    .with("accept-ranges", "bytes")
     .with("etag", etag)
     .with("last-modified", http_date(seconds))
     .with(

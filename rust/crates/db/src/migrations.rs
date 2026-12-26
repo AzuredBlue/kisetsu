@@ -343,7 +343,11 @@ fn prune_backups(path: &Path, made: &[PathBuf]) {
     };
     let mut earlier: Vec<(String, PathBuf)> = entries
         .filter_map(|entry| {
-            let candidate = entry.ok()?.path();
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let candidate = entry.path();
             let stamp = {
                 let file = candidate.file_name()?.to_str()?;
                 let middle = file
@@ -352,7 +356,9 @@ fn prune_backups(path: &Path, made: &[PathBuf]) {
                     .strip_suffix(".bak")?;
                 let (version, stamp) = middle.split_once('.')?;
                 let is_version = !version.is_empty() && version.chars().all(|c| c.is_ascii_digit());
-                is_version.then(|| stamp.to_owned())?
+                let date = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%SZ", stamp).ok()?;
+                (is_version && date.strftime("%Y%m%dT%H%M%SZ").to_string() == stamp)
+                    .then(|| stamp.to_owned())?
             };
             (!made.contains(&candidate)).then_some((stamp, candidate))
         })
@@ -445,6 +451,7 @@ mod tests {
             folder.path(),
             &[
                 "k.db.v5.20260101T000000Z.bak",
+                "k.db.v1.000-manual.bak",
                 "k.db.v6.20260102T000000Z.bak",
                 "k.db.v7.20260103T000000Z.bak",
                 "k.db.vx.20260104T000000Z.bak",
@@ -459,6 +466,7 @@ mod tests {
             files(folder.path()),
             [
                 "k.db.pre-import.bak",
+                "k.db.v1.000-manual.bak",
                 "k.db.v6.20260102T000000Z.bak",
                 "k.db.v7.20260103T000000Z.bak",
                 "k.db.v8.bak",
