@@ -305,27 +305,24 @@ pub fn settings_view(settings: &Settings) -> Value {
     })
 }
 
-/// The stored password may only go to the stored host, so a new host needs it typed again.
-///
-/// Until the first-run wizard is finished nothing the user chose is stored yet (only the default
-/// login), so the wizard can try a new address without a password, for a qBittorrent that needs
-/// none on this machine.
-pub fn check_password_travels_with_host(
-    ctx: &Context<'_>,
-    host: &str,
-    password: Option<&str>,
-) -> Result<()> {
+/// Both probing and saving must use the same credentials for a changed host.
+pub fn password_for_host(ctx: &Context<'_>, host: &str, password: Option<&str>) -> Result<String> {
+    if let Some(password) = password.filter(|value| !value.is_empty()) {
+        return Ok(password.to_owned());
+    }
     let settings = &ctx.settings;
-    if !setup_completed(ctx.conn)? {
-        return Ok(());
+    if host.trim_end_matches('/') == settings.qbit_host.trim_end_matches('/') {
+        return Ok(settings.qbit_password.clone());
     }
-    let same = host.trim_end_matches('/') == settings.qbit_host.trim_end_matches('/');
-    if !same && !settings.qbit_password.is_empty() && password.is_none_or(str::is_empty) {
-        return Err(Error::Invalid(
-            "Enter the password to use a different qBittorrent host.".to_owned(),
-        ));
+    if settings.qbit_password.is_empty()
+        || (!setup_completed(ctx.conn)?
+            && settings.qbit_password == Settings::default().qbit_password)
+    {
+        return Ok(String::new());
     }
-    Ok(())
+    Err(Error::Invalid(
+        "Enter the password to use a different qBittorrent host.".to_owned(),
+    ))
 }
 
 fn moving_error(moving: usize) -> Error {
@@ -401,20 +398,17 @@ pub fn apply_settings(ctx: &mut Context<'_>, patch: &SettingsPatch) -> Result<Ve
         kisetsu_services::downloads::naming::validate(template.trim())?;
     }
     let (plan, unreachable) = patch_moves(ctx, patch)?;
-    if let Some(host) = &patch.qbit_host {
-        let host = host.trim().to_owned();
-        check_password_travels_with_host(ctx, &host, patch.qbit_password.as_deref())?;
-        ctx.settings.qbit_host = host;
+    if patch.qbit_host.is_some() || patch.qbit_password.is_some() {
+        let host = patch
+            .qbit_host
+            .as_deref()
+            .map_or(ctx.settings.qbit_host.as_str(), str::trim);
+        let password = password_for_host(ctx, host, patch.qbit_password.as_deref())?;
+        ctx.settings.qbit_host = host.to_owned();
+        ctx.settings.qbit_password = password;
     }
     if let Some(name) = &patch.qbit_username {
         ctx.settings.qbit_username = name.trim().to_owned();
-    }
-    if let Some(password) = patch
-        .qbit_password
-        .as_ref()
-        .filter(|password| !password.is_empty())
-    {
-        ctx.settings.qbit_password.clone_from(password);
     }
     if let Some(base_dir) = &patch.base_dir {
         ctx.settings.base_dir = normalize_base_dir(base_dir);
@@ -513,6 +507,22 @@ mod tests {
     use super::*;
     use crate::check::Problems;
     use kisetsu_services::context::Caches;
+
+    #[test]
+    fn changing_host_during_setup_never_forwards_a_password() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, jiff::Timestamp::UNIX_EPOCH, &mut caches).unwrap();
+        let other = "https://other.invalid";
+        assert_eq!(password_for_host(&ctx, other, None).unwrap(), "");
+        ctx.settings.qbit_password = "private".into();
+        assert!(password_for_host(&ctx, other, Some("")).is_err());
+        assert_eq!(password_for_host(&ctx, other, Some("new")).unwrap(), "new");
+        assert_eq!(
+            password_for_host(&ctx, &ctx.settings.qbit_host, None).unwrap(),
+            "private"
+        );
+    }
 
     #[test]
     fn rename_settings_validate_before_enabling_and_persist() {

@@ -14,8 +14,8 @@ use crate::app::Call;
 use crate::check::{Problems, Reader};
 use crate::error::{ApiError, ApiResult};
 use crate::settings::{
-    LANGUAGES, PUSH_FIELDS, SettingsPatch, apply_settings, check_password_travels_with_host,
-    move_plan, read_push, settings_view,
+    LANGUAGES, PUSH_FIELDS, SettingsPatch, apply_settings, move_plan, password_for_host, read_push,
+    settings_view,
 };
 
 /// What a change to these settings should set going again.
@@ -170,19 +170,13 @@ pub(super) fn test_qbit(call: &mut Call<'_, '_>) -> ApiResult {
     }
     checked(problems)?;
     let (host, username, password) = call.runtime().engine.read(move |ctx| {
-        let blank = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().to_owned();
         let stored = &ctx.settings;
-        let host = Some(blank(&host))
-            .filter(|host| !host.is_empty())
-            .unwrap_or_else(|| stored.qbit_host.clone());
-        let username = Some(blank(&username))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| stored.qbit_username.clone());
-        let mut password = password.unwrap_or_default();
-        if password.is_empty() {
-            check_password_travels_with_host(ctx, &host, None)?;
-            password.clone_from(&ctx.settings.qbit_password);
-        }
+        let host = host.map_or_else(|| stored.qbit_host.clone(), |value| value.trim().to_owned());
+        let username = username.map_or_else(
+            || stored.qbit_username.clone(),
+            |value| value.trim().to_owned(),
+        );
+        let password = password_for_host(ctx, &host, password.as_deref())?;
         Ok((host, username, password))
     })?;
     match (call.runtime().probe)(&host, &username, &password) {

@@ -94,18 +94,20 @@ pub(super) fn save(call: &mut Call<'_, '_>) -> ApiResult {
 }
 
 /// Whether the user exists, and how many shows the first sync would add.
+fn check_user(call: &Call<'_, '_>, name: &str) -> Result<(), ApiError> {
+    match call.runtime().remote.user_exists(name) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ApiError::Invalid(format!(
+            "AniList user '{name}' was not found."
+        ))),
+        Err(error) => Err(upstream(&error)),
+    }
+}
+
 pub(super) fn check_anilist(call: &mut Call<'_, '_>) -> ApiResult {
     let name = user_name(call)?;
     let remote = &call.runtime().remote;
-    match remote.user_exists(&name) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(ApiError::Invalid(format!(
-                "AniList user '{name}' was not found."
-            )));
-        }
-        Err(error) => return Err(upstream(&error)),
-    }
+    check_user(call, &name)?;
     // `user_exists` has just read the list, so this takes it instead of asking AniList again.
     let seasonal = remote
         .seasonal(&name, &HashSet::new(), Some(LIST_REUSE_SECONDS))
@@ -129,15 +131,7 @@ pub(super) fn complete(call: &mut Call<'_, '_>) -> ApiResult {
     if runtime.engine.read(|ctx| setup_completed(ctx.conn))? {
         return finished();
     }
-    match runtime.remote.user_exists(&name) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(ApiError::Invalid(format!(
-                "AniList user '{name}' was not found."
-            )));
-        }
-        Err(error) => return Err(upstream(&error)),
-    }
+    check_user(call, &name)?;
     let finished_now = runtime.engine.call(move |ctx| {
         if setup_completed(ctx.conn)? {
             return Ok(false);

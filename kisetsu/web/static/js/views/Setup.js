@@ -169,6 +169,8 @@ export function Setup({ sandbox, reviewing }) {
   const name = STEPS[step];
   useEffect(() => { setError(''); }, [step]);
   const progress = info && info.setup_progress;
+  const qbitRequest = useRef(0);
+  const listRequest = useRef(0);
   const review = useFirstDownloads(progress, name === 'review');
   if (!data) return html`<main class="setup">${settings.error ? html`<${LoadError} what="the settings" error=${settings.error} reload=${settings.reload} />` : html`<${Spinner} />`}</main>`;
 
@@ -178,9 +180,11 @@ export function Setup({ sandbox, reviewing }) {
     return body;
   };
   const testQbit = async () => {
+    const id = ++qbitRequest.current;
     setTested({ state: 'wait', text: 'Testing…' });
     try {
       const r = await apiFetch('/api/settings/test-qbit', { method: 'POST', json: connection(), quiet: true });
+      if (id !== qbitRequest.current) return;
       setTested({ state: 'ok', text: `Connected (qBit ${r.app_version})` });
       // The first answer fills Save to with a folder inside qBittorrent's own, unless one is typed already.
       if (!suggested && r.default_save_path && !form.value('base_dir').trim()) {
@@ -189,14 +193,16 @@ export function Setup({ sandbox, reviewing }) {
         form.set('base_dir', `${root}${sep}Anime${sep}{name}`);
       }
       setSuggested(true);
-    } catch (err) { setTested({ state: 'bad', text: err.message }); }
+    } catch (err) { if (id === qbitRequest.current) setTested({ state: 'bad', text: err.message }); }
   };
   const checkAnilist = async () => {
+    const id = ++listRequest.current;
     setChecked({ state: 'wait', text: 'Checking…' });
     try {
       const { shows } = await apiFetch('/api/setup/check-anilist', { method: 'POST', json: { anilist_username: form.value('anilist_username') }, quiet: true });
+      if (id !== listRequest.current) return;
       setChecked({ state: 'ok', text: shows ? `Found ${shows} show${shows === 1 ? '' : 's'} airing this season or next.` : 'Found no shows airing this season or next. You can add them later.' });
-    } catch (err) { setChecked({ state: 'bad', text: err.message }); }
+    } catch (err) { if (id === listRequest.current) setChecked({ state: 'bad', text: err.message }); }
   };
   const next = async () => {
     if (name === 'feeds' && feeds.data && !feeds.data.length) {
@@ -252,10 +258,10 @@ export function Setup({ sandbox, reviewing }) {
         <h1>qBittorrent</h1>
         <p class="page-sub">Turn on the Web UI in qBittorrent (Options, Web UI), then enter its address and login.</p>
         <div class="stack">
-          ${named('su-host', 'Address', html`<input id="su-host" class="field" placeholder=" " aria-label="qBittorrent host or URL" ...${form.bind('qbit_host')} onInput=${(e) => { form.set('qbit_host', e.target.value); setTested({ state: '', text: '' }); }} />`)}
+          ${named('su-host', 'Address', html`<input id="su-host" class="field" placeholder=" " aria-label="qBittorrent host or URL" ...${form.bind('qbit_host')} onInput=${(e) => { form.set('qbit_host', e.target.value); ++qbitRequest.current; setTested({ state: '', text: '' }); }} />`)}
           <div class="set-pair">
-            ${named('su-user', 'Username', html`<input id="su-user" class="field" placeholder=" " aria-label="qBittorrent username" ...${form.bind('qbit_username')} onInput=${(e) => { form.set('qbit_username', e.target.value); setTested({ state: '', text: '' }); }} />`)}
-            ${named('su-pass', 'Password', html`<input id="su-pass" class="field" type="password" placeholder=" " aria-label="qBittorrent password" autocomplete="new-password" ...${form.bind('qbit_password')} onInput=${(e) => { form.set('qbit_password', e.target.value); setTested({ state: '', text: '' }); }} />`)}
+            ${named('su-user', 'Username', html`<input id="su-user" class="field" placeholder=" " aria-label="qBittorrent username" ...${form.bind('qbit_username')} onInput=${(e) => { form.set('qbit_username', e.target.value); ++qbitRequest.current; setTested({ state: '', text: '' }); }} />`)}
+            ${named('su-pass', 'Password', html`<input id="su-pass" class="field" type="password" placeholder=" " aria-label="qBittorrent password" autocomplete="new-password" ...${form.bind('qbit_password')} onInput=${(e) => { form.set('qbit_password', e.target.value); ++qbitRequest.current; setTested({ state: '', text: '' }); }} />`)}
           </div>
           <div class="row"><button type="button" class="btn sm" onClick=${testQbit}>Test connection</button><span class=${`mono test-${tested.state}`}>${tested.text}</span></div>
         </div>` : null}
@@ -289,7 +295,7 @@ export function Setup({ sandbox, reviewing }) {
         <h1>AniList</h1>
         <p class="page-sub">Your username. Kisetsu follows what airs this season or next on your Watching and Planning lists; anything else can be added later from Shows, Add show.</p>
         <div class="stack">
-          ${named('su-anilist', 'AniList username', html`<input id="su-anilist" class="field" placeholder=" " aria-label="AniList username" autofocus ...${form.bind('anilist_username')} onInput=${(e) => { form.set('anilist_username', e.target.value); setChecked({ state: '', text: '' }); }} onKeyDown=${(e) => { if (e.key !== 'Enter' || busy || checked.state === 'wait' || !form.value('anilist_username').trim()) return; if (checked.state === 'ok') next(); else checkAnilist(); }} />`)}
+          ${named('su-anilist', 'AniList username', html`<input id="su-anilist" class="field" placeholder=" " aria-label="AniList username" autofocus ...${form.bind('anilist_username')} onInput=${(e) => { form.set('anilist_username', e.target.value); ++listRequest.current; setChecked({ state: '', text: '' }); }} onKeyDown=${(e) => { if (e.key !== 'Enter' || busy || checked.state === 'wait' || !form.value('anilist_username').trim()) return; if (checked.state === 'ok') next(); else checkAnilist(); }} />`)}
           <div class="row"><button type="button" class="btn sm" onClick=${checkAnilist} disabled=${!form.value('anilist_username').trim() || checked.state === 'wait'}>Check</button><span class=${`test-${checked.state}`} role="status">${checked.text}</span></div>
         </div>` : null}
       ${name === 'import' ? html`<${Importing} info=${info} onDone=${() => setStep(STEPS.indexOf('review'))} />` : null}
