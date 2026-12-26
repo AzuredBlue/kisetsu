@@ -106,12 +106,10 @@ pub struct Outcome {
     pub reconsider: BTreeSet<i64>,
     /// Feeds whose read had nothing in common with what was stored: items may have scrolled past unseen.
     pub gaps: Vec<i64>,
-    pub failed: BTreeMap<i64, String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HuntInfo {
-    pub show_ids: Vec<i64>,
     pub feeds: Vec<FeedRef>,
     pub plan: HuntPlan,
     pub interval_minutes: i64,
@@ -321,7 +319,6 @@ pub fn apply_fetch(ctx: &mut Context<'_>, results: &[(FeedRef, FetchResult)]) ->
                 }
                 feed.last_error = Some(failure.message.clone());
                 feed.failing_since = feed.failing_since.or(Some(ctx.now));
-                outcome.failed.insert(*id, failure.message.clone());
                 feed.update(ctx.conn)?;
                 notices::feed_failing(ctx, &feed)?;
                 ctx.emit(&["feeds"]);
@@ -485,7 +482,6 @@ pub fn plan_hunt(ctx: &Context<'_>) -> Result<HuntInfo> {
         None
     };
     Ok(HuntInfo {
-        show_ids: plan.hunting.clone(),
         feeds: due,
         plan,
         interval_minutes: interval,

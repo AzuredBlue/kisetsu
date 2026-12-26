@@ -141,20 +141,11 @@ impl Jobs {
         self.poke_now(&["refresh_feeds"]);
     }
 
-    /// Fetches the feeds a show needs, or all of them, and stores what is new.
-    pub(super) fn refresh_feeds(&self, everything: bool) -> JobResult {
-        self.refresh(if everything {
-            ReadMode::Manual
-        } else {
-            ReadMode::Routine
-        })
-    }
-
     pub(super) fn ensure_recent_feeds(&self) -> JobResult {
         self.refresh(ReadMode::StartupOrImport)
     }
 
-    fn refresh(&self, mode: ReadMode) -> JobResult {
+    pub(super) fn refresh(&self, mode: ReadMode) -> JobResult {
         if !self.configured()? {
             return Ok(None);
         }
@@ -210,7 +201,7 @@ impl Jobs {
         let info = {
             let _reading = locked(&self.feeds_lock);
             let info = self.engine.call(|ctx| feedsync::plan_hunt(ctx))?;
-            if !info.show_ids.is_empty() && !info.feeds.is_empty() {
+            if !info.plan.hunting.is_empty() && !info.feeds.is_empty() {
                 let Some(results) = self.read_feeds(info.feeds.clone()) else {
                     return Ok(Some(NETWORK_RETRY));
                 };
@@ -221,7 +212,7 @@ impl Jobs {
             info
         };
         let now = self.engine.now();
-        let hunted = !info.show_ids.is_empty();
+        let hunted = !info.plan.hunting.is_empty();
         if hunted && !info.feeds.is_empty() {
             let wait = Duration::from_secs(
                 u64::try_from(info.interval_minutes)
@@ -249,7 +240,6 @@ impl Jobs {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
 
     use kisetsu_clients::qbittorrent::QbitError;
     use kisetsu_db::schema::Feed;
@@ -263,7 +253,7 @@ mod tests {
         env.add_feed("First", "https://releases.test/first");
         env.add_feed("Second", "https://releases.test/second");
         for _ in 0..3 {
-            env.jobs.refresh_feeds(true).unwrap();
+            env.jobs.refresh(ReadMode::Manual).unwrap();
         }
         assert_eq!(locked(&env.jobs.page_sizes).len(), 1);
         env.jobs.with_grouping(|_| ());
@@ -275,17 +265,14 @@ mod tests {
         let env = Env::new();
         let url = "https://releases.test/rss";
         env.add_feed("Test releases", url);
-        *locked(&env.remote.read_time) = Duration::from_millis(40);
 
         env.qbit().unavailable = Some(QbitError::Unavailable("not ready".to_owned()));
         assert_eq!(env.jobs.startup().unwrap(), Some(QBIT_RETRY));
-        let start = Instant::now();
-        env.jobs.refresh_feeds(false).unwrap();
+        env.jobs.refresh(ReadMode::Routine).unwrap();
         env.qbit().unavailable = None;
         env.jobs.startup().unwrap();
         env.jobs.on_new_shows(&[]).unwrap();
         let reads = env.feeds().fetched().len();
-        eprintln!("{reads} RSS reads in {:?}", start.elapsed());
         assert_eq!(reads, 1);
     }
 
@@ -296,7 +283,7 @@ mod tests {
         *locked(&env.remote.read_time) = Duration::from_millis(40);
 
         std::thread::scope(|scope| {
-            scope.spawn(|| env.jobs.refresh_feeds(false).unwrap());
+            scope.spawn(|| env.jobs.refresh(ReadMode::Routine).unwrap());
             for _ in 0..2 {
                 scope.spawn(|| env.jobs.ensure_recent_feeds().unwrap());
             }
@@ -326,7 +313,7 @@ mod tests {
 
         env.jobs.request_refresh();
         env.jobs.ensure_recent_feeds().unwrap();
-        env.jobs.refresh_feeds(false).unwrap();
+        env.jobs.refresh(ReadMode::Routine).unwrap();
         assert_eq!(env.feeds().fetched().len(), 5);
 
         env.advance(SignedDuration::from_mins(1));
@@ -349,7 +336,7 @@ mod tests {
         env.add_feed("Test releases", url);
         env.jobs.ensure_recent_feeds().unwrap();
         env.feeds().fail(url, "test failure");
-        env.jobs.refresh_feeds(true).unwrap();
+        env.jobs.refresh(ReadMode::Manual).unwrap();
         let due = env
             .engine
             .read(|ctx| feedsync::plan_fetch(ctx, ReadMode::StartupOrImport))

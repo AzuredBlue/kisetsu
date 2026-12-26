@@ -187,7 +187,7 @@ fn nothing_contacts_qbit_or_the_feeds_until_the_wizard_is_done() {
     env.add_feed("Top", TOP);
     post(&env, TOP, &title(1), START);
     assert_eq!(env.jobs.startup().unwrap(), Some(SETUP_WAIT));
-    assert_eq!(env.jobs.refresh_feeds(false).unwrap(), None);
+    assert_eq!(env.jobs.refresh(ReadMode::Routine).unwrap(), None);
     assert_eq!(env.jobs.hunt().unwrap(), None);
     assert_eq!(env.jobs.housekeeping().unwrap(), None);
     assert!(env.qbit().calls.is_empty());
@@ -274,9 +274,9 @@ fn a_feed_that_fails_is_marked_and_backs_off_while_healthy_feeds_carry_on() {
         .fail("https://bad/rss", "bad.example did not answer in time");
     full_sync(&env);
     env.jobs.sync_anilist(false).unwrap();
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     let first = fetched(&env, "https://bad/rss");
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     assert_eq!((first, fetched(&env, "https://bad/rss")), (1, 1));
     let feeds = env
         .engine
@@ -298,7 +298,7 @@ fn a_feed_that_fails_is_marked_and_backs_off_while_healthy_feeds_carry_on() {
             kisetsu_services::feeds::edit_feed(ctx, &mut feed, None, Some("https://fixed/rss"))
         })
         .unwrap();
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert_eq!(fetched(&env, "https://fixed/rss"), 1);
 }
 
@@ -308,11 +308,11 @@ fn a_routine_read_skips_an_idle_feed_but_startup_and_a_manual_refresh_read_it() 
     env.add_feed("Top", TOP);
     assert_eq!(env.jobs.startup().unwrap(), None);
     let once = fetched(&env, TOP);
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     let idle = fetched(&env, TOP);
     env.jobs.request_refresh();
     assert_eq!(env.due_in("refresh_feeds"), Some(Duration::ZERO));
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     assert_eq!((once, idle, fetched(&env, TOP)), (1, 1, 2));
     assert!(!locked(&env.jobs.state).refresh_all);
 }
@@ -328,7 +328,7 @@ fn nekobt_recovers_a_gap_after_an_idle_hour_without_repeating_listings() {
     post(&env, url, "Original", START);
     env.jobs.startup().unwrap();
     assert_eq!(
-        env.jobs.refresh_feeds(false).unwrap(),
+        env.jobs.refresh(ReadMode::Routine).unwrap(),
         Some(Duration::from_secs(3600))
     );
     env.advance(SignedDuration::from_hours(1));
@@ -353,7 +353,7 @@ fn nekobt_recovers_a_gap_after_an_idle_hour_without_repeating_listings() {
         "Older",
         at(START, SignedDuration::from_mins(5)),
     );
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     assert_eq!(fetched(&env, &next), 1);
     let count = env
         .engine
@@ -377,14 +377,14 @@ fn shared_nyaa_keeps_an_hourly_overlap_and_respects_the_hunt_interval() {
     env.add_feed("Nyaa", NYAA);
     env.jobs.startup().unwrap();
     assert_eq!(
-        env.jobs.refresh_feeds(false).unwrap(),
+        env.jobs.refresh(ReadMode::Routine).unwrap(),
         Some(Duration::from_secs(3600))
     );
     env.advance(SignedDuration::from_mins(59));
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     assert_eq!(fetched(&env, NYAA), 1);
     env.advance(SignedDuration::from_mins(1));
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     assert_eq!(fetched(&env, NYAA), 2);
 
     let env = Env::new();
@@ -409,7 +409,7 @@ fn with_nothing_missing_the_routine_read_sleeps_until_a_feed_is_idle_and_the_hun
     env.add_feed("Top", TOP);
     env.jobs.startup().unwrap();
     assert_eq!(
-        env.jobs.refresh_feeds(false).unwrap(),
+        env.jobs.refresh(ReadMode::Routine).unwrap(),
         Some(Duration::from_secs(6 * 3600))
     );
     assert!(env.jobs.hunt().unwrap().is_some());
@@ -490,7 +490,7 @@ fn a_read_that_misses_what_was_stored_asks_for_a_search() {
     full_sync(&env);
     env.jobs.sync_anilist(false).unwrap();
     env.jobs.ready.store(true, Ordering::Release);
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     post(&env, TOP, &title(9), START);
     post(&env, TOP, &title(10), START);
     env.feeds()
@@ -498,7 +498,7 @@ fn a_read_that_misses_what_was_stored_asks_for_a_search() {
         .entry(TOP.to_owned())
         .and_modify(|items| items.truncate(2));
     env.advance(SignedDuration::from_mins(15));
-    env.jobs.refresh_feeds(false).unwrap();
+    env.jobs.refresh(ReadMode::Routine).unwrap();
     assert!(locked(&env.jobs.state).backfill_all);
     assert_eq!(env.due_in("backfill"), Some(GAP_BACKFILL_DELAY));
 }
@@ -513,7 +513,7 @@ fn two_reads_of_the_feeds_never_run_at_once() {
     env.jobs.sync_anilist(false).unwrap();
     std::thread::scope(|scope| {
         for _ in 0..3 {
-            scope.spawn(|| env.jobs.refresh_feeds(true).unwrap());
+            scope.spawn(|| env.jobs.refresh(ReadMode::Manual).unwrap());
         }
     });
     assert_eq!(env.remote.most_reading.load(Ordering::SeqCst), 1);
@@ -527,7 +527,7 @@ fn feeds_are_read_in_parallel_within_one_pass() {
         env.add_feed(&format!("F{index}"), &format!("https://f{index}/rss"));
     }
     *locked(&env.remote.read_time) = Duration::from_millis(60);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert!(env.remote.most_reading.load(Ordering::SeqCst) > 1);
 }
 
@@ -538,7 +538,7 @@ fn a_feed_read_teaches_how_many_results_its_sites_pages_hold() {
     for number in 1..=4 {
         post(&env, NYAA, &title(number), START);
     }
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs
         .with_grouping(|grouping| assert_eq!(grouping.page_size("nyaa.si"), 4));
 }
@@ -1075,7 +1075,7 @@ fn a_week_away_recovers_a_release_buried_under_a_thousand_newer_listings() {
     env.jobs.sync_anilist(false).unwrap();
     env.jobs.ready.store(true, Ordering::Release);
     post(&env, NYAA, "Old listing", START);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.advance(DAY * 7);
     let mut listings = Vec::new();
     for n in 0..1050 {
@@ -1121,7 +1121,7 @@ fn a_week_away_recovers_a_release_buried_under_a_thousand_newer_listings() {
     env.jobs.grab().unwrap();
     assert_eq!(env.statuses(1)[&3], "DOWNLOADING");
     let reads = env.feeds().fetched().len();
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert_eq!(env.feeds().fetched().len(), reads + 1);
     assert_eq!(count(), listings.len() as i64);
 }
@@ -1132,7 +1132,7 @@ fn an_interrupted_archive_keeps_new_releases_and_resumes_after_restart() {
     let env = Env::new();
     env.add_feed("Nyaa", NYAA);
     post(&env, NYAA, "Old listing", START);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.advance(DAY * 7);
     for page in 1..=4 {
         let url = if page == 1 {
@@ -1155,7 +1155,7 @@ fn an_interrupted_archive_keeps_new_releases_and_resumes_after_restart() {
     }
     let fourth = nyaa::page_url(NYAA, 4);
     env.feeds().fail(&fourth, "offline");
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert!(locked(&env.jobs.state).backfill_all);
     let status = || {
         env.engine
@@ -1171,7 +1171,7 @@ fn an_interrupted_archive_keeps_new_releases_and_resumes_after_restart() {
     assert_eq!(status(), (Some(START), true, 226));
     // Trying the page again does not ask for the searches again.
     locked(&env.jobs.state).backfill_all = false;
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert!(!locked(&env.jobs.state).backfill_all);
     env.feeds().errors.remove(&fourth);
     let jobs = Jobs::new(
@@ -1384,7 +1384,7 @@ fn a_first_search_checks_the_site_with_one_show_and_the_others_share_one_search(
         .collect();
     env.feeds().searchable.insert(NYAA.to_owned(), found);
     env.jobs.sync_anilist(false).unwrap();
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.backfill().unwrap();
     // One show asks for each of its two names and then for both at once, which checks the site;
     // the other two share one search.
@@ -1561,7 +1561,7 @@ fn replacing(env: &Env) -> String {
     env.jobs.settle().unwrap();
     assert_eq!(notified(env).len(), 1);
     post(env, TOP, &title(1).replace("01", "01v2"), START);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.grab().unwrap();
     env.jobs.settle().unwrap();
     assert!(notified(env).is_empty());
@@ -1790,13 +1790,13 @@ fn a_feed_is_announced_once_after_failing_for_an_hour() {
     env.feeds().fail(TOP, "no answer");
     full_sync(&env);
     env.jobs.sync_anilist(false).unwrap();
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert!(notified(&env).is_empty());
     env.advance(SignedDuration::from_hours(2));
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert_eq!(notified(&env), ["Feed Bad"]);
     env.advance(SignedDuration::from_hours(2));
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     assert!(notified(&env).is_empty());
 }
 
@@ -1809,7 +1809,7 @@ fn only_recently_aired_missed_episodes_are_announced() {
     post(&env, TOP, "[Grp] Another Show - 01 (1080p).mkv", START);
     env.jobs.startup().unwrap();
     env.advance(SignedDuration::from_hours(25));
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.backfill().unwrap();
     env.jobs.grab().unwrap();
     assert!(
@@ -1868,7 +1868,14 @@ fn the_colours_of_every_show_are_stored_together_as_one_change() {
     assert!(messages[0].contains(&"shows".to_owned()));
     let stored = env
         .engine
-        .read(|ctx| Ok(Show::select(ctx.conn, "", [])?.len()))
+        .read(|ctx| {
+            Ok(Show::select(
+                ctx.conn,
+                "WHERE accent_src IS NOT NULL AND accent_hues IS NOT NULL",
+                [],
+            )?
+            .len())
+        })
         .unwrap();
     assert_eq!(stored, 2);
 }
@@ -2051,58 +2058,19 @@ fn torrent_of(files: &[String]) -> Vec<u8> {
 
 #[test]
 fn a_batch_next_to_files_on_disk_is_counted_by_its_files_and_replaces_the_older_ones() {
-    use kisetsu_clients::anilist::MediaStatus;
     use kisetsu_services::addshow;
     use kisetsu_services::context::get_state;
-
-    let env = Env::new();
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("Grand Blue");
-    std::fs::create_dir(&folder).unwrap();
-    let disk: Vec<String> = (1..=12)
-        .map(|n| format!("[SubsPlease] Grand Blue - {n:02} (1080p) [A13D69{n:02}].mkv"))
-        .collect();
-    for name in &disk {
-        std::fs::write(folder.join(name), "v1").unwrap();
-    }
-    let root = dir
-        .path()
-        .to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/");
-    let base = format!("{root}/{{name}}");
-    env.change_settings(move |settings| settings.base_dir = base);
-    let feed_id = env.add_feed("Nyaa", NYAA);
-    let batch_url = "https://nyaa.si/download/2179602.torrent";
-    let batch = article(
-        "[SubsPlease] Grand Blue (01-12) (1080p) [Batch]",
-        Some(START),
-        None,
-        None,
-        Some(batch_url),
-    );
-    let key = format!("{feed_id}:{}", batch.guid);
-    env.feeds()
-        .searchable
-        .insert(NYAA.to_owned(), vec![batch.clone()]);
-    let listed: Vec<String> = (1..=12)
-        .map(|n| {
-            if n <= 5 {
-                format!("[SubsPlease] Grand Blue - {n:02}v2 (1080p) [96D6C3{n:02}].mkv")
-            } else {
-                disk[n - 1].clone()
-            }
-        })
-        .collect();
-    env.remote
-        .torrents
-        .lock()
-        .unwrap()
-        .insert(batch_url.to_owned(), torrent_of(&listed));
-    let entry = ListEntry {
-        total_episodes: Some(12),
-        status: MediaStatus::Finished,
-        ..anilist_show(7, "Grand Blue")
-    };
+    let Replacement {
+        env,
+        folder,
+        disk,
+        entry,
+        feed_id,
+        key,
+        listed,
+        _dir,
+        ..
+    } = batch_fixture();
 
     let searched = env.jobs.search_new_show(&entry, 0).unwrap();
 
@@ -2169,12 +2137,28 @@ struct Replacement {
     feed_id: i64,
     key: String,
     batch_url: &'static str,
+    listed: Vec<String>,
     _dir: tempfile::TempDir,
 }
 
 fn replacement() -> Replacement {
-    use kisetsu_clients::anilist::MediaStatus;
     use kisetsu_services::downloads::MANAGED_TAG;
+    let fixture = batch_fixture();
+    let Replacement {
+        env, folder, disk, ..
+    } = &fixture;
+    let save = folder.to_string_lossy().into_owned();
+    env.qbit().seed(Seed {
+        tags: [MANAGED_TAG.to_owned()].into(),
+        ..Seed::new(disk[0].clone(), save.clone())
+    });
+    env.qbit().seed(Seed::new(disk[1].clone(), save));
+    full_sync(env);
+    fixture
+}
+
+fn batch_fixture() -> Replacement {
+    use kisetsu_clients::anilist::MediaStatus;
 
     let env = Env::new();
     let dir = tempfile::tempdir().unwrap();
@@ -2217,13 +2201,6 @@ fn replacement() -> Replacement {
         .lock()
         .unwrap()
         .insert(batch_url.to_owned(), torrent_of(&listed));
-    let save = folder.to_string_lossy().into_owned();
-    env.qbit().seed(Seed {
-        tags: [MANAGED_TAG.to_owned()].into(),
-        ..Seed::new(disk[0].clone(), save.clone())
-    });
-    env.qbit().seed(Seed::new(disk[1].clone(), save));
-    full_sync(&env);
     let entry = ListEntry {
         total_episodes: Some(12),
         status: MediaStatus::Finished,
@@ -2237,6 +2214,7 @@ fn replacement() -> Replacement {
         feed_id,
         key,
         batch_url,
+        listed,
         _dir: dir,
     }
 }
@@ -2448,7 +2426,7 @@ fn same_version_quality_upgrade_is_opt_in_and_keeps_old_until_finished() {
         })
         .unwrap();
     post(&env, TOP, &title(1), START);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.grab().unwrap();
     assert_eq!(env.qbit().truth.len(), 1);
     env.engine
@@ -2590,7 +2568,7 @@ fn pause_all_also_stops_a_corrected_release_for_a_completed_show() {
 
     env.engine.call(shows::pause_all).unwrap();
     post(&env, TOP, &title(1).replace("01", "01v2"), START);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.grab().unwrap();
     assert_eq!(env.qbit().truth.len(), 1);
 
@@ -2695,14 +2673,14 @@ fn an_episode_missed_at_the_end_of_a_season_is_still_taken_when_it_turns_up() {
     let env = Env::new();
     finished_season(&env);
     env.advance(DAY * 15);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.grab().unwrap();
     env.jobs.sync_anilist(false).unwrap();
     assert_eq!(env.statuses(1)[&2], "MISSED");
     assert!(env.show(1).completed);
 
     post(&env, NYAA, &title(2), at(START, DAY * 15));
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.grab().unwrap();
     assert_eq!(env.statuses(1)[&2], "DOWNLOADING");
     assert!(!env.show(1).completed);
@@ -2789,7 +2767,7 @@ fn removing_a_failed_torrent_while_its_replacement_downloads_keeps_the_episode_d
     env.jobs.settle().unwrap();
     assert_eq!(env.statuses(1)[&1], "FAILED");
     post(&env, TOP, &title(1).replace("01", "01v2"), START);
-    env.jobs.refresh_feeds(true).unwrap();
+    env.jobs.refresh(ReadMode::Manual).unwrap();
     env.jobs.grab().unwrap();
     env.jobs.settle().unwrap();
     assert_eq!(env.statuses(1)[&1], "DOWNLOADING");

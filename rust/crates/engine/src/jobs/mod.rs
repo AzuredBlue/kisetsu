@@ -9,6 +9,7 @@ mod feeds;
 mod startup;
 mod upkeep;
 
+use kisetsu_services::feedsync::ReadMode;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -95,6 +96,7 @@ pub struct SetupProgress {
 }
 
 /// What the jobs remember between runs.
+#[derive(Default)]
 struct State {
     health: Health,
     backoff: Backoff,
@@ -120,19 +122,6 @@ struct State {
     grouping_kept: Option<String>,
     /// Only while the first-run setup waits for the user to confirm its first downloads.
     setup_progress: Option<SetupProgress>,
-}
-
-/// What the jobs remember, for a test to set.
-#[cfg(feature = "testing")]
-#[derive(Debug, Clone, Default)]
-pub struct Memory {
-    pub health: Health,
-    pub backfill_requests: BTreeSet<i64>,
-    pub backfill_all: bool,
-    pub refresh_all: bool,
-    pub hunt_read_at: Option<Timestamp>,
-    pub ready: bool,
-    pub synced: bool,
 }
 
 pub struct Jobs {
@@ -207,23 +196,7 @@ impl Jobs {
             remote,
             ready: AtomicBool::new(false),
             synced: AtomicBool::new(false),
-            state: Mutex::new(State {
-                health: Health::default(),
-                backoff: Backoff::default(),
-                backfill_requests: BTreeSet::new(),
-                backfill_all: false,
-                refresh_all: false,
-                sync_requested: false,
-                schedule_retry: None,
-                hunt_read_at: None,
-                offline_started: false,
-                network_down: false,
-                poked_at: HashMap::new(),
-                schedule: None,
-                schedule_at: None,
-                grouping_kept: None,
-                setup_progress: None,
-            }),
+            state: Mutex::default(),
             grouping: Grouping::new(Box::new(wall_seconds)),
             page_sizes: Mutex::new(HashMap::new()),
             found: Mutex::new(HashMap::new()),
@@ -252,7 +225,7 @@ impl Jobs {
         add("startup", Self::startup, None, Some(Duration::ZERO));
         add(
             "refresh_feeds",
-            |jobs| jobs.refresh_feeds(false),
+            |jobs| jobs.refresh(ReadMode::Routine),
             Some(Duration::from_secs(
                 u64::try_from(feed_refresh).unwrap_or(0) * 60,
             )),
@@ -357,21 +330,6 @@ impl Jobs {
             at
         };
         self.scheduler.poke(name, at.saturating_sub(now));
-    }
-
-    /// Replaces what the jobs remember.
-    #[cfg(feature = "testing")]
-    pub fn remember(&self, memory: Memory) {
-        {
-            let mut state = locked(&self.state);
-            state.health = memory.health;
-            state.backfill_requests = memory.backfill_requests;
-            state.backfill_all = memory.backfill_all;
-            state.refresh_all = memory.refresh_all;
-            state.hunt_read_at = memory.hunt_read_at;
-        }
-        self.ready.store(memory.ready, Ordering::Release);
-        self.synced.store(memory.synced, Ordering::Release);
     }
 
     // -- what the UI shows --

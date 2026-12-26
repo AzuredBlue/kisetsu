@@ -43,8 +43,6 @@ pub struct Parts {
     /// Where finished downloads are announced; `None` announces nothing.
     pub notifier: Option<Arc<dyn Notify + Send + Sync>>,
     pub bus: ChangeBus,
-    /// Names the downloads Kisetsu adds; `None` makes a different name on every call.
-    pub tags: Option<Box<dyn TagSource + Send>>,
 }
 
 impl Parts {
@@ -54,7 +52,6 @@ impl Parts {
             qbit,
             notifier: None,
             bus: ChangeBus::default(),
-            tags: None,
         }
     }
 }
@@ -286,9 +283,6 @@ impl Engine {
         let read_caches = Arc::new(Mutex::new(ReadCaches::default()));
         let (sender, messages) = mpsc::channel::<Message>();
         let (factory, clock, notifier) = (parts.qbit, Arc::clone(&parts.clock), parts.notifier);
-        let tags = parts
-            .tags
-            .unwrap_or_else(|| Box::<OperationTags>::default());
         let (bus, shared) = (parts.bus.clone(), Arc::clone(&read_caches));
         // The connection to qBittorrent is made on this thread and never leaves it.
         let thread = thread::Builder::new()
@@ -301,7 +295,7 @@ impl Engine {
                         factory,
                         current: None,
                     },
-                    tags,
+                    tags: Box::<OperationTags>::default(),
                     clock,
                     notifier,
                     bus,

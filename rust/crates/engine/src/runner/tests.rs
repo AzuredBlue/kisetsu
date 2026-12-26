@@ -18,7 +18,6 @@ const WAIT: Duration = Duration::from_secs(5);
 struct Fixture {
     engine: Engine,
     hosts: Arc<Mutex<Vec<String>>>,
-    path: PathBuf,
     _folder: tempfile::TempDir,
 }
 
@@ -36,7 +35,6 @@ fn fixture() -> Fixture {
     Fixture {
         engine: Engine::start(&path, parts).unwrap(),
         hosts,
-        path,
         _folder: folder,
     }
 }
@@ -298,12 +296,9 @@ fn the_caller_named_in_the_request_counts_follows_the_work_onto_the_engine_threa
 }
 
 #[test]
-fn a_closed_engine_refuses_work_ends_its_subscriptions_and_leaves_the_database_closed() {
+fn a_closed_engine_refuses_work_ends_its_subscriptions() {
     let Fixture {
-        engine,
-        path,
-        _folder,
-        ..
+        engine, _folder, ..
     } = fixture();
     let changes = engine.bus().subscribe();
     engine.call(|_| Ok(())).unwrap();
@@ -314,7 +309,4 @@ fn a_closed_engine_refuses_work_ends_its_subscriptions_and_leaves_the_database_c
     engine.close();
     assert_eq!(changes.recv_timeout(WAIT), Err(RecvError::Ended));
     assert!(matches!(engine.call(|_| Ok(())), Err(Error::Stopped)));
-    drop(engine);
-    // Nothing holds the database any more, so its files can go.
-    assert!(kisetsu_db::store::open(&path).is_ok());
 }

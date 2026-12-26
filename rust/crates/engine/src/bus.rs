@@ -171,9 +171,7 @@ impl State {
         if self.batch_due.is_some_and(|due| due <= now) {
             self.batch_due = None;
             let names = std::mem::take(&mut self.batch);
-            if !names.is_empty() {
-                self.deliver(names.into_iter().collect());
-            }
+            self.deliver(names.into_iter().collect());
         }
         let (due, later): (Vec<_>, Vec<_>) = self.held.drain(..).partition(|(due, _)| *due <= now);
         self.held = later;
@@ -292,13 +290,6 @@ impl ChangeBus {
         self.arm(state, previous);
     }
 
-    /// Sends what is held back at once, whatever time it is due.
-    #[cfg(feature = "testing")]
-    pub fn flush(&self) {
-        let mut state = locked(&self.inner.state);
-        state.flush_due(Instant::now() + Duration::from_secs(365 * 24 * 3600));
-    }
-
     /// Ends every subscription, so open event streams do not hold the server up.
     pub fn shutdown(&self) {
         let mut state = locked(&self.inner.state);
@@ -344,10 +335,6 @@ fn wait_and_send(inner: &Inner) {
             .wait_timeout(state, due.saturating_duration_since(now))
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .0;
-        if state.closed {
-            state.timer_running = false;
-            return;
-        }
     }
 }
 
