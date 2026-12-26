@@ -410,16 +410,12 @@ pub fn add_failed(reply: &str) -> bool {
 /// How a torrent's files are laid out in its folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentLayout {
-    Original,
-    Subfolder,
     NoSubfolder,
 }
 
 impl ContentLayout {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Original => "Original",
-            Self::Subfolder => "Subfolder",
             Self::NoSubfolder => "NoSubfolder",
         }
     }
@@ -560,10 +556,6 @@ impl Request {
     }
 }
 
-fn hashes_field(hashes: &[String]) -> String {
-    hashes.join("|")
-}
-
 /// One logged-in connection to qBittorrent.
 pub struct QbitClient {
     host: String,
@@ -592,12 +584,8 @@ impl QbitClient {
         } else {
             format!("http://{}", host.trim_end_matches('/'))
         };
-        let tls = ureq::tls::TlsConfig::builder()
-            .disable_verification(true)
-            .build();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .tls_config(tls)
             // While downloads run, qBittorrent is asked every few seconds, so one connection is
             // kept for the next request. qBittorrent closes an idle one within seconds, and small
             // buffers keep a closed one cheap until it is dropped.
@@ -703,13 +691,9 @@ impl QbitClient {
         let accepted =
             (200..300).contains(&reply.status) && matches!(reply.body.as_str(), "" | "Ok.");
         match (accepted, reply.cookie) {
-            (true, Some(cookie)) => {
+            (true, cookie) => {
                 traffic::record(kind, &host, Outcome::Ok);
-                Ok(cookie)
-            }
-            (true, None) => {
-                traffic::record(kind, &host, Outcome::Ok);
-                Ok(String::new())
+                Ok(cookie.unwrap_or_default())
             }
             (false, _) => {
                 traffic::record(kind, &host, Outcome::Error);
@@ -777,7 +761,8 @@ impl QbitClient {
             traffic::current_caller()
         );
         let host = traffic::host_of(&self.host);
-        for attempt in 0..2 {
+        let mut retried = false;
+        loop {
             let cookie = self.connect()?;
             let cookie = (!cookie.is_empty()).then_some(cookie);
             match self.exchange(request, cookie.as_deref()) {
@@ -786,7 +771,9 @@ impl QbitClient {
                     return Err(self.unavailable(&failure));
                 }
                 // The login may have expired: log in again once.
-                Ok(reply) if reply.status == 403 && attempt == 0 => {
+                Ok(reply) if reply.status == 403 && !retried => {
+                    traffic::record(&kind, &host, Outcome::Error);
+                    retried = true;
                     self.cookie = None;
                 }
                 Ok(reply) if reply.status >= 400 => {
@@ -807,9 +794,6 @@ impl QbitClient {
                 }
             }
         }
-        Err(QbitError::Other(
-            "qBittorrent kept refusing the session".to_owned(),
-        ))
     }
 
     fn json<T: DeserializeOwned>(&mut self, request: &Request) -> QbitResult<T> {
@@ -846,7 +830,7 @@ impl QbitClient {
         if hashes.is_empty() {
             return Ok(());
         }
-        let mut request = Request::post(path).field("hashes", hashes_field(hashes));
+        let mut request = Request::post(path).field("hashes", hashes.join("|"));
         for (name, value) in extra {
             request = request.field(name, value.clone());
         }
@@ -1044,7 +1028,7 @@ impl Qbit for QbitClient {
         if category.trim().is_empty() {
             return Ok(());
         }
-        let known = self.send(true, &Request::get("torrents/categories"))?;
+        let known = self.send(false, &Request::get("torrents/categories"))?;
         let exists = serde_json::from_str::<Value>(&known)
             .ok()
             .and_then(|categories| categories.get(category).map(|_| ()))
