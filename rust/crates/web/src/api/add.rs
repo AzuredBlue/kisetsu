@@ -59,7 +59,7 @@ fn batch_json(batch: &BatchOffer) -> Value {
         "published_at": iso(batch.published_at),
         "on_disk": batch.on_disk,
         "newer": batch.newer,
-        "to_download": batch.to_download,
+        "held_numbers": batch.held_numbers,
         "files_known": batch.files_known,
     })
 }
@@ -91,7 +91,6 @@ fn preview_json(preview: &Preview, stopped: Option<&str>) -> Value {
         "title": preview.title,
         "status": preview.status,
         "total_episodes": preview.total_episodes,
-        "episode_count": preview.episode_count,
         "feeds": preview.feeds.iter().map(feed_json).collect::<Vec<_>>(),
         "unsearchable": preview.unsearchable,
         "folder": preview.folder.as_ref().map(|folder| json!({"path": folder.path, "files": folder.files})),

@@ -122,6 +122,8 @@ pub struct BatchOffer {
     /// How many of its files are in the folder on disk under the same name. Until the batch's
     /// file list is read (`files_known`) it is how many of its episodes have any file there.
     pub on_disk: usize,
+    /// Episode numbers whose files are already on disk under the same name when known.
+    pub held_numbers: BTreeSet<i64>,
     /// The episodes whose file in the batch is another version of one in the folder.
     pub newer: Vec<i64>,
     /// How many of its files are neither in the folder nor another version of one.
@@ -170,7 +172,6 @@ pub struct Preview {
     pub title: String,
     pub status: Option<String>,
     pub total_episodes: Option<i64>,
-    pub episode_count: usize,
     pub feeds: Vec<FeedOffer>,
     pub unsearchable: Vec<String>,
     pub folder: Option<FolderSummary>,
@@ -212,11 +213,6 @@ fn title_case(word: &str) -> String {
     }
 }
 
-/// `Some(text)` unless `text` is empty.
-fn present(text: &str) -> Option<String> {
-    (!text.is_empty()).then(|| text.to_owned())
-}
-
 /// The user's list entries that can be added, each marked when Kisetsu already follows it.
 pub fn list_view(ctx: &Context<'_>, entries: &[ListEntry]) -> Result<Vec<ListRow>> {
     let followed: HashMap<i64, i64> = ctx
@@ -256,12 +252,12 @@ pub fn list_view(ctx: &Context<'_>, entries: &[ListEntry]) -> Result<Vec<ListRow
             anilist_id: entry.anilist_id,
             title: title.to_owned(),
             aliases: entry.aliases.clone(),
-            cover: present(&entry.cover_image),
-            status: present(entry.status.as_str()),
+            cover: shows::present(&entry.cover_image),
+            status: shows::present(entry.status.as_str()),
             list_status: list_status.map(str::to_owned),
             list_label: list_status.map(|status| list_label(status).to_owned()),
             total_episodes: entry.total_episodes,
-            season: present(&season),
+            season: shows::present(&season),
             followed: followed.contains_key(&entry.anilist_id),
             show_id: followed.get(&entry.anilist_id).copied(),
         });
@@ -571,7 +567,7 @@ fn batches(ctx: &Context<'_>, show: &Show, feed: &Feed) -> Result<Vec<Batch>> {
         };
         let name = strip_batch(&item.title);
         let parsed = parse_release_title(&name);
-        if release_season(&name).unwrap_or(1) != season
+        if parsed.named_season.unwrap_or(1) != season
             || names_something_else(&parsed, &aliases)
             || !decide(&matcher, &parsed, false).0
         {
@@ -692,6 +688,8 @@ pub fn library_key(name: &str) -> String {
 pub struct FileCounts {
     /// Files the folder holds under the same name.
     pub on_disk: usize,
+    /// Episode numbers whose files are already on disk under the same name when known.
+    pub held_numbers: BTreeSet<i64>,
     /// The episodes whose batch file is another version of a file in the folder.
     pub newer: Vec<i64>,
     /// Files the folder has nothing like.
@@ -726,6 +724,7 @@ pub fn classify(batch_files: &[String], folder_files: &[String]) -> FileCounts {
             .filter(|number| disk_numbers.contains(number));
         if disk_keys.contains(&library_key(name)) {
             counts.on_disk += 1;
+            counts.held_numbers.extend(held);
         } else if let Some(number) = held {
             counts.newer.push(number);
             replaced.insert(number);
@@ -771,6 +770,7 @@ pub fn count_batch_files(preview: &mut Preview, files: &TorrentFiles) {
         };
         let counts = classify(listed, &folder.names);
         batch.on_disk = counts.on_disk;
+        batch.held_numbers = counts.held_numbers;
         batch.newer = counts.newer;
         batch.to_download = counts.to_download;
         batch.files_known = true;
@@ -837,21 +837,26 @@ pub fn preview(
             feed_name: feed.name.clone(),
             batches: held
                 .iter()
-                .map(|batch| BatchOffer {
-                    item_key: item_key(&batch.item),
-                    title: batch.item.title.clone(),
-                    numbers: batch.numbers.clone(),
-                    ranged: batch_range(&batch.item.title).is_some(),
-                    published_at: batch.item.published_at,
-                    torrent_url: batch.item.torrent_url.clone().unwrap_or_default(),
-                    on_disk: batch
+                .map(|batch| {
+                    let held_numbers: BTreeSet<_> = batch
                         .numbers
                         .iter()
-                        .filter(|number| disk_numbers.contains(number))
-                        .count(),
-                    newer: Vec::new(),
-                    to_download: 0,
-                    files_known: false,
+                        .copied()
+                        .filter(|n| disk_numbers.contains(n))
+                        .collect();
+                    BatchOffer {
+                        item_key: item_key(&batch.item),
+                        title: batch.item.title.clone(),
+                        numbers: batch.numbers.clone(),
+                        ranged: batch_range(&batch.item.title).is_some(),
+                        published_at: batch.item.published_at,
+                        torrent_url: batch.item.torrent_url.clone().unwrap_or_default(),
+                        on_disk: held_numbers.len(),
+                        held_numbers,
+                        newer: Vec::new(),
+                        to_download: 0,
+                        files_known: false,
+                    }
                 })
                 .collect(),
             episodes: offered
@@ -890,9 +895,8 @@ pub fn preview(
         anilist_id: entry.anilist_id,
         nothing_offered,
         title: show.title(&ctx.settings.title_language),
-        status: present(entry.status.as_str()),
+        status: shows::present(entry.status.as_str()),
         total_episodes: show.total_episodes,
-        episode_count: shows::ensure_episodes(ctx, &show)?.len(),
         feeds: groups,
         unsearchable: unsearchable.to_vec(),
         folder: folder.map(|folder| FolderSummary {
@@ -1301,6 +1305,7 @@ mod tests {
             counts,
             FileCounts {
                 on_disk: 12,
+                held_numbers: (1..=12).collect(),
                 ..FileCounts::default()
             }
         );
@@ -1316,6 +1321,7 @@ mod tests {
             published_at: None,
             torrent_url: String::new(),
             on_disk: 12,
+            held_numbers: (1..=12).collect(),
             newer: Vec::new(),
             to_download: 0,
             files_known: false,
@@ -1326,7 +1332,6 @@ mod tests {
             title: String::new(),
             status: None,
             total_episodes: Some(12),
-            episode_count: 12,
             feeds: vec![FeedOffer {
                 feed_id: 1,
                 feed_name: "Feed".to_owned(),

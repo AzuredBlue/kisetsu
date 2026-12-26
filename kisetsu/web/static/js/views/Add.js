@@ -152,7 +152,7 @@ function outcome(group, picked, watched) {
     const unwatched = b.numbers.filter(n => n > (watched || 0));
     const own = (unwatched.length ? unwatched : b.numbers).filter(n => !seen.has(n));
     own.forEach(n => seen.add(n));
-    const held = Math.min(b.on_disk || 0, own.length);
+    const held = own.filter(n => b.held_numbers.includes(n)).length;
     disk += held;
     fresh += own.length - held;
     if (!b.files_known && held) unsure = true;
