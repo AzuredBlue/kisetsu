@@ -199,3 +199,14 @@ fn only_explicit_listing_metadata_grants_trust() {
         assert_eq!(parse(&xml)[0].trusted, expected, "{metadata}");
     }
 }
+
+#[test]
+fn invalid_offsets_and_unrelated_hosts_are_rejected() {
+    for zone in ["-2147483648", "+2147483647", "+0060", "-2400"] {
+        assert!(zone_offset(zone).is_none());
+    }
+    let unrelated = "https://notsubsplease.org/rss/";
+    assert!(feed_wall_zone(unrelated).is_none());
+    assert!(crate::sites::site_of(unrelated).is_none());
+    assert!(crate::sites::site_of("https://www.subsplease.org/rss/").is_some());
+}

@@ -258,12 +258,12 @@ fn zone_offset(zone: &str) -> Option<Option<Offset>> {
             Err(_) => return Some(None),
         },
     };
+    if !(-2359..=2359).contains(&hhmm) || hhmm.abs() % 100 >= 60 {
+        return None;
+    }
     let sign = if hhmm < 0 { -1 } else { 1 };
     let magnitude = hhmm.abs();
     let seconds = sign * ((magnitude / 100) * 3600 + (magnitude % 100) * 60);
-    if seconds.abs() >= 86_400 {
-        return None;
-    }
     Some(Offset::from_seconds(seconds).ok())
 }
 

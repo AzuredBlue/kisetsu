@@ -191,9 +191,7 @@ impl Grouping {
     }
 
     fn state(&self) -> MutexGuard<'_, GroupingState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        crate::locked(&self.state)
     }
 
     /// Whether the caller is to check the host now; it then calls [`Grouping::release`] when done.
@@ -322,7 +320,9 @@ pub fn site_of(feed_url: &str) -> Option<Site> {
             .is_some_and(|(_, value)| !value.is_empty() && value != "caps");
     if (host == "nyaa.si" || host == "sukebei.nyaa.si") && page_is_rss {
         Some(Site::Nyaa)
-    } else if host.ends_with("subsplease.org") && parts.path.starts_with("/rss") {
+    } else if (host == "subsplease.org" || host.ends_with(".subsplease.org"))
+        && parts.path.starts_with("/rss")
+    {
         Some(Site::SubsPlease)
     } else if (host == "tokyotosho.info" || host.ends_with(".tokyotosho.info"))
         && parts.path == "/rss.php"
@@ -335,11 +335,6 @@ pub fn site_of(feed_url: &str) -> Option<Site> {
     } else {
         None
     }
-}
-
-/// The feed's own URL with `term` added to its search, keeping user, category and filter.
-pub fn nyaa_search_url(feed_url: &str, term: &str) -> String {
-    with_search_term(feed_url, "q", term)
 }
 
 /// The feed's own URL with `term` added to the search in its `param`, keeping its other filters.
@@ -497,16 +492,11 @@ pub fn search_feed(
     now: Timestamp,
 ) -> Result<Option<Vec<FeedArticle>>, FeedFetchError> {
     match site_of(feed_url) {
-        Some(Site::Nyaa) => {
-            let body =
-                fetcher.fetch_bytes(&nyaa_search_url(feed_url, term), RequestKind::Search)?;
-            parse_feed(&body, None).map(Some)
-        }
         Some(Site::TokyoTosho) => {
             let address = with_search_term(feed_url, "terms", term);
             parse_feed(&fetcher.fetch_bytes(&address, RequestKind::Search)?, None).map(Some)
         }
-        Some(Site::Torznab | Site::AnimeTosho) => {
+        Some(Site::Nyaa | Site::Torznab | Site::AnimeTosho) => {
             let address = with_search_term(feed_url, "q", term);
             parse_feed(&fetcher.fetch_bytes(&address, RequestKind::Search)?, None).map(Some)
         }
