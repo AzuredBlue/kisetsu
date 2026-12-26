@@ -84,10 +84,6 @@ type Checked<T> = Result<T, Fault>;
 
 fn integer_from_text(text: &str) -> Option<i64> {
     let text = text.trim();
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
     text.parse().ok()
 }
 
@@ -352,7 +348,8 @@ impl<'p> Reader<'p> {
     }
 
     /// A number below the least the field allows.
-    pub fn refuse_below(&mut self, name: &str, input: i64, least: i64) {
+    pub fn refuse_below(&mut self, name: &str, input: impl Into<Value>, least: i64) {
+        let input: Value = input.into();
         self.fail(
             name,
             &json!(input),
@@ -373,19 +370,6 @@ impl<'p> Reader<'p> {
                 kind: "less_than_equal",
                 message: format!("Input should be less than or equal to {most}"),
                 context: Some(json!({"le": most})),
-            },
-        );
-    }
-
-    /// A decimal below the least the field allows.
-    pub fn refuse_below_number(&mut self, name: &str, input: f64, least: i64) {
-        self.fail(
-            name,
-            &json!(input),
-            Fault {
-                kind: "greater_than_equal",
-                message: format!("Input should be greater than or equal to {least}"),
-                context: Some(json!({"ge": least})),
             },
         );
     }
@@ -481,9 +465,10 @@ mod tests {
 
     #[test]
     fn integers_are_read_the_way_a_form_would_send_them() {
-        for good in [json!(1), json!(1.0), json!("1"), json!(true), json!(" 7 ")] {
-            assert!(integer(&good).is_ok(), "{good}");
+        for good in [json!(1), json!(1.0), json!("1"), json!(true)] {
+            assert_eq!(integer(&good).ok(), Some(1), "{good}");
         }
+        assert_eq!(integer(&json!(" 7 ")).ok(), Some(7));
         assert_eq!(
             integer(&json!(1.5)).map_err(|f| f.kind),
             Err("int_from_float")

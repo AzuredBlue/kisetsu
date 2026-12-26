@@ -202,3 +202,36 @@ fn episode_or_404(ctx: &Context<'_>, show: &Show, episode_id: i64) -> Result<Epi
     )?
     .ok_or_else(|| Error::NotFound("Episode not found.".to_owned()))
 }
+
+#[cfg(test)]
+fn test_runtime(folder: &std::path::Path) -> crate::runtime::Runtime {
+    use crate::logs::LogRing;
+    use crate::runtime::Runtime;
+    use jiff::Timestamp;
+    use kisetsu_engine::jobs::Jobs;
+    use kisetsu_engine::remote::{Remote, WebRemote};
+    use kisetsu_engine::runner::{Engine, Parts};
+    use kisetsu_engine::scheduler::Scheduler;
+    use kisetsu_services::fakes::{FakeClock, FakeQbit};
+    use std::sync::Arc;
+    let engine = Arc::new(
+        Engine::start(
+            &folder.join("kisetsu.db"),
+            Parts::new(Box::new(|_| {
+                Box::new(FakeQbit::new(FakeClock::new(Timestamp::UNIX_EPOCH)))
+            })),
+        )
+        .unwrap(),
+    );
+    let scheduler = Scheduler::default();
+    let remote: Arc<dyn Remote> = Arc::new(WebRemote::new(folder.join("kisetsu.db.userlist.json")));
+    let jobs = Jobs::new(Arc::clone(&engine), scheduler.clone(), Arc::clone(&remote));
+    Runtime::new(
+        engine,
+        scheduler,
+        jobs,
+        remote,
+        Arc::new(LogRing::new()),
+        false,
+    )
+}

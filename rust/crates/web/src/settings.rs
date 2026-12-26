@@ -158,7 +158,7 @@ impl SettingsPatch {
         };
         patch.default_seed_ratio = reader.optional_float(body, "default_seed_ratio");
         if let Some(ratio) = patch.default_seed_ratio.filter(|ratio| *ratio < 0.0) {
-            reader.refuse_below_number("default_seed_ratio", ratio, 0);
+            reader.refuse_below("default_seed_ratio", ratio, 0);
             patch.default_seed_ratio = None;
         }
         let minutes = reader.optional_integer(body, "anilist_sync_minutes");

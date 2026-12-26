@@ -56,16 +56,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use jiff::Timestamp;
-    use kisetsu_engine::jobs::Jobs;
-    use kisetsu_engine::remote::{Remote, WebRemote};
-    use kisetsu_engine::runner::{Engine, Parts};
-    use kisetsu_engine::scheduler::Scheduler;
-    use kisetsu_services::fakes::{FakeClock, FakeQbit};
-
     use super::{apply, view};
     use crate::error::ApiError;
-    use crate::logs::LogRing;
     use crate::runtime::{Runtime, TrayControl};
 
     /// An icon that only remembers what it was asked.
@@ -87,27 +79,7 @@ mod tests {
     }
 
     fn runtime(folder: &std::path::Path, available: bool) -> (Runtime, Arc<FakeTray>) {
-        let engine = Arc::new(
-            Engine::start(
-                &folder.join("kisetsu.db"),
-                Parts::new(Box::new(|_| {
-                    Box::new(FakeQbit::new(FakeClock::new(Timestamp::UNIX_EPOCH)))
-                })),
-            )
-            .unwrap(),
-        );
-        let scheduler = Scheduler::default();
-        let remote: Arc<dyn Remote> =
-            Arc::new(WebRemote::new(folder.join("kisetsu.db.userlist.json")));
-        let jobs = Jobs::new(Arc::clone(&engine), scheduler.clone(), Arc::clone(&remote));
-        let mut runtime = Runtime::new(
-            engine,
-            scheduler,
-            jobs,
-            remote,
-            Arc::new(LogRing::new()),
-            false,
-        );
+        let mut runtime = crate::api::test_runtime(folder);
         let tray = Arc::new(FakeTray {
             available,
             shown: AtomicBool::new(false),

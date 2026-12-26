@@ -59,17 +59,10 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use jiff::Timestamp;
-    use kisetsu_engine::jobs::Jobs;
-    use kisetsu_engine::remote::{Remote, WebRemote};
-    use kisetsu_engine::runner::{Engine, Parts};
-    use kisetsu_engine::scheduler::Scheduler;
-    use kisetsu_services::fakes::{FakeClock, FakeQbit};
     use serde_json::json;
 
     use super::{apply, view};
     use crate::error::ApiError;
-    use crate::logs::LogRing;
     use crate::runtime::{AutostartControl, Runtime};
 
     /// A login entry kept in memory; a `broken` one refuses to be written.
@@ -102,27 +95,7 @@ mod tests {
         available: bool,
         broken: bool,
     ) -> (Runtime, Arc<FakeAutostart>) {
-        let engine = Arc::new(
-            Engine::start(
-                &folder.join("kisetsu.db"),
-                Parts::new(Box::new(|_| {
-                    Box::new(FakeQbit::new(FakeClock::new(Timestamp::UNIX_EPOCH)))
-                })),
-            )
-            .unwrap(),
-        );
-        let scheduler = Scheduler::default();
-        let remote: Arc<dyn Remote> =
-            Arc::new(WebRemote::new(folder.join("kisetsu.db.userlist.json")));
-        let jobs = Jobs::new(Arc::clone(&engine), scheduler.clone(), Arc::clone(&remote));
-        let mut runtime = Runtime::new(
-            engine,
-            scheduler,
-            jobs,
-            remote,
-            Arc::new(LogRing::new()),
-            false,
-        );
+        let mut runtime = crate::api::test_runtime(folder);
         let autostart = Arc::new(FakeAutostart {
             available,
             broken,
