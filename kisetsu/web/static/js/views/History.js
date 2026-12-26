@@ -83,18 +83,18 @@ function LiveRow({ item, mode }) {
 }
 
 // Tells the server that the history was seen, once the page is in view.
-function useSeen(downloads) {
+function useSeen(downloads, data) {
   useEffect(() => {
-    if (!downloads || !downloads.unseen) return undefined;
+    if (!downloads || !downloads.unseen || !data?.length) return undefined;
     const see = () => {
       if (!document.hidden && !historyData.stale && !historyData.inflight) {
-        apiFetch('/api/history/seen', { method: 'POST', quiet: true }).catch(() => {});
+        apiFetch('/api/history/seen', { method: 'POST', json: { id: data[0].id }, quiet: true }).catch(() => {});
       }
     };
     if (!document.hidden) return see();
     document.addEventListener('visibilitychange', see, { once: true });
     return () => document.removeEventListener('visibilitychange', see);
-  }, [downloads]);
+  }, [downloads, data]);
 }
 
 export function History() {
@@ -104,7 +104,7 @@ export function History() {
   const opening = useRef(null);
   if (!opening.current && downloads) opening.current = new Set(downloads.unseen_completed);
   const completed = opening.current;
-  useSeen(data && !error && !historyData.stale && !historyData.inflight ? downloads : null);
+  useSeen(data && !error && !historyData.stale && !historyData.inflight ? downloads : null, data);
   const live = active();
   useEffect(() => { downloadsData.watch(true); return () => downloadsData.watch(false); }, []);
   const now = useNow(60000);

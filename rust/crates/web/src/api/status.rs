@@ -205,8 +205,12 @@ pub(super) fn history(call: &mut Call<'_, '_>) -> ApiResult {
 }
 
 pub(super) fn see_history(call: &mut Call<'_, '_>) -> ApiResult {
-    call.runtime().engine.call(|ctx| {
-        views::see_history(ctx)?;
+    let mut problems = Problems::default();
+    let body = call.object(&mut problems);
+    let id = body.and_then(|body| Reader::new(&mut problems, "body").required_integer(&body, "id"));
+    checked(problems)?;
+    call.runtime().engine.call(move |ctx| {
+        views::see_history(ctx, id.unwrap_or_default())?;
         ctx.emit(&["seen"]);
         Ok(())
     })?;

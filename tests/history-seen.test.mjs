@@ -11,8 +11,8 @@ test('a failed History load leaves the unread badge until entries are available'
   Object.assign(downloads, { data: { items: [], unseen: 1 }, stale: false, watch() {} });
   Object.assign(history, { error: new Error('offline'), stale: false });
   const requests = [];
-  globalThis.fetch = async path => {
-    requests.push(path);
+  globalThis.fetch = async (path, options) => {
+    requests.push([path, JSON.parse(options.body)]);
     return { ok: true, json: async () => ({}) };
   };
   function Probe() {
@@ -24,9 +24,9 @@ test('a failed History load leaves the unread badge until entries are available'
   paint();
   paint();
   assert.deepEqual(requests, []);
-  Object.assign(history, { data: [], error: null });
+  Object.assign(history, { data: [{ id: 8, kind: "done", at: new Date().toISOString() }], error: null });
   paint();
   paint();
-  assert.deepEqual(requests, ['/api/history/seen']);
+  assert.deepEqual(requests, [['/api/history/seen', { id: 8 }]]);
   render(null, root);
 });

@@ -3,13 +3,15 @@ import test from 'node:test';
 
 globalThis.window = new EventTarget();
 globalThis.document = new EventTarget();
-await import('../kisetsu/web/static/js/downloads.js');
+const { completionMessage } = await import('../kisetsu/web/static/js/downloads.js');
 
-test('return notice groups episodes and counts additional releases', async () => {
-  const { completionMessage } = await import('../kisetsu/web/static/js/downloads.js');
+test('return notice groups episodes and counts additional releases', () => {
   const batch = { show_id: 1, show: 'Winter', title: 'Batch', kind: 'done' };
   const rows = [{ ...batch, id: 5, episode: 3 }, { ...batch, id: 4, episode: 2 }, { ...batch, id: 3, episode: 1, title: 'Other' }];
   assert.equal(completionMessage(rows, [5, 3]), 'Downloaded Winter · Ep 2–3 +1 more');
+  for (const change of [{ feed: 'other' }, { at: 'another day' }]) {
+    assert.equal(completionMessage([rows[0], { ...rows[1], ...change }], [5]), 'Downloaded Winter · Ep 3');
+  }
   assert.equal(completionMessage([], [5]), '1 download ready');
 });
 

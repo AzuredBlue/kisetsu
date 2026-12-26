@@ -46,7 +46,11 @@ document.addEventListener('visibilitychange', () => {
 export function completionMessage(items, ids) {
   const item = items.find(row => row.id === ids[0]);
   if (!item) return ids.length === 1 ? '1 download ready' : `${ids.length} downloads ready`;
-  const episodes = items.filter(row => row.show_id === item.show_id && row.title === item.title && row.kind === item.kind && row.episode).map(row => row.episode);
+  const episodes = [];
+  for (const row of items.slice(items.indexOf(item))) {
+    if (row.show_id !== item.show_id || row.title !== item.title || row.kind !== item.kind || row.feed !== item.feed || row.at !== item.at) break;
+    if (row.episode) episodes.push(row.episode);
+  }
   return `Downloaded ${item.show || item.title}${episodes.length ? ` · Ep ${episodeLabel(episodes)}` : ''}${ids.length > 1 ? ` +${ids.length - 1} more` : ''}`;
 }
 
