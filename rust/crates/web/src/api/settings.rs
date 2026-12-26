@@ -338,6 +338,7 @@ pub(super) fn filename_sample(call: &mut Call<'_, '_>) -> ApiResult {
         field("name"),
         field("season"),
         field("offset"),
+        body["custom"] == true,
     )
     .map_err(|e| ApiError::Invalid(e.to_string()))?;
     ok(&json!({"sample":sample}))

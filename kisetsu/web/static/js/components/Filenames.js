@@ -14,8 +14,8 @@ const formats = {
 const samples = new Map();
 
 // An example name in the format, or what is wrong with the format.
-export function useFilenameSample(pattern, name = '', season = '', offset = '') {
-  const key = JSON.stringify([pattern, name, season, offset]);
+export function useFilenameSample(pattern, name = '', season = '', offset = '', custom = false) {
+  const key = JSON.stringify([pattern, name, season, offset, custom]);
   const [sample, setSample] = useState(() => samples.get(key) || '');
   useEffect(() => {
     if (!pattern) return undefined;
@@ -24,20 +24,21 @@ export function useFilenameSample(pattern, name = '', season = '', offset = '') 
     const timer = setTimeout(async () => {
       try {
         const result = await apiFetch('/api/settings/filename-sample', {
-          method: 'POST', quiet: true, json: { pattern, name, season, offset },
+          method: 'POST', quiet: true, json: { pattern, name, season, offset, custom },
         });
+        if (samples.size >= 64) samples.delete(samples.keys().next().value);
         samples.set(key, result.sample);
         if (current) setSample(result.sample);
       } catch (e) { if (current) setSample(e.message); }
     }, 140);
     return () => { current = false; clearTimeout(timer); };
   }, [key]);
-  return sample;
+  return pattern ? sample : '';
 }
 
-export function FilenameEditor({ id, value, onChange, fallback = '', name = '', season = '', offset = '' }) {
+export function FilenameEditor({ id, value, onChange, fallback = '', name = '', season = '', offset = '', custom = false }) {
   const pattern = value || fallback;
-  const sample = useFilenameSample(pattern, name, season, offset);
+  const sample = useFilenameSample(pattern, name, season, offset, custom);
   const number = pattern.includes('{source') && !pattern.includes('{episode') ? 'source' : 'episode';
   const padded = size => onChange(pattern.replace(/\{(episode|source)(?::0?[123])?\}/g, (match, key) => key === number ? size : match));
   return html`<div class="filename-editor">

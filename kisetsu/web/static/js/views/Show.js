@@ -264,7 +264,7 @@ export function Show({ route }) {
             <p class="field-hint">Season overrides detection for {season}. An offset of 1 names episode 01 as 02. Feed matching, AniList progress and {source} stay unchanged.</p>
             <div>
               <label for="show-filename" class="field-label">Filename format</label>
-              <${FilenameEditor} id="show-filename" value=${value('filename_template')} fallback=${settings.data?.rename_template || '{name} {season} - {episode}'} name=${value('filename_name') || data.title} season=${value('filename_season') || String(data.matched_season ?? '')} offset=${value('filename_offset')} onChange=${v => form.set('filename_template',v)} />
+              <${FilenameEditor} id="show-filename" value=${value('filename_template')} fallback=${settings.data?.rename_template || '{name} {season} - {episode}'} custom=${!!value('filename_name').trim()} name=${value('filename_name').trim() || data.title} season=${value('filename_season') || String(data.matched_season ?? '')} offset=${value('filename_offset')} onChange=${v => form.set('filename_template',v)} />
               <p class="field-hint">Leave blank to follow the global format.</p>
             </div>
             <p class="field-hint">Save before turning on Rename files in Settings to review existing episodes.</p>

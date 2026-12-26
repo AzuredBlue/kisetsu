@@ -3,7 +3,7 @@ use super::*;
 pub mod titles;
 pub mod undo;
 use kisetsu_domain::parsing::{
-    is_batch, media_tags, parse_release_title, release_resolution, release_season, without_season,
+    media_tags, parse_release_title, release_resolution, release_season, without_season,
 };
 use serde::{Deserialize, Serialize};
 
@@ -139,9 +139,9 @@ fn render(
     validate(pattern)?;
     let file = parse_release_title(original);
     let release = parse_release_title(&dl.title);
-    let batch = is_batch_download(dl);
-    if is_batch(original)
-        || episode_pair(original).is_some()
+    let batch = dl.batch || release.batch || release.pair.is_some();
+    if file.batch
+        || file.pair.is_some()
         || [file.episode, if batch { None } else { release.episode }]
             .into_iter()
             .flatten()
@@ -163,16 +163,13 @@ fn render(
         })?;
     let mut name = show.title(&ctx.settings.title_language);
     let mut seasons = BTreeSet::new();
+    seasons.extend(file.named_season);
+    seasons.extend(release.named_season);
     seasons.extend(file.season);
     seasons.extend(release.season);
-    for title in [
-        show.title_english.as_deref(),
-        show.title_romaji.as_deref(),
-        Some(&dl.title),
-        Some(original),
-    ]
-    .into_iter()
-    .flatten()
+    for title in [show.title_english.as_deref(), show.title_romaji.as_deref()]
+        .into_iter()
+        .flatten()
     {
         seasons.extend(release_season(title));
     }
@@ -253,7 +250,13 @@ fn version_label(version: i64) -> String {
     }
 }
 
-pub fn sample(pattern: &str, name: &str, season: &str, offset: &str) -> Result<String> {
+pub fn sample(
+    pattern: &str,
+    name: &str,
+    season: &str,
+    offset: &str,
+    custom: bool,
+) -> Result<String> {
     validate(pattern)?;
     let number = offset.parse::<i64>().unwrap_or_default().saturating_add(3);
     if number < 1 && pattern.contains("{episode") {
@@ -266,8 +269,11 @@ pub fn sample(pattern: &str, name: &str, season: &str, offset: &str) -> Result<S
     } else {
         name
     };
-    let season = season.parse::<i64>().ok().or_else(|| release_season(name));
-    let name = if pattern.contains("{season}") && season.is_some() {
+    let season = season
+        .parse::<i64>()
+        .ok()
+        .or_else(|| if custom { None } else { release_season(name) });
+    let name = if !custom && pattern.contains("{season}") && season.is_some() {
         without_season(name)
     } else {
         name.to_owned()
@@ -1054,25 +1060,39 @@ mod tests {
     #[test]
     fn sample_uses_the_same_tokens_and_padding() {
         assert_eq!(
-            sample(DEFAULT, "", "", "").unwrap(),
+            sample(DEFAULT, "Custom Season 2", "4", "", true).unwrap(),
+            "Custom Season 2 S04 - 03.mkv"
+        );
+        assert_eq!(
+            sample(DEFAULT, "", "", "", false).unwrap(),
             "Blue Box S02 - 03.mkv"
         );
         assert_eq!(
-            sample("{name} - {episode}", "", "", "").unwrap(),
+            sample("{name} - {episode}", "", "", "", false).unwrap(),
             "Blue Box Season 2 - 03.mkv"
         );
         assert_eq!(
-            sample("{name} - {season}E{episode:03} - {title}", "Test", "4", "1").unwrap(),
+            sample(
+                "{name} - {season}E{episode:03} - {title}",
+                "Test",
+                "4",
+                "1",
+                false
+            )
+            .unwrap(),
             "Test - S04E004 - They're One and the Same.mkv"
         );
-        assert_eq!(sample("{episode:1}", "", "", "").unwrap(), "3.mkv");
-        assert_eq!(sample(DEFAULT, "Test", "", "").unwrap(), "Test - 03.mkv");
+        assert_eq!(sample("{episode:1}", "", "", "", false).unwrap(), "3.mkv");
         assert_eq!(
-            sample("{name} - {source} [{version}]", "Test", "", "-5").unwrap(),
+            sample(DEFAULT, "Test", "", "", false).unwrap(),
             "Test - 03.mkv"
         );
         assert_eq!(
-            sample("{source:03}{version}", "", "", "").unwrap(),
+            sample("{name} - {source} [{version}]", "Test", "", "-5", false).unwrap(),
+            "Test - 03.mkv"
+        );
+        assert_eq!(
+            sample("{source:03}{version}", "", "", "", false).unwrap(),
             "003.mkv"
         );
         assert_eq!(version_label(2), "v2");
