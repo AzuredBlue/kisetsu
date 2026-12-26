@@ -3,7 +3,6 @@
 use std::io::{self, Read};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -12,7 +11,7 @@ use crate::assets::Assets;
 use crate::check::{Place, Problem, Problems};
 use crate::error::{ApiError, ApiResult, internal_error};
 use crate::guard::Guard;
-use crate::http::{Body, KEEPALIVE, Request, Response};
+use crate::http::{Body, Request, Response};
 use crate::runtime::Runtime;
 
 /// The largest request body a route that reads JSON accepts.
@@ -191,7 +190,6 @@ pub struct App {
     pub runtime: Runtime,
     guard: Guard,
     assets: Assets,
-    keepalive: Duration,
     /// Work a request started and answered before it was done.
     background: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -202,20 +200,8 @@ impl App {
             runtime,
             guard,
             assets,
-            keepalive: KEEPALIVE,
             background: Mutex::new(Vec::new()),
         }
-    }
-
-    /// How long an event stream waits for a message before it writes a comment.
-    #[must_use]
-    pub fn with_keepalive(mut self, keepalive: Duration) -> Self {
-        self.keepalive = keepalive;
-        self
-    }
-
-    pub fn keepalive(&self) -> Duration {
-        self.keepalive
     }
 
     /// Runs `work` on a thread of its own, after the request that asked for it has been answered.
@@ -274,7 +260,7 @@ impl App {
                 _ => method_not_allowed("GET"),
             };
         }
-        let mut partial: Option<&Route> = None;
+        let mut allowed = Vec::new();
         for route in routes {
             if let Fit::Yes(params) = fit(route.pattern, &path) {
                 if route.method == method {
@@ -292,11 +278,11 @@ impl App {
                         None => response,
                     };
                 }
-                partial.get_or_insert(route);
+                allowed.push(route.method);
             }
         }
-        if let Some(route) = partial {
-            return method_not_allowed(route.method);
+        if !allowed.is_empty() {
+            return method_not_allowed(&allowed.join(", "));
         }
         self.missing(request, routes)
     }
@@ -316,13 +302,19 @@ impl App {
         if !exists {
             return Response::json(404, &json!({"detail": "Not Found"}));
         }
-        let host = request.header("host").unwrap_or_default();
         let query = if request.raw_query.is_empty() {
             String::new()
         } else {
             format!("?{}", request.raw_query)
         };
-        Response::new(307, Body::Empty).with("location", format!("http://{host}{other}{query}"))
+        const RESERVED: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+            .add(b' ')
+            .add(b'?')
+            .add(b'#')
+            .add(b'%')
+            .add(b'\\');
+        let path = percent_encoding::utf8_percent_encode(&other, RESERVED);
+        Response::new(307, Body::Empty).with("location", format!("{path}{query}"))
     }
 
     /// A response to a `HEAD` request has the headers of the `GET` one and no body.

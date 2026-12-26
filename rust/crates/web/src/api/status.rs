@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::time::Duration;
 
 use jiff::Timestamp;
 use kisetsu_clients::traffic;
@@ -99,7 +98,6 @@ fn live(call: &Call<'_, '_>) -> Value {
             "total": progress.total,
             "done": progress.done,
         })),
-        "rev": runtime.engine.bus().rev(),
     })
 }
 
@@ -258,7 +256,6 @@ fn message(change: &Change) -> Vec<u8> {
 struct Events {
     subscription: Subscription,
     first: VecDeque<Vec<u8>>,
-    keepalive: Duration,
 }
 
 impl Iterator for Events {
@@ -268,7 +265,7 @@ impl Iterator for Events {
         if let Some(first) = self.first.pop_front() {
             return Some(first);
         }
-        match self.subscription.recv_timeout(self.keepalive) {
+        match self.subscription.recv_timeout(crate::http::KEEPALIVE) {
             Ok(change) => Some(message(&change)),
             Err(RecvError::Timeout) => Some(b": keepalive\n\n".to_vec()),
             Err(RecvError::Ended) => None,
@@ -289,7 +286,6 @@ pub(super) fn stream(call: &mut Call<'_, '_>) -> ApiResult {
     let events = Events {
         subscription,
         first: VecDeque::from([b"retry: 3000\n\n".to_vec(), everything.into_bytes()]),
-        keepalive: call.app.keepalive(),
     };
     Ok(Response::new(200, Body::Events(Box::new(events)))
         .with("content-type", "text/event-stream; charset=utf-8")
