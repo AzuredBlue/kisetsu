@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-clients"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "image",
  "jiff",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-db"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "jiff",
  "kisetsu-domain",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-domain"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "jiff",
  "nafuda",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-engine"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "fs4",
  "jiff",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-services"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "jiff",
  "kisetsu-clients",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "kisetsu-web"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "flate2",
  "gethostname",
