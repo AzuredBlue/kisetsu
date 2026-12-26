@@ -124,35 +124,33 @@ pub fn retire(ctx: &Context<'_>, tag: Option<&str>) -> Result<()> {
     store_retired(ctx, &tags)
 }
 
-/// Deletes the retired tags no torrent carries any more; returns how many.
+/// Deletes the retired tags no torrent carries any more.
 ///
 /// A tag a followed show owns again (it was added back) is no longer retired and stays.
-pub fn sweep_retired(ctx: &mut Context<'_>) -> Result<usize> {
+pub fn sweep_retired(ctx: &mut Context<'_>) -> Result<()> {
     let pending = retired(ctx)?;
     if pending.is_empty() || ctx.qbit.is_none() {
-        return Ok(0);
+        return Ok(());
     }
     let live: HashSet<String> = owners(ctx)?.into_keys().collect();
-    let mut deleted = 0;
-    match delete_unused(ctx.qbit()?, &pending, &live, &mut deleted) {
+    match delete_unused(ctx.qbit()?, &pending, &live) {
         Ok(keep) => {
             store_retired(ctx, &keep)?;
-            Ok(deleted)
+            Ok(())
         }
         Err(error) => {
             debug!("Could not clear retired series tags: {error}");
-            Ok(deleted)
+            Ok(())
         }
     }
 }
 
 /// Deletes the pending tags that are neither live nor carried by a torrent; returns the carried
-/// ones, which stay retired. `deleted` counts what went even when a later call fails.
+/// ones, which stay retired.
 fn delete_unused(
     qbit: &mut dyn Qbit,
     pending: &[String],
     live: &HashSet<String>,
-    deleted: &mut usize,
 ) -> QbitResult<Vec<String>> {
     qbit.sync(false)?;
     let carried: HashSet<String> = qbit
@@ -170,7 +168,6 @@ fn delete_unused(
             continue;
         }
         qbit.delete_tags(std::slice::from_ref(tag))?;
-        *deleted += 1;
     }
     Ok(keep)
 }
@@ -178,21 +175,20 @@ fn delete_unused(
 /// Gives every torrent Kisetsu tracks its show's tag, and moves the tag when the show's name
 /// changed.
 ///
-/// Returns how many torrents were tagged or retagged. A qBittorrent failure stops the pass;
+/// A qBittorrent failure stops the pass;
 /// what was not stored on a show is tried again next time.
-pub fn sync_tags(ctx: &mut Context<'_>) -> Result<usize> {
+pub fn sync_tags(ctx: &mut Context<'_>) -> Result<()> {
     if ctx.qbit.is_none() {
-        return Ok(0);
+        return Ok(());
     }
-    let mut changed = 0;
-    match retag(ctx, &mut changed) {
+    match retag(ctx) {
         Err(Error::Qbit(error)) => debug!("Could not tag torrents by show: {error}"),
         other => other?,
     }
-    Ok(changed)
+    Ok(())
 }
 
-fn retag(ctx: &mut Context<'_>, changed: &mut usize) -> Result<()> {
+fn retag(ctx: &mut Context<'_>) -> Result<()> {
     if !ctx.qbit()?.synced() {
         ctx.qbit()?.sync(false)?;
     }
@@ -237,7 +233,6 @@ fn retag(ctx: &mut Context<'_>, changed: &mut usize) -> Result<()> {
             .collect();
         if !missing.is_empty() {
             ctx.qbit()?.add_tags(&missing, std::slice::from_ref(tag))?;
-            *changed += missing.len();
         }
         if show.qbit_tag.as_ref() != Some(tag) {
             show.qbit_tag = Some(tag.clone());

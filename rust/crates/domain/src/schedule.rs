@@ -51,7 +51,6 @@ pub struct EpisodeFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShowFacts {
     pub id: i64,
-    pub name: String,
     pub paused: bool,
     pub completed: bool,
     /// Nothing downloaded yet and no feed proven: AniList's air time is still unverified.
@@ -484,7 +483,6 @@ mod tests {
         };
         let mut show = ShowFacts {
             id: 1,
-            name: String::new(),
             paused: false,
             completed: false,
             in_premiere: false,

@@ -233,7 +233,6 @@ pub fn show_torrent_preview(ctx: &mut Context<'_>, show: &Show) -> Result<Vec<Pr
                 {
                     continue;
                 }
-                listed.insert(torrent.hash.clone());
                 entries.push(PreviewEntry::of(torrent, false));
             }
         }

@@ -43,7 +43,6 @@ pub struct SyncInput {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncApplied {
     pub added_ids: Vec<i64>,
-    pub logs: Vec<String>,
 }
 
 /// Which shows' air times are due, and how much of each schedule to fetch.
@@ -60,20 +59,11 @@ pub struct SchedulePlan {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CycleResult {
     pub started: usize,
-    pub missed: usize,
     pub adopted: usize,
     pub errors: Vec<String>,
     pub failed: Vec<String>,
     /// Seconds until the earliest pending candidate feed may be assigned.
     pub next_candidate_in: Option<f64>,
-}
-
-/// What housekeeping removed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Removed {
-    pub items: usize,
-    pub tags: usize,
-    pub events: usize,
 }
 
 /// A show whose colours are not computed for its current banner.
@@ -122,7 +112,6 @@ pub fn apply_sync(ctx: &mut Context<'_>, seasonal: &[ListEntry]) -> Result<SyncA
     ctx.emit(&["shows", "status"]);
     Ok(SyncApplied {
         added_ids: applied.added.iter().filter_map(|show| show.id).collect(),
-        logs,
     })
 }
 
@@ -175,13 +164,12 @@ pub fn uncovered(ctx: &Context<'_>, anilist_ids: &[i64], covering: &Schedules) -
     Ok(result)
 }
 
-/// Writes fetched air times onto the shows they are for; returns the shows updated and the names
-/// with no schedule.
+/// Writes fetched air times onto the shows they are for.
 pub fn apply_schedule_results(
     ctx: &mut Context<'_>,
     anilist_ids: &[i64],
     schedules: &Schedules,
-) -> Result<(usize, Vec<String>)> {
+) -> Result<()> {
     let mut rows = if anilist_ids.is_empty() {
         Vec::new()
     } else {
@@ -197,9 +185,7 @@ pub fn apply_schedule_results(
         )?
     };
     rows.retain(|show| schedules.contains_key(&show.anilist_id));
-    let (count, lines) = shows::apply_schedules(ctx, &mut rows, schedules)?;
-    say(&lines);
-    Ok((count, lines))
+    shows::apply_schedules(ctx, &mut rows, schedules)
 }
 
 pub fn rollover(ctx: &mut Context<'_>) -> Result<Vec<String>> {
@@ -219,7 +205,6 @@ pub fn grab_cycle(ctx: &mut Context<'_>) -> Result<CycleResult> {
         .map(|due| ctx.now.duration_until(due).as_secs_f64().max(1.0));
     Ok(CycleResult {
         started: outcome.started,
-        missed: outcome.missed,
         adopted: adopted.imported,
         errors: outcome.errors,
         failed: outcome.failed,
@@ -253,25 +238,19 @@ pub fn release_hold(ctx: &mut Context<'_>, show_ids: &[i64]) {
     }
 }
 
-pub fn housekeeping(ctx: &mut Context<'_>) -> Result<Removed> {
-    let items = ingest::prune(ctx)?;
-    let tags = if ctx.qbit.is_some() {
-        downloads::sweep_tags(ctx)?
-    } else {
-        0
-    };
+pub fn housekeeping(ctx: &mut Context<'_>) -> Result<()> {
+    ingest::prune(ctx)?;
+    if ctx.qbit.is_some() {
+        downloads::sweep_tags(ctx)?;
+    }
     tags::sync_tags(ctx)?;
     tags::sweep_retired(ctx)?;
     let cutoff = ctx.now.saturating_sub(EVENTS_KEEP).unwrap_or(ctx.now);
-    let events = ctx.conn.execute(
+    ctx.conn.execute(
         "DELETE FROM events WHERE at < ?",
         [format_timestamp(cutoff)],
     )?;
-    Ok(Removed {
-        items,
-        tags,
-        events,
-    })
+    Ok(())
 }
 
 /// Shows whose colours are not computed for their current banner.

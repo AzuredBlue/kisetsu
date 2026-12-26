@@ -37,7 +37,6 @@ pub fn facts_for(ctx: &Context<'_>, shows: &[Show]) -> Result<Vec<ShowFacts>> {
             });
         }
     }
-    let language = &ctx.settings.title_language;
     Ok(shows
         .iter()
         .map(|show| {
@@ -52,7 +51,6 @@ pub fn facts_for(ctx: &Context<'_>, shows: &[Show]) -> Result<Vec<ShowFacts>> {
             let locked = show.feed_state == FeedState::Locked;
             ShowFacts {
                 id: show.id.unwrap_or_default(),
-                name: show.title(language),
                 paused: show.paused,
                 completed: show.completed,
                 in_premiere: !has_completed && !locked,

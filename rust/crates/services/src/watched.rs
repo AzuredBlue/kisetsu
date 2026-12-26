@@ -132,7 +132,6 @@ pub fn note_progress(ctx: &mut Context<'_>, show: &mut Show, progress: i64) -> R
     let Some(applied) = show.watched.and(show.watched_applied) else {
         show.watched = Some(progress);
         show.watched_applied = Some(progress);
-        show.update(ctx.conn)?;
         // Turned on before the progress was known: what was watched is not downloaded, and what
         // is in qBittorrent stays.
         skip_watched(ctx, show, 0)?;
@@ -141,9 +140,7 @@ pub fn note_progress(ctx: &mut Context<'_>, show: &mut Show, progress: i64) -> R
     show.watched = Some(progress);
     if progress < applied || !ctx.settings.delete_watched {
         show.watched_applied = Some(progress);
-        show.update(ctx.conn)?;
     } else {
-        show.update(ctx.conn)?;
         // Before a grab could start them; their torrents wait for `apply`.
         skip_watched(ctx, show, applied)?;
     }

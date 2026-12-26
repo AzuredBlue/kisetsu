@@ -100,7 +100,7 @@ pub fn ensure_episodes(ctx: &Context<'_>, show: &Show) -> Result<Vec<Episode>> {
     if let Some(total) = show.total_episodes.filter(|total| *total != 0) {
         rows = without_surplus(ctx, rows, total)?;
     }
-    let mut known: BTreeSet<i64> = rows.iter().map(|row| row.number).collect();
+    let known: BTreeSet<i64> = rows.iter().map(|row| row.number).collect();
     let target = match show.total_episodes.filter(|total| *total != 0) {
         Some(total) => total,
         None => show
@@ -129,7 +129,6 @@ pub fn ensure_episodes(ctx: &Context<'_>, show: &Show) -> Result<Vec<Episode>> {
             row.status = EpisodeStatus::Skipped;
         }
         row.id = Some(row.insert(ctx.conn)?);
-        known.insert(number);
         rows.push(row);
     }
     Ok(rows)
@@ -232,7 +231,7 @@ fn set_if<T: PartialEq>(field: &mut T, value: T) -> bool {
 }
 
 /// `Some(text)` unless `text` is empty.
-fn present(text: &str) -> Option<String> {
+pub(crate) fn present(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
@@ -643,18 +642,15 @@ fn apply_air_time(ctx: &Context<'_>, episode: &mut Episode, air_at: Timestamp) -
     Ok(changed)
 }
 
-/// Writes fetched air dates onto the shows' episodes; returns the shows updated and the names
-/// with no schedule.
+/// Writes fetched air dates onto the shows' episodes.
 pub fn apply_schedules(
     ctx: &mut Context<'_>,
     due: &mut [Show],
     schedules: &Schedules,
-) -> Result<(usize, Vec<String>)> {
-    let mut missing = Vec::new();
+) -> Result<()> {
     let mut updated = 0;
     for show in due {
         let Some(entries) = schedules.get(&show.anilist_id) else {
-            missing.push(show.title(&ctx.settings.title_language));
             continue;
         };
         let mut by_number: HashMap<i64, Episode> = ensure_episodes(ctx, show)?
@@ -674,7 +670,7 @@ pub fn apply_schedules(
     if updated > 0 {
         ctx.emit(&["shows"]);
     }
-    Ok((updated, missing))
+    Ok(())
 }
 
 /// Whether the last episode has aired and nothing is left to download, whatever AniList's next
