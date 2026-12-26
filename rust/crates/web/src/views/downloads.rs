@@ -11,7 +11,7 @@ use kisetsu_services::context::Context;
 use kisetsu_services::downloads::is_stalled;
 use serde_json::{Value, json};
 
-use super::{bound, iso, unseen};
+use super::{bound, unseen};
 
 /// How long a finished download stays listed, so a page that asks every few seconds sees it end.
 const DONE_KEEP: SignedDuration = SignedDuration::from_secs(60);
@@ -129,7 +129,6 @@ pub fn downloads(ctx: &mut Context<'_>) -> Result<(Value, bool)> {
                 "title": first.title,
                 "message": first.last_error,
                 "replacing": first.supersedes_id.is_some(),
-                "at": iso(Some(first.created_at)),
                 "progress": if state == "done" { Some(1.0) } else { torrent.map(|torrent| torrent.progress) },
                 "size": torrent.map(|torrent| torrent.size),
                 "speed": torrent.map(|torrent| torrent.speed),

@@ -3,10 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use jiff::{SignedDuration, Timestamp};
-use kisetsu_db::StoredEnum;
-use kisetsu_db::rusqlite::{Row, params_from_iter};
 use kisetsu_db::schema::{
-    ACTIVE_DOWNLOAD_STATES, Download, EndReason, Episode, EpisodeOffset, Feed, FeedState, Show,
+    ACTIVE_DOWNLOAD_STATES, Download, EndReason, Episode, EpisodeOffset, Feed, Show,
 };
 use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::patterns::compress_home_path;
@@ -35,16 +33,6 @@ fn status_label(status: ShowStatus) -> &'static str {
     }
 }
 
-/// The one vocabulary for how a show's feed was chosen; the UI uses these words everywhere.
-fn feed_state_label(state: FeedState) -> &'static str {
-    match state {
-        FeedState::None => "Auto-discover",
-        FeedState::Candidate | FeedState::Assigned => "Trying",
-        FeedState::Pinned => "Picked by you",
-        FeedState::Locked => "Locked",
-    }
-}
-
 /// The colours the banner was read for, or nothing when they are unreadable.
 fn hues(show: &Show) -> Value {
     let Some(text) = show.accent_hues.as_deref().filter(|text| !text.is_empty()) else {
@@ -57,81 +45,33 @@ fn hues(show: &Show) -> Value {
     parsed.map_or(Value::Null, |hues| json!(hues))
 }
 
-/// The values of one query per show: the rows of `sql` (which holds `{filter}` where a single
-/// show's rows may be asked for) as `(show id, value)`.
-fn per_show<T>(
-    ctx: &Context<'_>,
-    sql: &str,
-    show_id: Option<i64>,
-    mut params: Vec<kisetsu_db::rusqlite::types::Value>,
-    read: impl Fn(&Row<'_>) -> kisetsu_db::rusqlite::Result<(i64, T)>,
-) -> Result<HashMap<i64, T>> {
-    let filter = match show_id {
-        Some(id) => {
-            params.push(id.into());
-            " AND episodes.show_id = ?"
-        }
-        None => "",
-    };
-    let sql = sql.replace("{filter}", filter);
-    let mut statement = ctx.conn.prepare_cached(&sql)?;
-    let rows = statement.query_map(params_from_iter(params), |row| read(row))?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
-}
-
-fn active_states() -> String {
-    ACTIVE_DOWNLOAD_STATES
-        .iter()
-        .map(|state| format!("'{}'", state.name()))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// How many downloads of each show replace another release and are under way.
-fn replacing(ctx: &Context<'_>, show_id: Option<i64>) -> Result<HashMap<i64, i64>> {
-    let sql = format!(
-        "SELECT episodes.show_id, COUNT(downloads.id) FROM downloads \
-         JOIN episodes ON episodes.id = downloads.episode_id \
-         WHERE downloads.supersedes_id IS NOT NULL AND downloads.state IN ({}){{filter}} \
-         GROUP BY episodes.show_id",
-        active_states()
-    );
-    per_show(ctx, &sql, show_id, Vec::new(), |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    })
-}
-
 /// The shows whose every aired episode was skipped because the user watched it, with the newest
 /// one's air time. Nothing is looked for in such a show until its next episode airs.
-pub(super) fn caught_up(
-    ctx: &Context<'_>,
-    show_id: Option<i64>,
-) -> Result<HashMap<i64, Timestamp>> {
+pub(super) fn caught_up(ctx: &Context<'_>) -> Result<HashMap<i64, Timestamp>> {
     if !ctx.settings.delete_watched {
         return Ok(HashMap::new());
     }
-    let rows: HashMap<i64, (i64, i64, Option<Timestamp>)> = per_show(
-        ctx,
+    let mut statement = ctx.conn.prepare_cached(
         "SELECT episodes.show_id, COUNT(episodes.id), \
          SUM(CASE WHEN episodes.status = 'SKIPPED' AND episodes.number <= shows.watched THEN 1 ELSE 0 END), \
          MAX(episodes.air_at) FROM episodes JOIN shows ON shows.id = episodes.show_id \
-         WHERE shows.watched IS NOT NULL AND episodes.air_at IS NOT NULL AND episodes.air_at <= ?{filter} \
+         WHERE shows.watched IS NOT NULL AND episodes.air_at IS NOT NULL AND episodes.air_at <= ? \
          GROUP BY episodes.show_id",
-        show_id,
-        vec![bound(ctx.now)],
-        |row| {
+    )?;
+    let rows = statement
+        .query_map([bound(ctx.now)], |row| {
             let newest: Option<String> = row.get(3)?;
             let newest = newest.and_then(|text| kisetsu_db::storage::parse_timestamp(&text));
             Ok((
                 row.get(0)?,
                 (
-                    row.get(1)?,
+                    row.get::<_, i64>(1)?,
                     row.get::<_, Option<i64>>(2)?.unwrap_or(0),
                     newest,
                 ),
             ))
-        },
-    )?;
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows
         .into_iter()
         .filter_map(|(id, (aired, skipped, newest))| {
@@ -213,7 +153,6 @@ struct Standing<'a> {
     status: ShowStatus,
     facts: &'a ShowFacts,
     feed: Option<&'a Feed>,
-    replacing: i64,
     released: bool,
     release_delay: Option<SignedDuration>,
 }
@@ -222,7 +161,6 @@ fn card(ctx: &Context<'_>, show: &Show, standing: Standing<'_>) -> Value {
     let language = &ctx.settings.title_language;
     // The status rules already loaded these episodes in number order.
     let mut counts = HashMap::<EpisodeStatus, i64>::new();
-    let mut aired = 0_i64;
     let mut last_done = None;
     let mut watched_skipped = 0;
     let mut airings = Vec::new();
@@ -236,16 +174,13 @@ fn card(ctx: &Context<'_>, show: &Show, standing: Standing<'_>) -> Value {
             && episode.status == EpisodeStatus::Skipped
             && show.watched.is_some_and(|number| episode.number <= number);
         watched_skipped += i64::from(skipped);
-        if let Some(at) = episode.air_at {
-            aired += i64::from(at <= ctx.now);
-            if at >= since {
-                airings.push(json!({
-                    "episode": episode.number,
-                    "at": iso(Some(at)),
-                    "status": value_of(episode.status),
-                    "done": skipped || episode.status == EpisodeStatus::Completed,
-                }));
-            }
+        if let Some(at) = episode.air_at.filter(|at| *at >= since) {
+            airings.push(json!({
+                "episode": episode.number,
+                "at": iso(Some(at)),
+                "status": value_of(episode.status),
+                "done": skipped || episode.status == EpisodeStatus::Completed,
+            }));
         }
     }
     let count = |status| counts.get(&status).copied().unwrap_or(0);
@@ -262,7 +197,6 @@ fn card(ctx: &Context<'_>, show: &Show, standing: Standing<'_>) -> Value {
             "id": feed.id,
             "name": feed.name,
             "state": value_of(show.feed_state),
-            "state_label": feed_state_label(show.feed_state),
             "failing": feed.failing_since.is_some(),
         })
     });
@@ -277,27 +211,19 @@ fn card(ctx: &Context<'_>, show: &Show, standing: Standing<'_>) -> Value {
         "banner": show.banner_image,
         "accent_hues": hues(show),
         "season": season_text(show),
-        "anilist_status": show.anilist_status,
         "status": status_value(standing.status),
         "status_label": status_label(standing.status),
-        "released": standing.released,
         "section": section(show, standing.released),
         "last_done": last_done,
         "paused": show.paused,
-        "paused_by": show.paused_by.map(value_of),
-        "completed": show.completed,
         "feed": feed,
-        "progress": {"done": done, "aired": aired.max(done), "total": show.total_episodes},
+        "progress": {"done": done, "total": show.total_episodes},
         // The AniList progress, while watched episodes are deleted; the episodes up to it are
         // not downloaded.
         "watched": if ctx.settings.delete_watched { json!(show.watched) } else { Value::Null },
         "counts": {
-            "completed": completed,
-            "downloading": count(EpisodeStatus::Downloading),
-            "wanted": count(EpisodeStatus::Wanted),
             "missed": count(EpisodeStatus::Missed),
             "failed": count(EpisodeStatus::Failed),
-            "replacing": standing.replacing,
         },
         "next_airing": show.next_airing_at.map_or(Value::Null, |at| json!({
             "episode": show.next_airing_episode,
@@ -312,7 +238,6 @@ fn card(ctx: &Context<'_>, show: &Show, standing: Standing<'_>) -> Value {
         "seed_ratio": show.seed_ratio,
         "custom_aliases": show.custom_aliases(),
         "learned_name": show.learned_name,
-        "schedule_synced_at": iso(show.schedule_synced_at),
     });
     body["airings"] = Value::Array(airings);
     body
@@ -322,7 +247,8 @@ fn card(ctx: &Context<'_>, show: &Show, standing: Standing<'_>) -> Value {
 pub(super) const SHOW_BATCH: usize = 64;
 
 /// Every show's card, for the Shows page.
-pub fn shows(ctx: &mut Context<'_>) -> Result<Value> {
+#[cfg(test)]
+fn shows(ctx: &mut Context<'_>) -> Result<Value> {
     let mut cards = Vec::new();
     each_card(ctx, |card| {
         cards.push(card);
@@ -352,7 +278,6 @@ fn each_card(ctx: &Context<'_>, mut emit: impl FnMut(Value) -> Result<()>) -> Re
         .into_iter()
         .filter_map(|feed| feed.id.map(|id| (id, feed)))
         .collect();
-    let replacing = replacing(ctx, None)?;
     let delays = release_delays(ctx, None)?;
     for batch in all.chunks(SHOW_BATCH) {
         for (show, facts) in batch.iter().zip(facts_for(ctx, batch)?) {
@@ -364,7 +289,6 @@ fn each_card(ctx: &Context<'_>, mut emit: impl FnMut(Value) -> Result<()>) -> Re
                     status: standing(ctx, show, &facts),
                     facts: &facts,
                     feed: show.feed_id.and_then(|feed_id| feeds.get(&feed_id)),
-                    replacing: replacing.get(&id).copied().unwrap_or(0),
                     released: !is_unreleased(&facts, ctx.now),
                     release_delay: delays.get(&id).copied(),
                 },
@@ -372,15 +296,6 @@ fn each_card(ctx: &Context<'_>, mut emit: impl FnMut(Value) -> Result<()>) -> Re
         }
     }
     Ok(())
-}
-
-/// One show's card.
-pub fn card_for(ctx: &mut Context<'_>, show: &Show) -> Result<Value> {
-    let facts = facts_for(ctx, std::slice::from_ref(show))?;
-    let Some(facts) = facts.first() else {
-        return Ok(Value::Null);
-    };
-    card_with_facts(ctx, show, facts)
 }
 
 fn card_with_facts(ctx: &mut Context<'_>, show: &Show, facts: &ShowFacts) -> Result<Value> {
@@ -394,7 +309,6 @@ fn card_with_facts(ctx: &mut Context<'_>, show: &Show, facts: &ShowFacts) -> Res
         status: standing(ctx, show, facts),
         facts,
         feed: feed.as_ref(),
-        replacing: replacing(ctx, Some(id))?.get(&id).copied().unwrap_or(0),
         released: !is_unreleased(facts, ctx.now),
         release_delay: delays.get(&id).copied(),
     };
@@ -449,19 +363,13 @@ fn episode_row(
         "number": episode.number,
         "status": value_of(episode.status),
         "air_at": iso(episode.air_at),
-        "schedule_state": value_of(episode.schedule_state),
-        "attempts": episode.attempts,
         "retry_after": iso(episode.retry_after),
         "last_error": episode.last_error,
         "release": release.map(|release| json!({
             "title": release.title,
             "version": release.version,
-            "group": release.release_group,
             "feed": release.feed_id.and_then(|id| feed_names.get(&id)),
-            "source_episode": release.source_episode,
-            "adopted": release.adopted,
             "tracked": release.info_hash.is_some(),
-            "state": value_of(release.state),
             "completed_at": iso(release.completed_at),
             // Watched on AniList: "pending" while its torrent waits to be deleted, "deleted"
             // once it is.
@@ -471,11 +379,7 @@ fn episode_row(
                 _ => Value::Null,
             },
         })),
-        "replacing": active.filter(|active| active.supersedes_id.is_some()).map(|active| json!({
-            "title": active.title,
-            "version": active.version,
-            "state": value_of(active.state),
-        })),
+        "replacing": active.is_some_and(|dl| dl.supersedes_id.is_some()),
     }))
 }
 
@@ -544,7 +448,6 @@ pub fn show_view(ctx: &mut Context<'_>, show: &Show) -> Result<Value> {
                 "feed": feed_names.get(&offset.feed_id),
                 "offset": offset.offset,
                 "source": value_of(offset.source),
-                "evidence": offset.evidence_count,
             })
         })
         .collect();

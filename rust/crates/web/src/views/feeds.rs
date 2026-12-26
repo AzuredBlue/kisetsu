@@ -56,7 +56,6 @@ pub fn feeds(ctx: &Context<'_>) -> Result<Value> {
                 "id": feed.id,
                 "name": feed.name,
                 "url": feed.url,
-                "qbit_path": feed.qbit_path,
                 "shows": usage.get(&id).copied().unwrap_or(0),
                 "locked": locked.get(&id).copied().unwrap_or(0),
                 "trusted_items":trusted.get(&id).copied().unwrap_or(0),
@@ -190,7 +189,6 @@ pub fn feed_items(
         .map(|row| {
             json!({
                 "id": row.id,
-                "feed_id": row.feed_id,
                 "feed": names.get(&row.feed_id),
                 "title": row.title,
                 "published_at": iso(row.published_at),

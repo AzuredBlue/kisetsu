@@ -205,10 +205,7 @@ fn probe_qbit(
     let mut client = QbitClient::new(host, username, password);
     let outcome = (|| {
         let versions = client.versions()?;
-        let mut found = BTreeMap::from([
-            ("app_version".to_owned(), versions.app_version),
-            ("api_version".to_owned(), versions.api_version),
-        ]);
+        let mut found = BTreeMap::from([("app_version".to_owned(), versions.app_version)]);
         // The folder only fills in a suggestion, so a connection that answers is not failed over it.
         if let Ok(folder) = client.default_save_path() {
             found.insert("default_save_path".to_owned(), folder);

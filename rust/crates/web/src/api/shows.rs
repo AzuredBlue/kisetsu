@@ -81,8 +81,6 @@ fn match_json(found: &Match) -> Value {
     json!({
         "title": found.title,
         "display_title": found.display_title,
-        "feed_id": found.feed_id,
-        "feed_name": found.feed_name,
         "episode": found.episode,
         "version": found.version,
         "episode_status": views::value_of(found.episode_status),

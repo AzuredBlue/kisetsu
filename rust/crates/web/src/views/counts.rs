@@ -1,12 +1,11 @@
 //! The totals the header and the nav badges need.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::SignedDuration;
 use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{DownloadState, FeedState, Show};
 use kisetsu_db::storage::Column;
-use kisetsu_domain::enums::EpisodeStatus;
 use kisetsu_domain::status::fixed_status;
 use kisetsu_services::Result;
 use kisetsu_services::context::Context;
@@ -14,7 +13,7 @@ use kisetsu_services::facts::facts_for;
 use serde_json::{Value, json};
 
 use super::shows::{SHOW_BATCH, standing};
-use super::{all_paused, bound, status_value, value_of};
+use super::{all_paused, bound, status_value};
 
 /// An add that qBittorrent still hasn't shown after this long means qBittorrent is not picking
 /// up new torrents.
@@ -86,32 +85,11 @@ pub fn counts(ctx: &mut Context<'_>) -> Result<Value> {
         }
     }
     // The status index covers this query, including episodes of the shows skipped above.
-    let mut episodes = HashMap::<EpisodeStatus, i64>::new();
-    let mut statement = ctx
-        .conn
-        .prepare_cached("SELECT status, COUNT(*) FROM episodes GROUP BY status")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        if let Some(status) = EpisodeStatus::from_name(&row.get::<_, String>(0)?) {
-            episodes.insert(status, row.get(1)?);
-        }
-    }
-    let episodes: BTreeMap<String, i64> = [
-        EpisodeStatus::Wanted,
-        EpisodeStatus::Downloading,
-        EpisodeStatus::Completed,
-        EpisodeStatus::Failed,
-        EpisodeStatus::Missed,
-        EpisodeStatus::Skipped,
-    ]
-    .into_iter()
-    .map(|status| {
-        (
-            value_of(status),
-            episodes.get(&status).copied().unwrap_or(0),
-        )
-    })
-    .collect();
+    let failed: i64 = ctx.conn.query_row(
+        "SELECT COUNT(*) FROM episodes WHERE status = 'FAILED'",
+        [],
+        |row| row.get(0),
+    )?;
     let mut feeds = ctx
         .conn
         .prepare_cached("SELECT name, failing_since IS NOT NULL FROM feeds ORDER BY id")?;
@@ -128,7 +106,7 @@ pub fn counts(ctx: &mut Context<'_>) -> Result<Value> {
         "shows": show_count,
         "feeds": feed_count,
         "by_status": by_status,
-        "episodes": episodes,
+        "episodes": {"failed": failed},
         "failing_feeds": failing,
         "all_paused": all_paused(ctx)?,
         "stuck_adds": stuck_adds(ctx)?,

@@ -281,7 +281,7 @@ fn unfound(
     {
         return Ok(Vec::new());
     }
-    let flagged: BTreeSet<i64> = caught_up(ctx, None)?
+    let flagged: BTreeSet<i64> = caught_up(ctx)?
         .into_iter()
         .filter(|(id, newest)| {
             shows.contains_key(id)
