@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 
 use percent_encoding::percent_decode_str;
 use socket2::SockRef;
-use tiny_http::{Header, Method, Response as WireResponse, StatusCode};
+use tiny_http::{Header, Response as WireResponse, StatusCode};
 use tracing::{debug, warn};
 
 use crate::app::App;
@@ -51,26 +51,23 @@ impl Server {
             .map_err(|error| listen_error(error.to_string()))?;
         let listener = tiny_http::Server::from_listener(socket, None)
             .map_err(|error| listen_error(error.to_string()))?;
-        let listener = Arc::new(listener);
-        let stopping = Arc::new(AtomicBool::new(false));
-        let mut workers = Vec::with_capacity(WORKERS);
+        // Drop stops and joins any workers already running if a later spawn fails.
+        let mut server = Self {
+            listener: Arc::new(listener),
+            stopping: Arc::new(AtomicBool::new(false)),
+            workers: Vec::with_capacity(WORKERS),
+        };
         for number in 0..WORKERS {
-            let (app, listener, stopping) = (
-                Arc::clone(&app),
-                Arc::clone(&listener),
-                Arc::clone(&stopping),
-            );
-            workers.push(
+            let app = Arc::clone(&app);
+            let listener = Arc::clone(&server.listener);
+            let stopping = Arc::clone(&server.stopping);
+            server.workers.push(
                 thread::Builder::new()
                     .name(format!("kisetsu-web-{number}"))
                     .spawn(move || work(&app, &listener, &stopping))?,
             );
         }
-        Ok(Self {
-            listener,
-            stopping,
-            workers,
-        })
+        Ok(server)
     }
 
     /// Stops taking requests and waits for the ones being answered. Open streams end when the
@@ -130,7 +127,6 @@ fn answer(app: &Arc<App>, mut request: tiny_http::Request) {
             path: percent_decode_str(raw_path)
                 .decode_utf8_lossy()
                 .into_owned(),
-            raw_path: raw_path.to_owned(),
             raw_query: raw_query.to_owned(),
             headers,
             body: request.as_reader(),
@@ -175,15 +171,6 @@ fn send(request: tiny_http::Request, response: Response) -> io::Result<()> {
             request.respond(WireResponse::new(status, headers, reader, length, None))
         }
         Body::Events(events) => {
-            if *request.method() == Method::Head {
-                return request.respond(WireResponse::new(
-                    status,
-                    headers,
-                    io::empty(),
-                    Some(0),
-                    None,
-                ));
-            }
             // A stream stays open as long as the page does: it gets a thread of its own.
             thread::Builder::new()
                 .name("kisetsu-web-stream".into())

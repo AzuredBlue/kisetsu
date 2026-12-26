@@ -115,12 +115,11 @@ impl Assets {
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
         Some(Found {
-            bytes: Cow::Owned(bytes),
             etag: format!(
-                "\"{:x}-{:x}\"",
-                meta.len(),
-                modified.map_or(0, |elapsed| elapsed.as_nanos())
+                "\"{}\"",
+                &Sha1::from(bytes.as_slice()).digest().to_string()[..10]
             ),
+            bytes: Cow::Owned(bytes),
             modified: Some(
                 modified.map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0)),
             ),
@@ -196,6 +195,10 @@ impl Assets {
         else {
             return not_found();
         };
+        let versioned = request
+            .raw_query
+            .split('&')
+            .any(|pair| pair.strip_prefix("v=") == Some(etag.trim_matches('"')));
         // A range is always one of the plain file.
         let packed = !gzip.is_empty()
             && request.header("range").is_none()
@@ -204,7 +207,6 @@ impl Assets {
             bytes = Cow::Borrowed(gzip);
             etag.insert_str(1, "gz-");
         }
-        let versioned = request.raw_query.contains("v=");
         let cache = if versioned { CACHE_FOREVER } else { "no-cache" };
         let tagged = |response: Response| {
             let response = response
@@ -455,7 +457,6 @@ mod tests {
     fn get(path: &str, headers: &[(&str, &str)]) -> Response {
         let request = Request {
             method: "GET".to_owned(),
-            raw_path: String::new(),
             path: String::new(),
             raw_query: String::new(),
             headers: headers
@@ -471,6 +472,30 @@ mod tests {
         match response.body {
             Body::Bytes(bytes) => bytes,
             _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_matching_version_makes_an_asset_immutable() {
+        let assets = Assets::embedded();
+        let digest = assets.digest("app.js");
+        let cache = |query: &str| {
+            let request = Request {
+                method: "GET".to_owned(),
+                path: String::new(),
+                raw_query: query.to_owned(),
+                headers: vec![("accept-encoding".into(), "gzip".into())],
+                body: &mut std::io::empty(),
+            };
+            assets
+                .file("app.js", &request)
+                .header("cache-control")
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(cache(&format!("x=1&v={digest}")), CACHE_FOREVER);
+        for query in ["rev=abc", "v=", "v=stale"] {
+            assert_eq!(cache(query), "no-cache");
         }
     }
 

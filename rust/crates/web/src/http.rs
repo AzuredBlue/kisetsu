@@ -8,8 +8,6 @@ use serde_json::Value;
 /// A request, as far as the app cares: the transport fills it in.
 pub struct Request<'a> {
     pub method: String,
-    /// The path as sent, still percent-encoded.
-    pub raw_path: String,
     /// The path with its escapes decoded.
     pub path: String,
     pub raw_query: String,
