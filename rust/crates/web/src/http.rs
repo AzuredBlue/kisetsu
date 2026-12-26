@@ -3,7 +3,6 @@
 use std::io::Read;
 use std::time::Duration;
 
-use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
 /// A request, as far as the app cares: the transport fills it in.
@@ -31,22 +30,8 @@ impl Request<'_> {
 
     /// The query as decoded name and value pairs, in the order sent.
     pub fn query(&self) -> Vec<(String, String)> {
-        self.raw_query
-            .split('&')
-            .filter(|pair| !pair.is_empty())
-            .map(|pair| {
-                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-                (decode_form(name), decode_form(value))
-            })
-            .collect()
+        kisetsu_clients::parse_qsl(&self.raw_query)
     }
-}
-
-/// A form-encoded text: `+` is a space and escapes are decoded.
-fn decode_form(text: &str) -> String {
-    percent_decode_str(&text.replace('+', " "))
-        .decode_utf8_lossy()
-        .into_owned()
 }
 
 /// What a response carries.

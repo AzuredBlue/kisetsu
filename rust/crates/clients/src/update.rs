@@ -134,7 +134,6 @@ fn numbers(version: &str) -> Option<Vec<u64>> {
         .split('.')
         .map(|part| part.parse().ok())
         .collect::<Option<Vec<u64>>>()
-        .filter(|parts| !parts.is_empty())
 }
 
 /// Whether `candidate` is a later version than `current`; one that is not plain numbers is never

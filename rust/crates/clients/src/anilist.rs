@@ -156,7 +156,6 @@ struct Listing {
 
 #[derive(Debug, Default)]
 struct State {
-    last_sync_at: Option<Timestamp>,
     listing: Listing,
     /// Only in-flight filters from the most recent deferred request, at most eight.
     pending: Vec<PendingPages>,
@@ -288,17 +287,12 @@ impl AniListClient {
         locked(&self.state).listing.fetched_at
     }
 
-    pub fn last_sync_at(&self) -> Option<Timestamp> {
-        locked(&self.state).last_sync_at
-    }
-
     /// When AniList may be asked again, and in how many seconds; `None` when it is not blocked.
     pub fn rate_limit_status(&self) -> RateLimitStatus {
         let governor = locked(&self.governor);
         let now = self.clock.now();
         RateLimitStatus {
             blocked_until: governor.blocked_until_epoch(now, epoch_seconds(self.clock.wall())),
-            retry_in: Some(governor.retry_in(now)).filter(|&wait| wait > 0.0),
         }
     }
 
@@ -507,7 +501,6 @@ impl AniListClient {
         let entries = payload.data.unwrap_or_default().into_entries();
         let saved = self.save_list(now, &entries);
         let mut state = locked(&self.state);
-        state.last_sync_at = Some(now);
         state.listing = Listing {
             entries: if saved { Vec::new() } else { entries.clone() },
             saved,
@@ -616,9 +609,6 @@ impl AniListClient {
             };
             let mut ended: HashSet<usize> = HashSet::new();
             for (i, &(key, page)) in asked.iter().enumerate() {
-                if nodes[key].is_none() || ended.contains(&key) {
-                    continue;
-                }
                 let block = payload
                     .data
                     .as_ref()
@@ -747,7 +737,6 @@ impl AniListClient {
 pub struct RateLimitStatus {
     /// The epoch second, `None` when AniList is not blocked.
     pub blocked_until: Option<f64>,
-    pub retry_in: Option<f64>,
 }
 
 fn epoch_seconds(instant: Timestamp) -> f64 {

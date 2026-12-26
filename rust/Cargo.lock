@@ -839,6 +839,7 @@ dependencies = [
  "kisetsu-domain",
  "minisign-verify",
  "notify-rust",
+ "percent-encoding",
  "quick-xml",
  "serde",
  "serde_json",

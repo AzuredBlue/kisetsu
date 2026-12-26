@@ -202,11 +202,6 @@ impl<Q: Qbit> SandboxQbit<Q> {
         }
     }
 
-    /// The real client underneath.
-    pub fn inner_mut(&mut self) -> &mut Q {
-        &mut self.inner
-    }
-
     fn fake_torrent(download_seconds: f64, fake: &mut Fake, now: f64) -> Torrent {
         let running = fake.running_since.map_or(0.0, |since| now - since);
         let done = fake.banked + running;
@@ -549,13 +544,12 @@ impl<Q: Qbit> Qbit for SandboxQbit<Q> {
         locked(&self.state)
             .tags_deleted
             .extend(tags.iter().cloned());
-        let mut carrying: Vec<String> = self
+        let carrying: Vec<String> = self
             .merged
             .iter()
             .filter(|(_, torrent)| tags.iter().any(|tag| torrent.tags.contains(tag)))
             .map(|(hash, _)| hash.clone())
             .collect();
-        carrying.sort();
         self.remove_tags(&carrying, tags)
     }
 

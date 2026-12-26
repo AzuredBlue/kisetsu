@@ -202,11 +202,6 @@ impl<'a> Context<'a> {
         self
     }
 
-    pub fn with_notifier(mut self, notifier: &'a dyn Notify) -> Self {
-        self.notifier = Some(notifier);
-        self
-    }
-
     pub fn with_download_tags(mut self, tags: &'a mut dyn TagSource) -> Self {
         self.download_tags = Some(tags);
         self

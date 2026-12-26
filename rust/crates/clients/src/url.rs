@@ -55,38 +55,14 @@ pub(crate) fn host_or_url(url: &str) -> String {
     hostname(url).unwrap_or_else(|| url.to_owned())
 }
 
-/// The text with its `%XX` escapes decoded; bytes that are not UTF-8 become U+FFFD.
 pub(crate) fn unquote(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|pair| Some(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?));
-        match escaped {
-            Some(value) => {
-                decoded.push(value);
-                index += 3;
-            }
-            None => {
-                decoded.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
-}
-
-fn hex_digit(byte: u8) -> Option<u8> {
-    char::from(byte)
-        .to_digit(16)
-        .and_then(|digit| u8::try_from(digit).ok())
+    percent_encoding::percent_decode_str(text)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 /// The `name=value` pairs of a query, decoded, blank values kept.
-pub(crate) fn parse_qsl(query: &str) -> Vec<(String, String)> {
+pub fn parse_qsl(query: &str) -> Vec<(String, String)> {
     query
         .split('&')
         .filter(|pair| !pair.is_empty())
@@ -130,6 +106,26 @@ pub(crate) fn urlencode(pairs: &[(String, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_pairs_keep_order_duplicates_and_blank_values() {
+        let pairs = parse_qsl("x=a+b&x=a%2Bb&&empty=&flag&bad=%ZZ%FF&=v");
+        let pairs: Vec<_> = pairs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("x", "a b"),
+                ("x", "a+b"),
+                ("empty", ""),
+                ("flag", ""),
+                ("bad", "%ZZ�"),
+                ("", "v")
+            ]
+        );
+    }
 
     #[test]
     fn splits_a_feed_url() {

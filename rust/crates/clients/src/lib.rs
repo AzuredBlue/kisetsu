@@ -27,6 +27,7 @@ pub mod traffic;
 pub mod update;
 
 pub use net::online;
+pub use url::parse_qsl;
 
 /// Locks the mutex, also after a thread panicked while holding it.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
