@@ -1,6 +1,6 @@
 // The service notifications are also sent to. What is typed is part of the Settings page's form; the server never sends
 // a saved address or token back, so their fields start blank and a blank one keeps what is saved.
-import { html, useState } from '../ui.js';
+import { html, useRef, useState } from '../ui.js';
 import { apiFetch } from '../api.js';
 import { localDateTime } from '../format.js';
 import { Select } from '../m3/Menu.js';
@@ -27,6 +27,8 @@ export function SendTo({ form, data }) {
   const values = Object.fromEntries(FIELDS.map(key => [key, form.value(key)]));
   // A result holds only for what it was tested with.
   const typed = JSON.stringify(values);
+  const current = useRef(typed);
+  current.current = typed;
   const choose = (next) => {
     form.set('push_service', next);
     form.set('push_address', '');
@@ -44,6 +46,7 @@ export function SendTo({ form, data }) {
     setStatus({ state: 'wait', text: 'Looking…', typed });
     try {
       const chat = await apiFetch('/api/settings/find-chat', { method: 'POST', json: { push_token: values.push_token }, quiet: true });
+      if (current.current !== typed) { setStatus({ state: '', text: '', typed: '' }); return; }
       form.set('push_chat', chat.id);
       setStatus({ state: 'ok', text: `Found ${chat.name}`, typed: JSON.stringify({ ...values, push_chat: chat.id }) });
     } catch (err) { setStatus({ state: 'bad', text: err.message, typed }); }

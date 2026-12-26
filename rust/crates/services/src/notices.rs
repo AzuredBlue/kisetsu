@@ -201,13 +201,16 @@ pub fn stalled(ctx: &mut Context<'_>, ids: &HashSet<i64>) -> Result<()> {
         if let Some(episode) = Episode::find(ctx.conn, "WHERE id = ?", [dl.episode_id])?
             && let Some(show) = Show::find(ctx.conn, "WHERE id = ?", [episode.show_id])?
         {
+            if show.paused || show.completed {
+                continue;
+            }
             let episode = episode_or_batch(&dl, &episode);
             let mut message = about(ctx, &show, Kind::Warning, episode, "Download stalled");
             message.note = Some("Nothing received for hours.".to_owned());
             message.release = Some(dl.title.clone());
-            send_for(ctx, &show, message)?;
+            send(ctx, message)?;
+            kept.push(hash);
         }
-        kept.push(hash);
     }
     set_state(
         ctx.conn,
@@ -221,7 +224,10 @@ pub fn feed_failing(ctx: &Context<'_>, feed: &Feed) -> Result<()> {
     let (Some(id), Some(since)) = (feed.id, feed.failing_since) else {
         return Ok(());
     };
-    if ctx.now.duration_since(since) < FEED_FAILING_AFTER {
+    if ctx.now.duration_since(since) < FEED_FAILING_AFTER
+        || ctx.notifier.is_none()
+        || (!ctx.settings.desktop_notifications && service(ctx)?.is_none())
+    {
         return Ok(());
     }
     let key = format!("feed_told:{id}");
