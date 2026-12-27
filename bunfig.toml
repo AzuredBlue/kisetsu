@@ -5,10 +5,5 @@ ignorePatterns = ["kisetsu/web/static/vendor/"]
 "no-unused-vars" = ["warn", { caughtErrors = "none" }]
 
 [fmt]
-# rust/crates/web/build.rs reads each import as one line, so keep the width above the longest one.
-printWidth = 160
-singleQuote = true
-arrowParens = "avoid"
-embeddedLanguageFormatting = "off"
-# Only the scripts are formatted.
-ignorePatterns = ["*", "!*/", "!*.js", "!*.mjs", "kisetsu/web/static/vendor/"]
+# The scripts are formatted by hand: rust/crates/web/build.rs reads each import as one line.
+ignorePatterns = ["*"]
