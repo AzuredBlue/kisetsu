@@ -143,11 +143,17 @@ impl Jobs {
             .iter()
             .filter(|entry| !input.dismissed_ids.contains(&entry.anilist_id))
             .count();
-        let (applied, plan) = self.engine.call(move |ctx| {
+        let Some((applied, plan)) = self.engine.call(move |ctx| {
+            if ctx.settings.anilist_username.trim() != input.username {
+                return Ok(None);
+            }
             let applied = cycle::apply_sync(ctx, &seasonal)?;
             let plan = cycle::schedule_plan(ctx, if requested { &[] } else { &seasonal })?;
-            Ok((applied, plan))
-        })?;
+            Ok(Some((applied, plan)))
+        })?
+        else {
+            return Ok(SYNC_RETRY_FLOOR);
+        };
         let wait = self.sync_schedules(interval, plan)?;
         self.refresh_episode_titles()?;
         info!(

@@ -546,6 +546,35 @@ fn a_feed_read_teaches_how_many_results_its_sites_pages_hold() {
 // -- AniList --
 
 #[test]
+fn changing_accounts_during_a_sync_never_grabs_the_previous_users_shows() {
+    let env = Env::new();
+    env.add_feed("Top", TOP);
+    post(&env, TOP, &title(1), START);
+    env.jobs.startup().unwrap();
+    airing(&env, 1);
+
+    // Hold the answer until the job has read the old username and settings have changed.
+    let answer = env.anilist();
+    env.jobs.poke("sync_anilist", Duration::ZERO);
+    let jobs = env.jobs.clone();
+    let sync = std::thread::spawn(move || jobs.sync_anilist(false));
+    while locked(&env.jobs.state).sync_requested {
+        std::thread::yield_now();
+    }
+    env.change_settings(|settings| "another".clone_into(&mut settings.anilist_username));
+    drop(answer);
+    sync.join().unwrap().unwrap();
+    env.jobs.grab().unwrap();
+    assert!(env.qbit().truth.is_empty());
+    assert!(
+        env.engine
+            .read(|ctx| Ok(Show::select(ctx.conn, "", [])?))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn anilist_deferring_keeps_the_shows_and_asks_to_be_called_again_later() {
     let env = Env::new();
     airing(&env, 3);
