@@ -869,7 +869,7 @@ fn exposed(
     dl.updated_at = ctx.now;
     save(ctx, dl)?;
     recompute_episode(ctx, episode)?;
-    if torrent.finished() && dl.supersedes_id.is_none() {
+    if dl.supersedes_id.is_none() && progress_of(dl, torrent) == Progress::Finished {
         complete(ctx, dl, episode)?;
     }
     Ok(())
@@ -1404,10 +1404,11 @@ enum Progress {
 }
 
 fn progress_of(dl: &Download, torrent: &Torrent) -> Progress {
-    if torrent.finished() {
-        Progress::Finished
-    } else if torrent.errored() {
+    // Finishing a batch can delete older files. Full progress alone does not mean they are safe.
+    if torrent.errored() {
         Progress::Errored
+    } else if torrent.finished() && !torrent.checking() {
+        Progress::Finished
     } else if dl.state == DownloadState::Failed && !torrent.checking() && torrent.progress > 0.0 {
         Progress::Revived
     } else if dl.state == DownloadState::Verifying && !torrent.checking() {

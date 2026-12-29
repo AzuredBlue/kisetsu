@@ -2303,6 +2303,23 @@ impl Replacement {
 }
 
 #[test]
+fn a_batch_at_full_progress_keeps_the_older_files_until_it_is_usable() {
+    let r = batch_fixture();
+    r.add();
+    let batch = r.batch_hash();
+    r.env.qbit().finish(&batch);
+    for state in ["checkingUP", "moving", "missingFiles", "error"] {
+        state.clone_into(&mut r.env.qbit().truth.get_mut(&batch).unwrap().state);
+        r.env.jobs.settle().unwrap();
+        assert!(r.folder.join(&r.disk[2]).exists(), "{state}");
+        assert!(!r.wait().is_empty());
+    }
+    r.env.qbit().finish(&batch);
+    r.env.jobs.settle().unwrap();
+    assert!(!r.folder.join(&r.disk[2]).exists());
+}
+
+#[test]
 fn a_batch_replaces_a_taken_over_torrent_and_deletes_loose_older_files_but_not_held_ones() {
     use kisetsu_db::schema::DownloadState;
 
