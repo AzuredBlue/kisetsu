@@ -498,7 +498,12 @@ impl AniListClient {
             1,
         )?;
         let now = self.clock.wall();
-        let entries = payload.data.unwrap_or_default().into_entries();
+        let entries = payload
+            .data
+            .and_then(ListAnswer::into_entries)
+            .ok_or_else(|| {
+                AniListError::Unexpected("Incomplete AniList list response".to_owned())
+            })?;
         let saved = self.save_list(now, &entries);
         let mut state = locked(&self.state);
         state.listing = Listing {
@@ -1021,12 +1026,20 @@ mod tests {
     fn an_answer_to_the_list_query_is_read_as_what_it_says() {
         let _asking = locked(&ASKING);
         let ask = |answer| client(answer, None).fetch_list("someone", 1);
-        for empty in [
+        for incomplete in [
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":{"id":1}}]},{"entries":null}]}}}"#,
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":null}]}]}}}"#,
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":{}}]}]}}}"#,
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"media":{"id":1}}]}]}}}"#,
+            r#"{"data":{"MediaListCollection":{"lists":null}}}"#,
             "{}",
             r#"{"data":null}"#,
             r#"{"data":{"MediaListCollection":null}}"#,
         ] {
-            assert_eq!(ask(empty), Ok(Vec::new()), "{empty}");
+            assert!(
+                matches!(ask(incomplete), Err(AniListError::Unexpected(_))),
+                "{incomplete}"
+            );
         }
         assert_eq!(
             ask(r#"{"data":{"MediaListCollection":null},"errors":[{"message":"no"}]}"#),

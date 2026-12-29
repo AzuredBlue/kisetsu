@@ -257,12 +257,7 @@ fn text_or_empty(text: &Option<String>) -> String {
     text.clone().unwrap_or_default()
 }
 
-fn list_entry(
-    list_status: Option<&str>,
-    progress: Option<i64>,
-    media: &Media,
-    id: i64,
-) -> ListEntry {
+fn list_entry(list_status: String, progress: Option<i64>, media: &Media, id: i64) -> ListEntry {
     let no_titles = Titles::default();
     let titles = media.title.as_ref().unwrap_or(&no_titles);
     let no_cover = Cover::default();
@@ -293,9 +288,7 @@ fn list_entry(
         title_romaji: text_or_empty(&titles.romaji),
         title_english: text_or_empty(&titles.english),
         aliases,
-        list_status: list_status
-            .filter(|status| !status.is_empty())
-            .map(|status| ListStatus::from(status.to_owned())),
+        list_status: Some(ListStatus::from(list_status)),
         progress,
         status: media
             .status
@@ -329,29 +322,25 @@ fn list_entry(
 
 impl ListAnswer {
     /// Every show once, in list order, with the user's status and progress for it.
-    pub(crate) fn into_entries(self) -> Vec<ListEntry> {
+    /// A partial list would make dismissed shows look as though they left AniList.
+    pub(crate) fn into_entries(self) -> Option<Vec<ListEntry>> {
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
-        for entry in self
-            .collection
-            .into_iter()
-            .flat_map(|collection| collection.lists)
-            .flatten()
-            .flat_map(|list| list.entries)
-            .flatten()
-        {
-            let Some(media) = &entry.media else { continue };
-            let Some(id) = media.id else { continue };
-            if seen.insert(id) {
-                entries.push(list_entry(
-                    entry.status.as_deref(),
-                    entry.progress,
-                    media,
-                    id,
-                ));
+        for list in self.collection?.lists? {
+            for entry in list.entries? {
+                let media = entry.media?;
+                let id = media.id?;
+                if seen.insert(id) {
+                    entries.push(list_entry(
+                        entry.status.filter(|status| !status.is_empty())?,
+                        entry.progress,
+                        &media,
+                        id,
+                    ));
+                }
             }
         }
-        entries
+        Some(entries)
     }
 }
 
