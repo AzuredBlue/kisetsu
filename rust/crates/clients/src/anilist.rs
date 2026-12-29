@@ -1028,9 +1028,6 @@ mod tests {
         let ask = |answer| client(answer, None).fetch_list("someone", 1);
         for incomplete in [
             r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":{"id":1}}]},{"entries":null}]}}}"#,
-            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":null}]}]}}}"#,
-            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":{}}]}]}}}"#,
-            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"media":{"id":1}}]}]}}}"#,
             r#"{"data":{"MediaListCollection":{"lists":null}}}"#,
             "{}",
             r#"{"data":null}"#,
@@ -1041,6 +1038,13 @@ mod tests {
                 "{incomplete}"
             );
         }
+        let odd = r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":null},{"status":"CURRENT","media":{}},{"media":{"id":1}},{"status":"CURRENT","media":{"id":2}}]}]}}}"#;
+        let ids: Vec<_> = ask(odd)
+            .unwrap()
+            .iter()
+            .map(|entry| entry.anilist_id)
+            .collect();
+        assert_eq!(ids, [1, 2]);
         assert_eq!(
             ask(r#"{"data":{"MediaListCollection":null},"errors":[{"message":"no"}]}"#),
             Err(AniListError::GraphQl(r#"[{"message":"no"}]"#.to_owned()))
