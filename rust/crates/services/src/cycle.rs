@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use jiff::{SignedDuration, Timestamp};
-use kisetsu_clients::anilist::{ListEntry, Schedules};
+use kisetsu_clients::anilist::{ListEntry, ListSnapshot, Schedules};
 use kisetsu_clients::palette::Hues;
 use kisetsu_db::schema::Show;
 use kisetsu_db::storage::format_timestamp;
@@ -101,8 +101,8 @@ pub fn sync_input(ctx: &Context<'_>) -> Result<SyncInput> {
 }
 
 /// Takes AniList's list in: updates and adds shows, then settles what the new air times imply.
-pub fn apply_sync(ctx: &mut Context<'_>, seasonal: &[ListEntry]) -> Result<SyncApplied> {
-    let applied = shows::apply_anilist(ctx, seasonal)?;
+pub fn apply_sync(ctx: &mut Context<'_>, seasonal: &ListSnapshot) -> Result<SyncApplied> {
+    let applied = shows::apply_snapshot(ctx, &seasonal.entries, seasonal.complete)?;
     let mut logs = applied.logs;
     logs.extend(shows::rollover(ctx)?);
     say(&logs);

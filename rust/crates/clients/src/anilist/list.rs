@@ -78,13 +78,12 @@ named_enum! {
     }
 }
 
-/// List statuses whose entries only update shows already followed; the sync never adds them as new.
-const FOLLOWED_ONLY: [ListStatus; 4] = [
-    ListStatus::Completed,
-    ListStatus::Paused,
-    ListStatus::Dropped,
-    ListStatus::Repeating,
-];
+/// A list can still update shows when unreadable entries make removals uncertain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSnapshot {
+    pub entries: Vec<ListEntry>,
+    pub complete: bool,
+}
 
 /// One entry of the user's list, with its show's titles, aliases and broadcast state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,14 +329,21 @@ fn list_entry(
 impl ListAnswer {
     /// Every show once, in list order, with the user's status and progress for it.
     /// `None` if a list is missing: its dismissed shows would look as though they left AniList.
-    pub(crate) fn into_entries(self) -> Option<Vec<ListEntry>> {
+    pub(crate) fn into_entries(self) -> Option<ListSnapshot> {
+        let mut complete = true;
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
         for list in self.collection?.lists? {
             for entry in list.entries? {
                 // One odd entry must not stop every sync.
-                let Some(media) = &entry.media else { continue };
-                let Some(id) = media.id else { continue };
+                let Some(media) = &entry.media else {
+                    complete = false;
+                    continue;
+                };
+                let Some(id) = media.id.filter(|id| *id > 0) else {
+                    complete = false;
+                    continue;
+                };
                 if seen.insert(id) {
                     entries.push(list_entry(
                         entry.status.as_deref(),
@@ -348,7 +354,7 @@ impl ListAnswer {
                 }
             }
         }
-        Some(entries)
+        Some(ListSnapshot { entries, complete })
     }
 }
 
@@ -388,10 +394,10 @@ pub fn select_seasonal(
         .filter(|entry| {
             let followed = monitored.contains(&entry.anilist_id);
             if !followed
-                && entry
-                    .list_status
-                    .as_ref()
-                    .is_some_and(|status| FOLLOWED_ONLY.contains(status))
+                && !matches!(
+                    entry.list_status,
+                    Some(ListStatus::Current | ListStatus::Planning)
+                )
             {
                 return false;
             }

@@ -140,6 +140,7 @@ impl Jobs {
         };
         self.set_anilist(None, None);
         let count = seasonal
+            .entries
             .iter()
             .filter(|entry| !input.dismissed_ids.contains(&entry.anilist_id))
             .count();
@@ -148,7 +149,7 @@ impl Jobs {
                 return Ok(None);
             }
             let applied = cycle::apply_sync(ctx, &seasonal)?;
-            let plan = cycle::schedule_plan(ctx, if requested { &[] } else { &seasonal })?;
+            let plan = cycle::schedule_plan(ctx, if requested { &[] } else { &seasonal.entries })?;
             Ok(Some((applied, plan)))
         })?
         else {

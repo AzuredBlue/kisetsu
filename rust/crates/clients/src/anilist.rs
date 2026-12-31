@@ -25,8 +25,8 @@ use crate::traffic::{self, Outcome};
 pub use error::{AiringEpisode, AniListError, Deferral, DeferralKind, Schedules};
 pub use governor::{RateGovernor, RateHeaders};
 pub use list::{
-    ListEntry, ListStatus, MediaStatus, Season, SeasonOfYear, current_and_next_season,
-    select_seasonal,
+    ListEntry, ListSnapshot, ListStatus, MediaStatus, Season, SeasonOfYear,
+    current_and_next_season, select_seasonal,
 };
 pub use transport::{Answer, Transport, TransportError, UreqTransport};
 
@@ -149,6 +149,7 @@ struct Listing {
     entries: Vec<ListEntry>,
     /// Whether the list is the one saved to disk.
     saved: bool,
+    complete: bool,
     fetched_at: Option<Timestamp>,
     /// Whose list `entries` is, when it was fetched in this run.
     of: Option<String>,
@@ -222,6 +223,7 @@ impl AniListClient {
                 locked(&self.state).listing = Listing {
                     entries: Vec::new(),
                     saved: true,
+                    complete: false,
                     fetched_at: Some(saved.fetched_at),
                     of: None,
                 };
@@ -269,17 +271,16 @@ impl AniListClient {
 
     /// The list as last fetched or loaded from disk.
     pub fn user_list(&self) -> Vec<ListEntry> {
-        self.cached_entries().unwrap_or_default()
+        self.cached_entries(&locked(&self.state).listing)
+            .unwrap_or_default()
     }
 
     // A missing or unreadable cache differs from a successful sync of an empty list.
-    fn cached_entries(&self) -> Option<Vec<ListEntry>> {
-        let state = locked(&self.state);
-        if state.listing.saved {
-            drop(state);
+    fn cached_entries(&self, listing: &Listing) -> Option<Vec<ListEntry>> {
+        if listing.saved {
             return self.saved_entries();
         }
-        Some(state.listing.entries.clone())
+        Some(listing.entries.clone())
     }
 
     /// When `user_list` was fetched.
@@ -446,7 +447,11 @@ impl AniListClient {
     /// (`reuse_within`). One attempt only: the retry backoff would make a typo take several
     /// seconds to report.
     pub fn user_exists(&self, username: &str) -> Result<bool, AniListError> {
-        if self.fresh_list(username.trim(), LIST_REUSE_SECONDS) {
+        if self.fresh_list(
+            &locked(&self.state).listing,
+            username.trim(),
+            LIST_REUSE_SECONDS,
+        ) {
             return Ok(true);
         }
         match self.fetch_list(username, 1) {
@@ -456,9 +461,7 @@ impl AniListClient {
         }
     }
 
-    fn fresh_list(&self, username: &str, within: f64) -> bool {
-        let state = locked(&self.state);
-        let listing = &state.listing;
+    fn fresh_list(&self, listing: &Listing, username: &str, within: f64) -> bool {
         listing.of.as_deref() == Some(username)
             && listing.fetched_at.is_some_and(|at| {
                 (0.0..within).contains(&self.clock.wall().duration_since(at).as_secs_f64())
@@ -475,19 +478,38 @@ impl AniListClient {
         username: &str,
         reuse_within: Option<f64>,
     ) -> Result<Vec<ListEntry>, AniListError> {
+        Ok(self.fetch_snapshot(username, reuse_within)?.entries)
+    }
+
+    fn fetch_snapshot(
+        &self,
+        username: &str,
+        reuse_within: Option<f64>,
+    ) -> Result<ListSnapshot, AniListError> {
         let username = username.trim();
         if username.is_empty() {
-            return Ok(Vec::new());
+            return Ok(ListSnapshot {
+                entries: Vec::new(),
+                complete: false,
+            });
         }
-        if reuse_within.is_some_and(|within| self.fresh_list(username, within))
-            && let Some(entries) = self.cached_entries()
-        {
-            return Ok(entries);
+        if let Some(within) = reuse_within {
+            // Keep the entries and their completeness from the same sync.
+            let state = locked(&self.state);
+            let listing = &state.listing;
+            if self.fresh_list(listing, username, within)
+                && let Some(entries) = self.cached_entries(listing)
+            {
+                return Ok(ListSnapshot {
+                    entries,
+                    complete: listing.complete,
+                });
+            }
         }
         self.fetch_list(username, DEFAULT_RETRIES)
     }
 
-    fn fetch_list(&self, username: &str, max_retries: u32) -> Result<Vec<ListEntry>, AniListError> {
+    fn fetch_list(&self, username: &str, max_retries: u32) -> Result<ListSnapshot, AniListError> {
         let username = username.trim();
         let payload = self.post_query::<ListAnswer>(
             USER_LIST_QUERY,
@@ -498,21 +520,26 @@ impl AniListClient {
             1,
         )?;
         let now = self.clock.wall();
-        let entries = payload
+        let snapshot = payload
             .data
             .and_then(ListAnswer::into_entries)
             .ok_or_else(|| {
                 AniListError::Unexpected("Incomplete AniList list response".to_owned())
             })?;
-        let saved = self.save_list(now, &entries);
         let mut state = locked(&self.state);
+        let saved = self.save_list(now, &snapshot.entries);
         state.listing = Listing {
-            entries: if saved { Vec::new() } else { entries.clone() },
+            entries: if saved {
+                Vec::new()
+            } else {
+                snapshot.entries.clone()
+            },
             saved,
             fetched_at: Some(now),
+            complete: snapshot.complete,
             of: Some(username.to_owned()),
         };
-        Ok(entries)
+        Ok(snapshot)
     }
 
     /// The user's entries Kisetsu acts on (see [`select_seasonal`]), each with its own list status.
@@ -521,10 +548,11 @@ impl AniListClient {
         username: &str,
         monitored: &HashSet<i64>,
         reuse_within: Option<f64>,
-    ) -> Result<Vec<ListEntry>, AniListError> {
-        let entries = self.fetch_user_list(username, reuse_within)?;
+    ) -> Result<ListSnapshot, AniListError> {
+        let mut snapshot = self.fetch_snapshot(username, reuse_within)?;
         let seasons = current_and_next_season(self.clock.wall());
-        Ok(select_seasonal(&entries, monitored, seasons))
+        snapshot.entries = select_seasonal(&snapshot.entries, monitored, seasons);
+        Ok(snapshot)
     }
 
     // -- air times --
@@ -984,7 +1012,8 @@ mod tests {
             let shows = client
                 .fetch_user_seasonal_anime("someone", &HashSet::new(), Some(LIST_REUSE_SECONDS))
                 .unwrap();
-            assert_eq!(shows.len(), 2500);
+            assert!(shows.complete);
+            assert_eq!(shows.entries.len(), 2500);
         }
         assert_eq!(row_count() - before, 1);
         assert!(client.user_exists("another").unwrap());
@@ -1023,6 +1052,34 @@ mod tests {
     }
 
     #[test]
+    fn partial_sync_only_introduces_explicitly_watched_or_planned_shows() {
+        let _asking = locked(&ASKING);
+        let before = row_count();
+        let client = client(
+            r#"{"data":{"MediaListCollection":{"lists":[{"entries":[
+            {"media":null}, {"media":{"id":1,"status":"RELEASING"}},
+            {"status":"UNKNOWN","media":{"id":2,"status":"RELEASING"}},
+            {"status":"PLANNING","media":{"id":3,"status":"RELEASING"}},
+            {"media":{"id":4,"status":"RELEASING"}}
+        ]}]}}}"#,
+            None,
+        );
+        assert!(client.user_exists("someone").unwrap());
+        let list = client
+            .fetch_user_seasonal_anime("someone", &HashSet::from([4]), Some(LIST_REUSE_SECONDS))
+            .unwrap();
+        assert_eq!(row_count() - before, 1);
+        assert!(!list.complete);
+        assert_eq!(
+            list.entries
+                .iter()
+                .map(|e| e.anilist_id)
+                .collect::<Vec<_>>(),
+            [3, 4]
+        );
+    }
+
+    #[test]
     fn an_answer_to_the_list_query_is_read_as_what_it_says() {
         let _asking = locked(&ASKING);
         let ask = |answer| client(answer, None).fetch_list("someone", 1);
@@ -1039,8 +1096,10 @@ mod tests {
             );
         }
         let odd = r#"{"data":{"MediaListCollection":{"lists":[{"entries":[{"status":"CURRENT","media":null},{"status":"CURRENT","media":{}},{"media":{"id":1}},{"status":"CURRENT","media":{"id":2}}]}]}}}"#;
-        let ids: Vec<_> = ask(odd)
-            .unwrap()
+        let snapshot = ask(odd).unwrap();
+        assert!(!snapshot.complete);
+        let ids: Vec<_> = snapshot
+            .entries
             .iter()
             .map(|entry| entry.anilist_id)
             .collect();

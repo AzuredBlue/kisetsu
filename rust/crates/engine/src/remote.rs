@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use kisetsu_clients::anilist::{AniListClient, AniListError, ListEntry, Schedules};
+use kisetsu_clients::anilist::{AniListClient, AniListError, ListEntry, ListSnapshot, Schedules};
 use kisetsu_clients::fetch::{Fetcher, RequestKind};
 use kisetsu_clients::palette::{self, Hues, ImageError, WebImages};
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
@@ -33,7 +33,7 @@ pub trait Remote: Searcher + Send + Sync {
         username: &str,
         monitored: &HashSet<i64>,
         reuse_within: Option<f64>,
-    ) -> Result<Vec<ListEntry>, AniListError>;
+    ) -> Result<ListSnapshot, AniListError>;
 
     fn episode_titles(&self, _ids: &[i64]) -> Result<Vec<(i64, Vec<String>)>, AniListError> {
         Ok(Vec::new())
@@ -134,7 +134,7 @@ impl Remote for WebRemote {
         username: &str,
         monitored: &HashSet<i64>,
         reuse_within: Option<f64>,
-    ) -> Result<Vec<ListEntry>, AniListError> {
+    ) -> Result<ListSnapshot, AniListError> {
         self.anilist
             .fetch_user_seasonal_anime(username, monitored, reuse_within)
     }

@@ -119,6 +119,7 @@ pub(super) fn check_anilist(call: &mut Call<'_, '_>) -> ApiResult {
             .collect())
     })?;
     let shows = seasonal
+        .entries
         .iter()
         .filter(|entry| !dismissed.contains(&entry.anilist_id))
         .count();

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
-use kisetsu_clients::anilist::{AniListError, ListEntry, Schedules};
+use kisetsu_clients::anilist::{AniListError, ListSnapshot, Schedules};
 use kisetsu_clients::push::{Message, Target};
 use kisetsu_clients::qbittorrent::Qbit;
 use kisetsu_clients::rss::{FeedArticle, FeedFetchError};
@@ -65,7 +65,7 @@ pub trait AniListSource {
         username: &str,
         monitored: &HashSet<i64>,
         reuse_within: Option<f64>,
-    ) -> std::result::Result<Vec<ListEntry>, AniListError>;
+    ) -> std::result::Result<ListSnapshot, AniListError>;
 
     fn fetch_media_airing_schedules(
         &self,

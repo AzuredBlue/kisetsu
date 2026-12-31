@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
 use kisetsu_clients::anilist::{
-    AiringEpisode, AniListError, ListEntry, ListStatus, MediaStatus, Schedules, Season,
+    AiringEpisode, AniListError, ListEntry, ListSnapshot, ListStatus, MediaStatus, Schedules,
+    Season,
 };
 
 use super::clock::FakeClock;
@@ -129,9 +130,12 @@ impl AniListSource for FakeAniList {
         username: &str,
         _monitored: &HashSet<i64>,
         _reuse_within: Option<f64>,
-    ) -> Result<Vec<ListEntry>, AniListError> {
+    ) -> Result<ListSnapshot, AniListError> {
         self.ask(AniListCall::FetchUserSeasonalAnime(username.to_owned()))?;
-        Ok(self.fetched_list())
+        Ok(ListSnapshot {
+            entries: self.fetched_list(),
+            complete: true,
+        })
     }
 
     fn fetch_media_airing_schedules(&self, media_ids: &[i64]) -> Result<Schedules, AniListError> {

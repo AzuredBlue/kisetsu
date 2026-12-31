@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use kisetsu_clients::anilist::{AniListError, ListEntry, Schedules};
+use kisetsu_clients::anilist::{AniListError, ListEntry, ListSnapshot, Schedules};
 use kisetsu_clients::palette::{Hues, ImageError};
 use kisetsu_clients::push::{Message, Target};
 use kisetsu_clients::qbittorrent::{
@@ -313,7 +313,7 @@ impl Remote for FakeRemote {
         username: &str,
         monitored: &HashSet<i64>,
         reuse_within: Option<f64>,
-    ) -> Result<Vec<ListEntry>, AniListError> {
+    ) -> Result<ListSnapshot, AniListError> {
         locked(&self.anilist).fetch_user_seasonal_anime(username, monitored, reuse_within)
     }
 

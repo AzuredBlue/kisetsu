@@ -379,6 +379,14 @@ pub fn show_from_entry(data: &ListEntry, paused_all: bool) -> Show {
 
 /// Updates the followed shows from AniList's list and adds the new ones.
 pub fn apply_anilist(ctx: &mut Context<'_>, seasonal_list: &[ListEntry]) -> Result<ApplyResult> {
+    apply_snapshot(ctx, seasonal_list, true)
+}
+
+pub(crate) fn apply_snapshot(
+    ctx: &mut Context<'_>,
+    seasonal_list: &[ListEntry],
+    complete: bool,
+) -> Result<ApplyResult> {
     let mut result = ApplyResult::default();
     let mut existing: HashMap<i64, Show> = Show::select(ctx.conn, "ORDER BY id", [])?
         .into_iter()
@@ -390,7 +398,7 @@ pub fn apply_anilist(ctx: &mut Context<'_>, seasonal_list: &[ListEntry]) -> Resu
         .map(|row| row.anilist_id)
         .collect();
     let listed: HashSet<i64> = seasonal_list.iter().map(|entry| entry.anilist_id).collect();
-    if !listed.is_empty() {
+    if complete && !listed.is_empty() {
         for gone in dismissed.difference(&listed) {
             ctx.conn
                 .execute("DELETE FROM dismissed_shows WHERE anilist_id = ?", [gone])?;
@@ -1019,6 +1027,33 @@ mod tests {
     use super::*;
     use crate::context::Caches;
     use crate::fakes::{START, anilist_show};
+
+    #[test]
+    fn only_a_complete_sync_can_forget_a_dismissal() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        DismissedShow {
+            anilist_id: 1,
+            created_at: START,
+        }
+        .insert(&conn)
+        .unwrap();
+        let other = [anilist_show(2, "Other")];
+        let dismissed = [anilist_show(1, "Dismissed")];
+        assert_eq!(
+            apply_snapshot(&mut ctx, &other, false).unwrap().added.len(),
+            1
+        );
+        assert!(
+            apply_anilist(&mut ctx, &dismissed)
+                .unwrap()
+                .added
+                .is_empty()
+        );
+        apply_anilist(&mut ctx, &other).unwrap();
+        assert_eq!(apply_anilist(&mut ctx, &dismissed).unwrap().added.len(), 1);
+    }
 
     #[test]
     fn the_list_dates_a_premiere_and_updates_an_air_time_that_moved() {
