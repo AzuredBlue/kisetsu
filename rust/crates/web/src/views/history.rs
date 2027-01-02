@@ -92,7 +92,7 @@ pub fn unseen(ctx: &Context<'_>) -> Result<(i64, Vec<i64>)> {
 /// Only the last grab of an episode can still be queued. Even events outside the page,
 /// like an adoption, can settle it. Check just the shows with grabs on this page.
 fn retain_current_grabs(ctx: &Context<'_>, events: &mut Vec<Event>) -> Result<()> {
-    // A fully removed season cannot have a queued download.
+    // A deleted show cannot have a queued download.
     events.retain(|event| event.kind != EventKind::Grabbed || event.show_title.is_none());
     // The page is newest first. A later outcome on the page already rules out a
     // queued grab, so only unresolved grabs need a search through older events.

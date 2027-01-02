@@ -514,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_fully_deleted_season_leaves_the_library_and_keeps_its_history() {
+    fn only_a_watched_season_with_no_downloads_left_leaves_the_library_and_keeps_its_history() {
         let conn = kisetsu_db::store::open_in_memory().unwrap();
         let mut caches = Caches::default();
         use kisetsu_services::fakes::{FakeClock, FakeQbit};
@@ -531,7 +531,7 @@ mod tests {
         show.id = Some(show.insert(&conn).unwrap());
         conn.execute_batch(
             "INSERT INTO episodes(show_id, number, schedule_state, status, attempts, current_download_id)
-             VALUES (1, 1, 'AIRED', 'COMPLETED', 0, 1), (1, 2, 'AIRED', 'SKIPPED', 0, NULL);
+             VALUES (1, 1, 'AIRED', 'COMPLETED', 0, 1), (1, 2, 'AIRED', 'COMPLETED', 0, 2);
              INSERT INTO downloads(episode_id, title, version, state, adopted, batch, attempts,
                                    created_at, updated_at, end_reason, info_hash)
              SELECT id, 'Release', 1, 'DONE', 0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
@@ -546,12 +546,6 @@ mod tests {
             assert_eq!(shows(ctx).unwrap().as_array().unwrap().len(), count);
             assert_eq!(crate::views::counts(ctx).unwrap()["shows"], count);
         };
-        check(&mut ctx, 1); // Skipped is not deleted.
-        conn.execute(
-            "UPDATE episodes SET status='COMPLETED', current_download_id=2 WHERE id=2",
-            [],
-        )
-        .unwrap();
         check(&mut ctx, 1); // Still seeding.
         conn.execute("UPDATE downloads SET info_hash=NULL WHERE id=2", [])
             .unwrap();
@@ -593,6 +587,70 @@ mod tests {
             kisetsu_services::shows::apply_anilist(&mut ctx, &[anilist_show(1, "Synthetic")])
                 .unwrap();
         assert!(sync.added.is_empty());
+    }
+
+    #[test]
+    fn a_show_watched_elsewhere_leaves_the_library_once_it_holds_nothing() {
+        use kisetsu_services::fakes::{FakeClock, FakeQbit};
+        // Some episodes deleted and the rest never downloaded, then none ever downloaded.
+        for deleted in [1, 0] {
+            let conn = kisetsu_db::store::open_in_memory().unwrap();
+            let mut caches = Caches::default();
+            let mut qb = FakeQbit::new(FakeClock::new(START));
+            let mut ctx = Context::new(&conn, START, &mut caches)
+                .unwrap()
+                .with_qbit(&mut qb);
+            ctx.settings.delete_watched = true;
+            let mut show = show_from_entry(&anilist_show(1, "Synthetic"), false);
+            show.completed = true;
+            show.total_episodes = Some(2);
+            show.watched = Some(1);
+            show.insert(&conn).unwrap();
+            conn.execute_batch(
+                "INSERT INTO episodes(show_id, number, schedule_state, status, attempts)
+                 VALUES (1, 1, 'AIRED', 'SKIPPED', 0), (1, 2, 'AIRED', 'SKIPPED', 0);
+                 INSERT INTO downloads(episode_id, title, version, state, adopted, batch, attempts,
+                                       created_at, updated_at, end_reason)
+                 VALUES (1, 'Release', 1, 'DONE', 0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                         'WATCHED');",
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE episodes SET status='COMPLETED', current_download_id=1 WHERE id <= ?",
+                [deleted],
+            )
+            .unwrap();
+            kisetsu_services::cycle::settle_cycle(&mut ctx, false).unwrap();
+            assert_eq!(
+                Show::select(&conn, "", []).unwrap().len(),
+                1,
+                "skipped by hand, not watched"
+            );
+            conn.execute("UPDATE shows SET watched=2", []).unwrap();
+            kisetsu_services::cycle::settle_cycle(&mut ctx, false).unwrap();
+            assert!(Show::select(&conn, "", []).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_show_the_user_deletes_keeps_its_name_and_cover_in_history() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        let mut show = show_from_entry(&anilist_show(1, "Synthetic"), false);
+        show.cover_image = Some("cover.jpg".into());
+        show.id = Some(show.insert(&conn).unwrap());
+        conn.execute_batch(
+            "INSERT INTO events(at,kind,show_id,episode,title,message)
+             VALUES(CURRENT_TIMESTAMP,'DONE',1,1,'Release','Downloaded');",
+        )
+        .unwrap();
+        kisetsu_services::shows::delete_show(&mut ctx, &mut show, "Removed", Default::default())
+            .unwrap();
+        let history = crate::views::history(&ctx, 10).unwrap();
+        assert_eq!(history[0]["show"], "Synthetic");
+        assert_eq!(history[0]["cover"], "cover.jpg");
+        assert!(history[0]["show_id"].is_null());
     }
 
     #[test]

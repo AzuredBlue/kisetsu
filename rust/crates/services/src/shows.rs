@@ -1,7 +1,7 @@
 //! The shows Kisetsu follows: taking AniList's list and schedules in, completion, pausing,
 //! editing and deleting.
 //!
-//! Delete watched also removes completed shows after their last download is gone.
+//! Delete watched also removes completed shows once they are watched and hold no download.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -441,7 +441,8 @@ pub(crate) fn apply_snapshot(
     Ok(result)
 }
 
-/// Removes a show and its downloads; returns how many torrents were deleted from qBittorrent.
+/// Removes a show and its downloads, but not its history; returns how many torrents were deleted
+/// from qBittorrent.
 pub fn delete_show(
     ctx: &mut Context<'_>,
     show: &mut Show,
@@ -470,6 +471,17 @@ pub fn delete_show(
             row.insert(ctx.conn)?;
         }
     }
+    // The foreign key clears show_id on deletion. Keep the display data with
+    // the events so it expires with History and cannot link to a reused ID.
+    ctx.conn.execute(
+        "UPDATE events SET show_title = ?, show_cover = ?, show_color = ? WHERE show_id = ?",
+        (
+            show.title(&ctx.settings.title_language),
+            &show.cover_image,
+            &show.cover_color,
+            show.id,
+        ),
+    )?;
     ctx.conn
         .execute("DELETE FROM shows WHERE id = ?", [show.id])?;
     if !hashes.is_empty() {
