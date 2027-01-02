@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use jiff::{SignedDuration, Timestamp};
+use kisetsu_db::StoredEnum;
 use kisetsu_db::schema::{
     ACTIVE_DOWNLOAD_STATES, Download, EndReason, Episode, EpisodeOffset, Feed, Show,
 };
@@ -272,8 +273,41 @@ pub(crate) fn shows_json(ctx: &mut Context<'_>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Keep the show addressable from History. Only hide it when every episode has a
+/// deleted current release, including after a restart or a late season completion.
+pub(super) fn library_filter(ctx: &Context<'_>) -> String {
+    if !ctx.settings.delete_watched {
+        return String::new();
+    }
+    let active = ACTIVE_DOWNLOAD_STATES
+        .iter()
+        .map(|state| format!("'{}'", state.name()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "WHERE shows.id NOT IN (
+            SELECT s.id FROM shows s
+            JOIN episodes e ON e.show_id = s.id
+            LEFT JOIN downloads d ON d.id = e.current_download_id
+            WHERE s.completed = 1 AND s.total_episodes > 0 AND s.watched >= s.total_episodes
+            GROUP BY s.id
+            HAVING COUNT(*) = s.total_episodes AND MIN(e.number) = 1 AND MAX(e.number) = s.total_episodes
+               AND COUNT(*) FILTER (WHERE e.status = 'COMPLETED' AND d.state = 'DONE'
+                   AND d.end_reason = 'WATCHED' AND d.info_hash IS NULL) = s.total_episodes
+               AND NOT EXISTS (
+                   SELECT 1 FROM episodes ep JOIN downloads pending ON pending.episode_id = ep.id
+                   WHERE ep.show_id = s.id AND pending.state IN ({active})
+               )
+        )"
+    )
+}
+
 fn each_card(ctx: &Context<'_>, mut emit: impl FnMut(Value) -> Result<()>) -> Result<()> {
-    let all = Show::select(ctx.conn, "ORDER BY id", [])?;
+    let all = Show::select(
+        ctx.conn,
+        &format!("{} ORDER BY id", library_filter(ctx)),
+        [],
+    )?;
     let feeds: HashMap<i64, Feed> = Feed::select(ctx.conn, "", [])?
         .into_iter()
         .filter_map(|feed| feed.id.map(|id| (id, feed)))
@@ -511,6 +545,69 @@ mod tests {
             json!([2])
         );
         assert_eq!(crate::views::counts(&mut ctx).unwrap()["shows"], 2);
+    }
+
+    #[test]
+    fn only_a_fully_deleted_season_leaves_the_library_and_keeps_its_history() {
+        let conn = kisetsu_db::store::open_in_memory().unwrap();
+        let mut caches = Caches::default();
+        let mut ctx = Context::new(&conn, START, &mut caches).unwrap();
+        ctx.settings.delete_watched = true;
+        let mut show = show_from_entry(&anilist_show(1, "Synthetic"), false);
+        show.completed = true;
+        show.total_episodes = Some(2);
+        show.watched = Some(2);
+        show.id = Some(show.insert(&conn).unwrap());
+        conn.execute_batch(
+            "INSERT INTO episodes(show_id, number, schedule_state, status, attempts, current_download_id)
+             VALUES (1, 1, 'AIRED', 'COMPLETED', 0, 1), (1, 2, 'AIRED', 'SKIPPED', 0, NULL);
+             INSERT INTO downloads(episode_id, title, version, state, adopted, batch, attempts,
+                                   created_at, updated_at, end_reason, info_hash)
+             SELECT id, 'Release', 1, 'DONE', 0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                    'WATCHED', CASE WHEN number = 2 THEN 'seeding' END FROM episodes ORDER BY id;
+             INSERT INTO events(at,kind,show_id,episode,title,message)
+             VALUES(CURRENT_TIMESTAMP,'DELETED',1,1,'Release','Watched, so deleted');",
+        ).unwrap();
+        let check = |ctx: &mut Context<'_>, count: usize| {
+            assert_eq!(shows(ctx).unwrap().as_array().unwrap().len(), count);
+            assert_eq!(crate::views::counts(ctx).unwrap()["shows"], count);
+        };
+        check(&mut ctx, 1); // Skipped is not deleted.
+        conn.execute(
+            "UPDATE episodes SET status='COMPLETED', current_download_id=2 WHERE id=2",
+            [],
+        )
+        .unwrap();
+        check(&mut ctx, 1); // Still seeding.
+        conn.execute("UPDATE downloads SET info_hash=NULL WHERE id=2", [])
+            .unwrap();
+        check(&mut ctx, 0);
+        conn.execute("UPDATE downloads SET end_reason=NULL WHERE id=2", [])
+            .unwrap();
+        check(&mut ctx, 1); // A missing torrent alone is not a watched deletion.
+        conn.execute("UPDATE downloads SET end_reason='WATCHED' WHERE id=2", [])
+            .unwrap();
+        conn.execute("UPDATE shows SET completed=0", []).unwrap();
+        check(&mut ctx, 1);
+        conn.execute("UPDATE shows SET completed=1", []).unwrap();
+        conn.execute_batch(
+            "INSERT INTO downloads(episode_id, title, version, state, adopted, batch, attempts,
+                                   created_at, updated_at)
+             VALUES(2, 'Replacement', 2, 'DOWNLOADING', 0, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);",
+        ).unwrap();
+        check(&mut ctx, 1);
+        conn.execute("DELETE FROM downloads WHERE title='Replacement'", [])
+            .unwrap();
+        check(&mut ctx, 0);
+        let history = crate::views::history(&ctx, 10).unwrap();
+        assert_eq!(history[0]["show"], "Synthetic");
+        assert_eq!(history[0]["show_id"], 1);
+        ctx.settings.delete_watched = false;
+        check(&mut ctx, 1);
+        ctx.settings.delete_watched = true;
+        let mut episode = Episode::find(&conn, "WHERE id=2", []).unwrap().unwrap();
+        kisetsu_services::shows::want_episode(&mut ctx, &mut show, &mut episode).unwrap();
+        check(&mut ctx, 1);
     }
 
     #[test]

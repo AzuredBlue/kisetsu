@@ -12,7 +12,7 @@ use kisetsu_services::context::Context;
 use kisetsu_services::facts::facts_for;
 use serde_json::{Value, json};
 
-use super::shows::{SHOW_BATCH, standing};
+use super::shows::{SHOW_BATCH, library_filter, standing};
 use super::{all_paused, bound, status_value};
 
 /// An add that qBittorrent still hasn't shown after this long means qBittorrent is not picking
@@ -63,7 +63,11 @@ pub fn counts(ctx: &mut Context<'_>) -> Result<Value> {
     let mut by_status: BTreeMap<&str, i64> = BTreeMap::new();
     let mut show_count = 0;
     let mut dynamic = Vec::new();
-    let sql = format!("SELECT {} FROM shows", Show::COLUMNS);
+    let sql = format!(
+        "SELECT {} FROM shows {}",
+        Show::COLUMNS,
+        library_filter(ctx)
+    );
     let mut shows = ctx.conn.prepare_cached(&sql)?;
     let paused = shows.column_index("paused")?;
     let completed = shows.column_index("completed")?;

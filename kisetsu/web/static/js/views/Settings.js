@@ -36,6 +36,7 @@ function deleteWatchedDialog(preview) {
     <h2>Delete watched episodes?</h2>
     <div class="body">
       <p>Episodes your AniList progress has passed are no longer downloaded. When your progress passes a downloaded episode, its torrent is deleted from qBittorrent with its files once it stops seeding, or a week after it finished. A batch waits until every episode in it is watched.</p>
+      <p>Once Kisetsu deletes every episode of a completed show, the show disappears from Shows and Calendar. You can still open it from History.</p>
       ${some ? html`<p>You already watched ${plural(preview.episodes, 'downloaded episode')}${size(preview.size)}. Delete them too, or keep them?</p>
         <ul class="torrent-list">${preview.shows.map(s => html`<li key=${s.name}><span class="truncate">${s.name}</span><span class="push muted tabular">Ep ${episodeLabel(s.numbers)}${size(s.size)}</span></li>`)}</ul>` : null}
     </div>
