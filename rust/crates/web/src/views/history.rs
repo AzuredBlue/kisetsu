@@ -92,6 +92,8 @@ pub fn unseen(ctx: &Context<'_>) -> Result<(i64, Vec<i64>)> {
 /// Only the last grab of an episode can still be queued. Even events outside the page,
 /// like an adoption, can settle it. Check just the shows with grabs on this page.
 fn retain_current_grabs(ctx: &Context<'_>, events: &mut Vec<Event>) -> Result<()> {
+    // A fully removed season cannot have a queued download.
+    events.retain(|event| event.kind != EventKind::Grabbed || event.show_title.is_none());
     // The page is newest first. A later outcome on the page already rules out a
     // queued grab, so only unresolved grabs need a search through older events.
     let mut settled = HashSet::new();
@@ -165,6 +167,7 @@ pub fn history(ctx: &Context<'_>, limit: i64) -> Result<Value> {
         for event in page {
             if seen.insert((
                 event.show_id,
+                event.show_title.clone(),
                 event.episode,
                 event.title.clone(),
                 event.kind == EventKind::Deleted,
@@ -214,9 +217,9 @@ pub fn history(ctx: &Context<'_>, limit: i64) -> Result<Value> {
                 "at": iso(Some(event.at)),
                 "kind": value_of(event.kind),
                 "show_id": event.show_id,
-                "show": show.map(|(title, _, _)| title),
-                "cover": show.and_then(|(_, cover, _)| cover.as_ref()),
-                "cover_color": show.and_then(|(_, _, color)| color.as_ref()),
+                "show": show.map(|(title, _, _)| title).or(event.show_title.as_ref()),
+                "cover": show.and_then(|(_, cover, _)| cover.as_ref()).or(event.show_cover.as_ref()),
+                "cover_color": show.and_then(|(_, _, color)| color.as_ref()).or(event.show_color.as_ref()),
                 "episode": event.episode,
                 "feed": event.feed_id.and_then(|id| feeds.get(&id)),
                 "title": event.title,

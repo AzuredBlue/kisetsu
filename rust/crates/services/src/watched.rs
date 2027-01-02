@@ -174,6 +174,54 @@ pub fn apply(ctx: &mut Context<'_>) -> Result<bool> {
     Ok(sweep(ctx)? || changed)
 }
 
+/// Run after rollover so completion and the last deletion can happen in either order.
+/// A skipped episode or a pending replacement keeps the show in the library.
+pub(crate) fn remove_finished(ctx: &mut Context<'_>) -> Result<bool> {
+    if !ctx.settings.delete_watched {
+        return Ok(false);
+    }
+    let active = state_list(&ACTIVE_DOWNLOAD_STATES);
+    let mut finished = Show::select(ctx.conn, &format!(
+        "WHERE shows.id IN (
+            SELECT s.id FROM shows s
+            JOIN episodes e ON e.show_id = s.id
+            LEFT JOIN downloads d ON d.id = e.current_download_id
+            WHERE s.completed = 1 AND s.total_episodes > 0 AND s.watched >= s.total_episodes
+            GROUP BY s.id
+            HAVING COUNT(*) = s.total_episodes AND MIN(e.number) = 1 AND MAX(e.number) = s.total_episodes
+               AND COUNT(*) FILTER (WHERE e.status = 'COMPLETED' AND d.state = 'DONE'
+                   AND d.end_reason = 'WATCHED' AND d.info_hash IS NULL) = s.total_episodes
+               AND NOT EXISTS (
+                   SELECT 1 FROM episodes ep JOIN downloads pending ON pending.episode_id = ep.id
+                   WHERE ep.show_id = s.id AND pending.state IN ({active})
+               )
+        )"
+    ), [])?;
+    for show in &mut finished {
+        // The foreign key clears show_id on deletion. Keep the display data with
+        // the events so it expires with History and cannot link to a reused ID.
+        ctx.conn.execute(
+            "UPDATE events SET show_title = ?, show_cover = ?, show_color = ? WHERE show_id = ?",
+            (
+                show.title(&ctx.settings.title_language),
+                &show.cover_image,
+                &show.cover_color,
+                show.id,
+            ),
+        )?;
+        crate::shows::delete_show(
+            ctx,
+            show,
+            "All watched episodes deleted.",
+            crate::shows::Delete {
+                dismiss: true,
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(!finished.is_empty())
+}
+
 /// Marks the torrents of the episodes watched since the last pass; false while an add
 /// qBittorrent has not shown yet holds it up.
 fn mark(ctx: &mut Context<'_>, show: &Show) -> Result<bool> {

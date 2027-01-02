@@ -385,6 +385,9 @@ table! {
         feed_id: Option<i64>,
         title: String,
         message: String,
+        show_title: Option<String>,
+        show_cover: Option<String>,
+        show_color: Option<String>,
     }
 }
 

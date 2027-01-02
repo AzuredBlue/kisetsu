@@ -1,7 +1,7 @@
 //! The shows Kisetsu follows: taking AniList's list and schedules in, completion, pausing,
 //! editing and deleting.
 //!
-//! A show is never deleted on its own: it stays until the user deletes it.
+//! Delete watched also removes completed shows after their last download is gone.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -441,7 +441,7 @@ pub(crate) fn apply_snapshot(
     Ok(result)
 }
 
-/// Removes a show and its history; returns how many torrents were deleted from qBittorrent.
+/// Removes a show and its downloads; returns how many torrents were deleted from qBittorrent.
 pub fn delete_show(
     ctx: &mut Context<'_>,
     show: &mut Show,

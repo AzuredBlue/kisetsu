@@ -26,7 +26,7 @@ function collapseBatches(items, completed) {
   const out = [];
   items.forEach(item => {
     const last = out[out.length - 1];
-    const same = last && last.show_id === item.show_id && last.kind === item.kind && last.feed === item.feed && last.title === item.title && (!PROBLEMS.includes(item.kind) || last.message === item.message);
+    const same = last && last.show_id === item.show_id && last.show === item.show && last.kind === item.kind && last.feed === item.feed && last.title === item.title && (!PROBLEMS.includes(item.kind) || last.message === item.message);
     if (same && item.episode && last.episodes.length) {
       last.episodes.push(item.episode);
       last.fresh ||= completed?.has(item.id);

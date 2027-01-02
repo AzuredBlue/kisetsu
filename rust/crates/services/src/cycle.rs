@@ -222,6 +222,9 @@ pub fn settle_cycle(ctx: &mut Context<'_>, observe_only: bool) -> Result<Settled
         result.changed = true;
     }
     say(&shows::rollover(ctx)?);
+    if !observe_only && watched::remove_finished(ctx)? {
+        result.changed = true;
+    }
     Ok(result)
 }
 

@@ -20,7 +20,7 @@ type Step = fn(&Transaction<'_>) -> Result<()>;
 
 /// Each step upgrades the schema from the version before it. Steps after the first are plain SQL
 /// against the previous layout.
-const MIGRATIONS: [(i64, Step); 15] = [
+const MIGRATIONS: [(i64, Step); 16] = [
     (1, v1),
     (2, v2),
     (3, v3),
@@ -36,6 +36,7 @@ const MIGRATIONS: [(i64, Step); 15] = [
     (13, v13),
     (14, v14),
     (15, v15),
+    (16, v16),
 ];
 
 pub const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -231,6 +232,12 @@ fn v14(tx: &Transaction<'_>) -> Result<()> {
 
 fn v15(tx: &Transaction<'_>) -> Result<()> {
     add_column(tx, "profiles", "wait_minutes", "INTEGER NOT NULL DEFAULT 5")
+}
+
+fn v16(tx: &Transaction<'_>) -> Result<()> {
+    add_column(tx, "events", "show_title", "VARCHAR")?;
+    add_column(tx, "events", "show_cover", "VARCHAR")?;
+    add_column(tx, "events", "show_color", "VARCHAR")
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {

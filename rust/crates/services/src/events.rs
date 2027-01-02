@@ -30,6 +30,9 @@ pub fn record(
         feed_id: subject.feed_id,
         title: subject.title.to_owned(),
         message: message.to_owned(),
+        show_title: None,
+        show_cover: None,
+        show_color: None,
     };
     event.id = Some(event.insert(ctx.conn)?);
     ctx.emit(&["history"]);
